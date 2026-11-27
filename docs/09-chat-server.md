@@ -222,7 +222,7 @@ flowchart LR
 
 ## 9.9 已读与撤回
 
-**已读**：客户端上报 `{thread_id, message_id}`，服务端推进 `conversation_member.last_read_message_id`。单聊向对方推 4018（单勾变双勾）；群聊只更新自己的未读与 `at_me`。
+**已读**：客户端上报 `{thread_id, message_id}`。服务端确认消息属于该会话后推进 `conversation_member.last_read_message_id`。单聊向对方推 4018，并在会话快照中携带 `peer_read_message_id` 供重连修正缓存。群聊只更新自己的未读和 `at_me`。
 
 **撤回**：2 分钟内、必须是发送者。成功后：
 

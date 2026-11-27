@@ -3,6 +3,7 @@
 #include "JsonUtil.h"
 #include "UserMgr.h"
 #include "SessionRouter.h"
+#include "StatusGrpcClient.h"
 #include "ChatGrpcClient.h"
 #include "ConfigMgr.h"
 #include "CServer.h"
@@ -362,6 +363,7 @@ void LogicSystem::LoadChatMessages(std::shared_ptr<CSession> session,
 	response["thread_type"] = thread_type;
 	response["load_more"] = has_more;
 	response["text_array"] = Json::arrayValue;
+	std::size_t response_size = JsonToCompact(response).size();
 	for (const auto& message : messages) {
 		Json::Value item;
 		item["message_id"] = Json::Int64(message.message_id);
@@ -378,7 +380,13 @@ void LogicSystem::LoadChatMessages(std::shared_ptr<CSession> session,
 		item["mentions"] = message.mentions;
 		//历史消息按"自己发的/别人发的"给默认状态；群聊不做逐条已读，自己发的都算已发送
 		item["status"] = message.sender_id == uid ? 1 : 3;
-		response["text_array"].append(item);
+		const auto item_size = JsonToCompact(item).size() + 1; //预留元素间逗号
+		if (response_size + item_size > MAX_RESPONSE_LEN) {
+			response["load_more"] = true;
+			break;
+		}
+		response_size += item_size;
+		response["text_array"].append(std::move(item));
 	}
 	session->Send(JsonToCompact(response), ID_LOAD_CHAT_MSG_RSP);
 }
@@ -401,31 +409,21 @@ void LogicSystem::PushChatEventNow(int from_uid, int to_uid, long long thread_id
 	if (from_uid <= 0 || to_uid <= 0 || thread_id <= 0)
 		return;
 
-	std::string ip;
-	if (!SessionRouter::Inst().Lookup(to_uid, ip))
-		return;
-
-	const std::string self_name = ConfigMgr::Inst()["SelfServer"]["Name"];
-	if (ip == self_name) {
-		auto peer = UserMgr::GetInstance()->GetSession(to_uid);
-		if (!peer)
-			return;
-
+	//同实例的在线连接直接投递；跨实例路由每次取当前租约，避免顶号后使用旧缓存
+	if (auto peer = UserMgr::GetInstance()->GetSession(to_uid)) {
 		Json::Value notify;
 		notify["error"] = ErrorCodes::Success;
 		notify["thread_id"] = Json::Int64(thread_id);
 		notify["message_id"] = Json::Int64(message_id);
-		if (event == 1) {
-			//已读：客户端按 uid 确认是哪位好友读的
-			notify["uid"] = from_uid;
-			peer->Send(JsonToCompact(notify), ID_NOTIFY_MSG_READ);
-		}
-		else {
-			notify["fromuid"] = from_uid;
-			peer->Send(JsonToCompact(notify), ID_NOTIFY_MSG_RECALLED);
-		}
+		notify[event == 1 ? "uid" : "fromuid"] = from_uid;
+		peer->Send(JsonToCompact(notify), event == 1 ? ID_NOTIFY_MSG_READ : ID_NOTIFY_MSG_RECALLED);
 		return;
 	}
+
+	const auto route = StatusGrpcClient::GetInstance()->LookupRoute(to_uid);
+	if (route.error() != ErrorCodes::Success || !route.online()
+		|| route.instance() == ConfigMgr::Inst()["SelfServer"]["Name"])
+		return;
 
 	ChatEventReq req;
 	req.set_fromuid(from_uid);
@@ -433,7 +431,7 @@ void LogicSystem::PushChatEventNow(int from_uid, int to_uid, long long thread_id
 	req.set_thread_id(thread_id);
 	req.set_message_id(message_id);
 	req.set_event(event);
-	ChatGrpcClient::GetInstance()->NotifyChatEvent(ip, req);
+	ChatGrpcClient::GetInstance()->NotifyChatEvent(route.instance(), req);
 }
 
 //上报已读位置：客户端打开会话或收到新消息时调用，重复上报不会产生多余通知
@@ -459,30 +457,12 @@ void LogicSystem::MarkMessagesRead(std::shared_ptr<CSession> session,
 		return;
 	}
 
-	const int thread_type = ThreadTypeOf(thread_id);
-	if (thread_type == static_cast<int>(ThreadType::Group)) {
-		//群聊只推进自己的已读游标，未读数与会话行"有人@我"由它推导；
-		//群里不展示逐条已读，所以不向其他成员推送
-		if (!MysqlDao::GetInstance()->MarkGroupRead(uid, thread_id, message_id)) {
-			rtvalue["error"] = ErrorCodes::RPCFailed;
-			return;
-		}
-		rtvalue["thread_id"] = Json::Int64(thread_id);
-		rtvalue["message_id"] = Json::Int64(message_id);
-		return;
-	}
-
-	bool changed = false;
-	int peer_uid = 0;
-	if (!MysqlDao::GetInstance()->MarkChatMessagesRead(uid, thread_id, message_id, changed, peer_uid)) {
-		rtvalue["error"] = ErrorCodes::RPCFailed;
-		return;
-	}
 	rtvalue["thread_id"] = Json::Int64(thread_id);
 	rtvalue["message_id"] = Json::Int64(message_id);
 
-	//没有新消息被标记时不必通知对方，避免每次切会话都推一遍
-	if (changed)
+	int peer_uid = 0;
+	rtvalue["error"] = MysqlDao::GetInstance()->AdvanceReadCursor(uid, thread_id, message_id, peer_uid);
+	if (peer_uid > 0)
 		PushChatEvent(uid, peer_uid, thread_id, message_id, 1);
 }
 

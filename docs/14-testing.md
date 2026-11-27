@@ -21,7 +21,7 @@ flowchart TB
 | `unit.request_validation` | `ValidateChatRequest` 的白名单、字段类型、越权校验 |
 | `unit.resource_frame` | 资源帧编解码边界、MD5 与文件名规则 |
 | `unit.protocol_limits` | 2 字节长度、网络序、UTF-8 字符数、unsigned/NULL 转换 |
-| `integration.chat_flow` | 登录、心跳、搜索、好友申请/同意、单聊消息、已读、撤回 |
+| `integration.chat_flow` | 双账号登录、会话分页、单聊消息、实时已读推送、撤回、心跳、登出 |
 | `integration.group_flow` | 建群、邀请、改群名、群消息、管理员、移除、退群、解散 |
 | `integration.resource_flow` | 上传、续传同步、下载、越权拒绝、头像 |
 
@@ -64,11 +64,28 @@ ctest --preset macos-clang
 cmake --preset macos-clang \
   -DYUNJIAN_TEST_EMAIL=456@456.com \
   -DYUNJIAN_TEST_PASSWD=745230 \
+  -DYUNJIAN_TEST_PEER_EMAIL=123@123.com \
+  -DYUNJIAN_TEST_PEER_PASSWD=745230 \
   -DYUNJIAN_TEST_GATE=127.0.0.1:8080 \
   -DYUNJIAN_TEST_RESOURCE=127.0.0.1:9090
 ```
 
 `passwd` 是 XOR 之后的形态（`123456` → `745230`），不是界面输入的明文。
+
+两份 SQL 快照只包含演示账号。在专用测试库导入快照后，为默认测试账号准备好友关系和一个单聊会话。
+
+```sql
+INSERT INTO friend (self_id, friend_id) VALUES (1003, 1004), (1004, 1003);
+INSERT INTO conversation (dm_key) VALUES ('1003:1004');
+INSERT INTO conversation_member (thread_id, uid)
+VALUES (LAST_INSERT_ID(), 1003), (LAST_INSERT_ID(), 1004);
+```
+
+聊天列表滚动回归用例可从仓库根目录运行。
+
+```bash
+QT_QPA_PLATFORM=offscreen qmltestrunner -input client/tests
+```
 
 ## 14.4 断言与注册
 

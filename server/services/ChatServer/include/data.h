@@ -61,6 +61,7 @@ struct ChatThreadInfo {
 	std::string peer_nick; //对方昵称
 	std::string peer_icon; //对方头像
 	int peer_sex = 0; //对方性别
+	long long peer_read_message_id = 0; //重连时补齐离线期间的单聊已读回执
 	std::string group_name; //群名称
 	std::string group_icon; //群头像资源名，空表示用名字回退
 	int group_icon_owner = 0; //群头像上传者 uid，下载时按它定位目录
@@ -94,7 +95,6 @@ struct GroupInfo {
 	int my_role = 0;
 	bool muted = false;
 	std::string my_nick; //我在本群的昵称，空表示用账号昵称
-	long long last_read_message_id = 0;
 };
 
 //群成员：name/nick/icon 来自 user 表，group_nick 是成员自己在这个群里的昵称

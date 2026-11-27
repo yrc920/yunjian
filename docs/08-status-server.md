@@ -20,14 +20,12 @@ StatusServer 是控制面的单一事实来源：谁在线、在哪个实例、�
 | --- | --- | --- | --- |
 | `utoken_<uid>` | string | 7 天 | 访问令牌，登录时覆盖 |
 | `sess_<uid>` | hash | 90 秒 | `sid` / `inst` / `epoch` |
-| `epoch_<uid>` | string | 无 | 单调递增的围栏令牌 |
+| `epoch_<uid>` | string | 24 小时 | 近期租约序号 |
 | `sess_rate_<uid>` | string | 10 秒 | 登录频率计数（5 次） |
 | `inst_<name>` | hash | 90 秒 | 客户端地址、RPC 地址、容量、连接数、排空状态 |
-| `instances` | set | 无 | 实例名集合 |
 
 ```mermaid
 erDiagram
-    instances ||--o{ inst : "成员"
     inst ||--o{ sess : "承载"
     sess ||--|| epoch : "同一 uid"
 ```
@@ -42,7 +40,7 @@ sequenceDiagram
     participant R as Redis
 
     G->>S: GetChatServer(uid)
-    S->>R: SMEMBERS instances + HGETALL inst_*
+    S->>R: 按 [chatservers] Name 读取对应的 inst_<name>
     S->>S: 过滤 draining / 地址不全 / 已过期
     S->>S: 比较 sessions / capacity（交叉相乘）
     S->>R: SETEX utoken_<uid> 7d
@@ -68,7 +66,8 @@ Lua 脚本一次完成：
 否则：
     INCR sess_rate_<uid>，首次设置 10 秒过期
     超过 5 次 → {-1, 0, "", ""}（TooManyRequests）
-    epoch = max(epoch_<uid> + 1, 当前毫秒时间)
+    epoch = max(epoch_<uid> + 1, 当前租约 epoch + 1, 当前毫秒时间)
+    写 epoch_<uid>，TTL 24 小时
     写 sess_<uid> = {sid, inst, epoch}，TTL 90 秒
     返回 {1, epoch, 旧实例, 旧 sid}
 ```
@@ -76,7 +75,7 @@ Lua 脚本一次完成：
 要点：
 
 - **先校验令牌，再动租约**：失败的登录不产生任何状态变更，也不会把旧设备踢掉。
-- epoch 取"自增"与"当前毫秒"的较大值，保证跨重启也单调递增。
+- 当前租约中的 epoch 与近期计数共同保证活跃连接的围栏顺序。长期离线账号的计数到期后，以 Redis 当前时间作为新基准。
 - 分配成功后，状态服务异步通知旧实例踢人；即使通知丢失，旧连接下一次续租也会被围栏。
 
 ### 续租（`RenewSessions`）

@@ -291,19 +291,6 @@ bool RedisMgr::Get(const std::string& key, std::string& value)
 	return true;
 }
 
-bool RedisMgr::Set(const std::string& key, const std::string& value)
-{
-	BorrowedConnection con(*_con_pool);
-	if (!con)
-		return false;
-
-	auto* reply = static_cast<redisReply*>(redisCommand(con.get(), "SET %s %b",
-		key.c_str(), value.data(), value.size()));
-	const bool ok = IsStatusOk(reply);
-	freeReplyObject(reply);
-	return ok;
-}
-
 bool RedisMgr::SetEx(const std::string& key, const std::string& value, int seconds)
 {
 	BorrowedConnection con(*_con_pool);
@@ -412,37 +399,6 @@ redisReply* RedisMgr::Eval(const std::string& script, const std::vector<std::str
 
 	return static_cast<redisReply*>(redisCommandArgv(con.get(),
 		static_cast<int>(argv.size()), argv.data(), argvlen.data()));
-}
-
-bool RedisMgr::SRem(const std::string& key, const std::string& member)
-{
-	BorrowedConnection con(*_con_pool);
-	if (!con)
-		return false;
-
-	auto* reply = static_cast<redisReply*>(redisCommand(con.get(), "SREM %s %s",
-		key.c_str(), member.c_str()));
-	const bool ok = reply != nullptr && reply->type == REDIS_REPLY_INTEGER;
-	freeReplyObject(reply);
-	return ok;
-}
-
-bool RedisMgr::SMembers(const std::string& key, std::vector<std::string>& members)
-{
-	BorrowedConnection con(*_con_pool);
-	if (!con)
-		return false;
-
-	auto* reply = static_cast<redisReply*>(redisCommand(con.get(), "SMEMBERS %s", key.c_str()));
-	const bool ok = reply != nullptr && reply->type == REDIS_REPLY_ARRAY;
-	if (ok) {
-		members.clear();
-		members.reserve(reply->elements);
-		for (std::size_t i = 0; i < reply->elements; ++i)
-			members.emplace_back(reply->element[i]->str, reply->element[i]->len);
-	}
-	freeReplyObject(reply);
-	return ok;
 }
 
 bool RedisMgr::HGetAll(const std::string& key, std::map<std::string, std::string>& fields)

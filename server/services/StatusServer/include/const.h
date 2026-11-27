@@ -39,9 +39,8 @@ using tcp = boost::asio::ip::tcp;       //from <boost/asio/ip/tcp.hpp>
 
 #define USERTOKENPREFIX  "utoken_" //用户Token前缀
 #define SESSIONPREFIX "sess_" //会话租约前缀，值为 hash: sid/inst/epoch
-#define EPOCHPREFIX "epoch_" //每个 uid 的围栏令牌计数器，只增不减
+#define EPOCHPREFIX "epoch_" //每个 uid 的近期租约计数器，24 小时过期
 #define INSTANCEPREFIX "inst_" //实例注册信息前缀，值为 hash
-#define INSTANCE_SET "instances" //实例名集合，避免扫描全库
 
 //租约 90 秒、每 30 秒续租：连续错过两次才判定离线，能容忍一次网络抖动
 constexpr int LEASE_TTL_SECONDS = 90;

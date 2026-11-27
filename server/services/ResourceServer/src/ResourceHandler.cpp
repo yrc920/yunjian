@@ -255,7 +255,7 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 	}
 	else {
 		//内存没有就查Redis；换连接续传依赖这份记录
-		if (!LogicSystem::GetInstance()->LoadFileInfo(md5, file_info)) {
+		if (!LogicSystem::GetInstance()->LoadFileInfo(uid, md5, file_info)) {
 			//末片回包丢失后客户端会重发：文件已按同名同大小就位时按成功返回，
 			//不让一次丢包把整个上传判成失败（完成时进度记录已删除，这里必须兜底）
 			boost::system::error_code ec;
@@ -307,11 +307,8 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 		SendResponse(session, response, avatar ? ID_UPLOAD_HEAD_ICON_RSP : ID_UPLOAD_FILE_RSP);
 
 		//成功收尾才清进度；失败保留记录，客户端重试仍可续传
-		if (result["error"].asInt() == ErrorCodes::Success && last == 1) {
-			LogicSystem::GetInstance()->RemoveFileInfo(md5);
-			//传输已结束，续传记录不再需要；留着只会让后续同名上传误判为"可续传"
-			RedisMgr::GetInstance()->Del(FILE_INFO_PREFIX + md5);
-		}
+		if (result["error"].asInt() == ErrorCodes::Success && last == 1)
+			LogicSystem::GetInstance()->RemoveFileInfo(uid, md5);
 	};
 
 	auto task = std::make_shared<FileTask>(
@@ -359,7 +356,7 @@ void resource::HandleSync(std::shared_ptr<CSession> session, const std::string& 
 	}
 
 	std::shared_ptr<FileInfo> file_info;
-	if (!LogicSystem::GetInstance()->LoadFileInfo(md5, file_info)) { //内存/Redis都没有
+	if (!LogicSystem::GetInstance()->LoadFileInfo(uid, md5, file_info)) { //内存/Redis都没有
 		rtvalue["error"] = ResourceError::FileNotExists;
 		rtvalue["md5"] = md5;
 		SendResponse(session, rtvalue, ID_SYNC_FILE_RSP);

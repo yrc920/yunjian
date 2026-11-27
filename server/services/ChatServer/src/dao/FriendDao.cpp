@@ -380,8 +380,6 @@ bool MysqlDao::GetFriendIds(int uid, std::vector<int>& friend_ids)
 	}
 }
 
-//把该会话里"发给 uid"的消息标为已读。只更新 recv_id = uid 的行，
-
 bool MysqlDao::GetFriendList(int self_id, std::vector<std::shared_ptr<UserInfo> >& user_info_list)
 {
 	auto con = pool_->Acquire();

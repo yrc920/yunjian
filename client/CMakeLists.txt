@@ -291,6 +291,8 @@ set(QML_FILES
     qml/MessageSearchPanel.qml
     qml/ForwardDialog.qml
     qml/ChatPage.qml
+    qml/ChatTimeline.qml
+    qml/MessageListView.qml
     qml/FriendInfoPage.qml
     qml/GroupInfoPage.qml
     qml/CreateGroupDialog.qml

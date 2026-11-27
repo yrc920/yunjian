@@ -50,8 +50,7 @@ public:
 	//取某人的好友 uid 列表, 资料变更后按它决定推给谁
 	bool GetFriendIds(int uid, std::vector<int>& friend_ids);
 	//把该会话里"发给 uid"的消息标为已读；changed 表示是否真有更新，peer_uid 输出对方 uid
-	bool MarkChatMessagesRead(int uid, long long thread_id, long long last_message_id,
-		bool& changed, int& peer_uid);
+	int AdvanceReadCursor(int uid, long long thread_id, long long message_id, int& notify_uid);
 	//撤回自己发的消息：返回 ErrorCodes，成功时把撤回后的消息写进 message
 	int RecallChatMessage(int uid, long long message_id, ChatMessageInfo& message);
 	//两个人当前的关系：0 无关系, 1 互为好友, 2 我已申请待通过, 3 对方申请待我处理, 4 单向(被删过)
@@ -130,18 +129,13 @@ public:
 	bool SaveGroupResourceMessage(int sender_id, long long thread_id, const std::string& mentions,
 		const std::string& client_msg_id, int msg_type, const std::string& content,
 		ChatMessageInfo& message);
-	//群已读游标: 只前进不后退, 未读数与会话行"有人@我"都由它推导
-	bool MarkGroupRead(int uid, long long thread_id, long long last_message_id);
-	//群成员在某个群的单行设置, 不存在返回 false
 
 private:
 	MysqlDao(); //建立连接池；只由 Singleton 调用
 	//把客户端传入的会话ID解析成有效单聊: 为0时校验好友关系并补建, 失败返回0
 	long long EnsureChatThread(int sender_id, int recv_id, long long thread_id);
-	//在已有连接上确认群成员身份并取出角色/群昵称/免打扰/已读游标,
-	//供建群、邀请、权限判断与消息写入复用, 避免同一事务里重复借连接
-	bool GetGroupMemberOn(MysqlSession* session, long long thread_id, int uid,
-		GroupMemberInfo& member, bool& muted, long long& last_read_message_id);
+	//在当前连接上读取群成员角色，找不到有效成员时返回 -1
+	int GetGroupRoleOn(MysqlSession* session, long long thread_id, int uid);
 
 	//MySQL连接池对象, 用于管理MySQL连接, 提供线程安全的获取和归还连接的接口
 	//连接池在首次 GetInstance 时建立，进程退出时关闭

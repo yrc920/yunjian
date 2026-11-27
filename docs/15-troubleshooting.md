@@ -34,7 +34,7 @@ tail -n 50 server/build/macos-clang/bin/ChatServer/logs/ChatServer.log
 # 看令牌与租约
 docker exec redis redis-cli -a 123456 --no-auth-warning ttl utoken_1003
 docker exec redis redis-cli -a 123456 --no-auth-warning hgetall sess_1003
-docker exec redis redis-cli -a 123456 --no-auth-warning smembers instances
+docker exec redis redis-cli -a 123456 --no-auth-warning hgetall inst_chatserver1
 ```
 
 ## 15.3 登录成功但连不上聊天
@@ -161,6 +161,6 @@ Level = debug
 set -u
 echo "== health =="; curl -s http://127.0.0.1:8080/healthz; echo
 echo "== ports =="; ss -lntp 2>/dev/null | grep -E '8080|8090|8091|9090' || true
-echo "== instances =="; docker exec redis redis-cli -a 123456 --no-auth-warning smembers instances
+echo "== instances =="; docker exec redis redis-cli -a 123456 --no-auth-warning hgetall inst_chatserver1
 echo "== chat log =="; tail -n 20 server/build/macos-clang/bin/ChatServer/logs/ChatServer.log
 ```

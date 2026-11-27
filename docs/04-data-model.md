@@ -47,7 +47,6 @@ erDiagram
         varchar icon
         int icon_owner
         tinyint state
-        datetime dissolved_at
         varchar notice
         bigint last_message_id
         timestamp last_message_at
@@ -124,7 +123,7 @@ erDiagram
 | `dm_key` | 单聊去重键 `小uid:大uid`，唯一索引；群聊为 NULL |
 | `name` / `owner_id` | 群名与群主；单聊为空与 0 |
 | `icon` / `icon_owner` | 群头像资源名与上传者 uid |
-| `state` / `dissolved_at` | 群解散软删；列表查询统一 `state = 0` |
+| `state` | 群解散软删；列表查询统一 `state = 0` |
 | `last_message_id` / `last_message_at` | 会话排序与增量同步游标，只前进 |
 
 索引 `(state, last_message_at, thread_id)` 与列表查询 `WHERE state = 0 ORDER BY last_message_at DESC, thread_id DESC` 完全对齐。
@@ -211,17 +210,16 @@ LIMIT ?
 | `ubaseinfo_<uid>` | string JSON | 1 小时 | Chat / Resource | 用户资料缓存 |
 | `nameinfo_<name>` | string | 1 小时 | Chat | 用户名 → uid |
 | `sess_<uid>` | hash | 90 秒 | Status | `sid / inst / epoch`，在线租约 |
-| `epoch_<uid>` | string | 无 | Status | 单调递增围栏令牌 |
+| `epoch_<uid>` | string | 24 小时 | Status | 近期租约序号 |
 | `sess_rate_<uid>` | string | 10 秒 | Status | 登录频率限制（5 次 / 10 秒） |
 | `inst_<name>` | hash | 90 秒 | Chat → Status | 实例地址、容量、连接数、排空标记 |
-| `instances` | set | 无 | Chat → Status | 实例名集合 |
 | `code_<email>` | string | 600 秒 | Verify | 验证码 |
 | `code_cd_<email>` | string | 60 秒 | Gate | 验证码冷却 |
 | `code_hr_<email>_<bucket>` | string | 1 小时 | Gate | 邮箱小时配额（5 次） |
 | `code_ip_<ip>_<bucket>` | string | 1 小时 | Gate | IP 小时配额（20 次） |
 | `loginfail_<account>_<bucket>` | string | 60 秒 | Gate | 登录失败计数（5 次） |
 | `loginfail_ip_<ip>_<bucket>` | string | 60 秒 | Gate | IP 登录失败计数（20 次） |
-| `file_upload_<md5>` | hash | 1 小时 | Resource | 上传进度、路径、归属 |
+| `file_upload_<uid>_<md5>` | string JSON | 1 小时 | Resource | 上传进度、路径、归属 |
 
 约定：
 

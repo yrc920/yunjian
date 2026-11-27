@@ -66,7 +66,6 @@ public:
 
 	bool Ping(); //连通性探测，给健康检查用
 	bool Get(const std::string& key, std::string& value); //读字符串，key 不存在返回 false
-	bool Set(const std::string& key, const std::string& value);
 	bool SetEx(const std::string& key, const std::string& value, int seconds); //SETEX，写入与过期原子完成
 	bool Expire(const std::string& key, int seconds); //只改过期时间；key 不存在返回 false
 	bool Del(const std::string& key);
@@ -80,8 +79,6 @@ public:
 	redisReply* Eval(const std::string& script, const std::vector<std::string>& keys,
 		const std::vector<std::string>& args);
 
-	bool SRem(const std::string& key, const std::string& member);
-	bool SMembers(const std::string& key, std::vector<std::string>& members);
 	bool HGetAll(const std::string& key, std::map<std::string, std::string>& fields);
 
 	void Close();

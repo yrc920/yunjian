@@ -192,11 +192,9 @@ qint64 ConversationModel::lastMessageTime(const std::shared_ptr<FriendInfo> &inf
     if (!info)
         return 0;
     if (info->_chat_thread) {
-        const auto &msgs = info->_chat_thread->_chat_msgs;
-        for (auto it = msgs.rbegin(); it != msgs.rend(); ++it) {
-            if (*it && (*it)->_time > 0)
-                return (*it)->_time;
-        }
+        const auto last = info->_chat_thread->LatestMessage();
+        if (last && last->_time > 0)
+            return last->_time;
     }
     return info->_last_time;
 }
@@ -206,11 +204,9 @@ qint64 ConversationModel::lastMessageTime(const std::shared_ptr<GroupInfo> &info
     if (!info)
         return 0;
     if (info->_chat_thread) {
-        const auto &msgs = info->_chat_thread->_chat_msgs;
-        for (auto it = msgs.rbegin(); it != msgs.rend(); ++it) {
-            if (*it && (*it)->_time > 0)
-                return (*it)->_time;
-        }
+        const auto last = info->_chat_thread->LatestMessage();
+        if (last && last->_time > 0)
+            return last->_time;
     }
     return info->_last_time;
 }
@@ -227,11 +223,8 @@ QString ConversationModel::lastText(const std::shared_ptr<FriendInfo> &info) con
 {
     if (!info)
         return {};
-    if (!info->_chat_thread->_chat_msgs.empty()) {
-        const auto &last = info->_chat_thread->_chat_msgs.back();
-        if (last)
-            return typePreview(last);
-    }
+    if (const auto last = info->_chat_thread->LatestMessage())
+        return typePreview(last);
     return info->_last_msg;
 }
 
@@ -240,9 +233,7 @@ QString ConversationModel::lastText(const std::shared_ptr<GroupInfo> &info) cons
 {
     if (!info)
         return {};
-    if (info->_chat_thread->_chat_msgs.empty())
-        return QString();
-    const auto &last = info->_chat_thread->_chat_msgs.back();
+    const auto last = info->_chat_thread->LatestMessage();
     if (!last)
         return {};
     const QString body = typePreview(last);

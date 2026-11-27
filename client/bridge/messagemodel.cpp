@@ -58,7 +58,6 @@ void MessageModel::setConversation(qint64 thread_id, int kind, int peer_uid)
     else {
         _cachedCount = 0;
         _cachedIds.clear();
-        _cachedStatus.clear();
     }
     endResetModel();
     emit countChanged();
@@ -73,7 +72,6 @@ void MessageModel::reload()
     else {
         _cachedCount = 0;
         _cachedIds.clear();
-        _cachedStatus.clear();
     }
     endResetModel();
     emit countChanged();
@@ -99,12 +97,9 @@ std::shared_ptr<ChatThreadData> MessageModel::threadData() const
     auto *mgr = UserMgr::GetInstance().get();
     if (_kind == static_cast<int>(ChatThreadKind::Group))
         return mgr->ThreadData(_threadId);
-    if (_threadId > 0) {
-        if (auto data = mgr->ThreadData(_threadId))
-            return data;
-    }
-    auto info = mgr->GetFriendById(_peerUid);
-    return info ? info->_chat_thread : nullptr;
+    if (auto info = mgr->GetFriendById(_peerUid))
+        return info->_chat_thread;
+    return mgr->ThreadData(_threadId);
 }
 
 // 记录当前行顺序和状态，供下一次变更做前缀比较
@@ -112,15 +107,16 @@ void MessageModel::syncCache(const std::vector<std::shared_ptr<TextChatData>>& m
 {
     _cachedCount = static_cast<int>(msgs.size());
     _cachedIds.resize(_cachedCount);
-    _cachedStatus.resize(_cachedCount);
+    _lastOwnRow = -1;
+    const int self = UserMgr::GetInstance()->GetUid();
     for (int i = 0; i < _cachedCount; ++i) {
         if (!msgs[i]) {
             _cachedIds[i].clear();
-            _cachedStatus[i] = 0;
             continue;
         }
         _cachedIds[i] = MessageKey(msgs[i]);
-        _cachedStatus[i] = static_cast<int>(msgs[i]->_status);
+        if (msgs[i]->_from_uid == self)
+            _lastOwnRow = i;
     }
 }
 
@@ -182,14 +178,8 @@ QVariant MessageModel::data(const QModelIndex &index, int role) const
             return QString();
         if (msg->_status != ChatMessageStatus::Sent && msg->_status != ChatMessageStatus::Read)
             return QString();
-        for (int i = static_cast<int>(thread->_chat_msgs.size()) - 1; i >= 0; --i) {
-            const auto &item = thread->_chat_msgs[i];
-            if (!item || item->_from_uid != self_uid)
-                continue;
-            if (i != index.row())
-                return QString();
-            break;
-        }
+        if (index.row() != _lastOwnRow)
+            return QString();
         return msg->_status == ChatMessageStatus::Read
             ? QStringLiteral("已读") : QStringLiteral("未读");
     }
@@ -328,7 +318,6 @@ void MessageModel::onConversationChanged(qint64 thread_id, int peer_uid)
             beginResetModel();
             _cachedCount = 0;
             _cachedIds.clear();
-            _cachedStatus.clear();
             endResetModel();
             emit countChanged();
         }
@@ -370,12 +359,12 @@ void MessageModel::onConversationChanged(qint64 thread_id, int peer_uid)
             }
         }
         if (prefix) {
-            //插入前先刷新旧行：原「最后一条自己发的」不再显示已读/未读
-            if (_cachedCount > 0)
-                emit dataChanged(index(0, 0), index(_cachedCount - 1, 0), {StatusTextRole});
+            const int previousOwn = _lastOwnRow;
             beginInsertRows(QModelIndex(), _cachedCount, newCount - 1);
             syncCache(msgs);
             endInsertRows();
+            if (previousOwn >= 0 && previousOwn != _lastOwnRow)
+                emit dataChanged(index(previousOwn, 0), index(previousOwn, 0), {StatusTextRole});
             emit countChanged();
             return;
         }

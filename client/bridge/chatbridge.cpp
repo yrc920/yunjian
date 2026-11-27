@@ -270,7 +270,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
             auto info = UserMgr::GetInstance()->GetFriendById(_currentUid);
             if (info && info->_chat_thread && info->_chat_thread->_thread_id > 0) {
                 _currentThreadId = info->_chat_thread->_thread_id;
-                ChatService::GetInstance()->OpenWindow(_currentThreadId);
+                loadLatestWindow();
                 _messages->setConversation(_currentThreadId, _currentKind, _currentUid);
                 captureEntryUnread(_currentThreadId);
                 emit currentChanged();
@@ -539,17 +539,31 @@ void ChatBridge::clearMessageSearch()
 //搜索结果点击：切会话 → 按消息号装载上下文 → 让列表定位并高亮
 void ChatBridge::openMessageResult(qint64 threadId, int kind, int peerUid, qint64 messageId)
 {
-    if (threadId <= 0)
+    if (threadId <= 0 || messageId <= 0)
         return;
+    _openingHistory = true;
+    setChatAtBottom(false);
     openThread(threadId, kind, peerUid);
-    if (messageId <= 0 || _currentThreadId != threadId)
-        return;
-    if (!ChatService::GetInstance()->OpenWindowAt(threadId, messageId))
-        return;
-    if (_messages)
-        _messages->reload();
-    _scrollToMessageId = messageId;
-    emit scrollToMessageChanged();
+    if (_currentThreadId == threadId) {
+        bool found = _messages->rowForMessage(messageId) >= 0;
+        if (!found) {
+            bool hasOlder = false;
+            bool hasNewer = false;
+            found = ChatService::GetInstance()->OpenWindowAt(threadId, messageId, hasOlder, hasNewer);
+            if (found) {
+                _hasOlderMessages = hasOlder;
+                _hasNewerMessages = hasNewer;
+                _messages->reload();
+                emit historyChanged();
+            }
+        }
+        if (found) {
+            _scrollToMessageId = messageId;
+            emit scrollToMessageChanged();
+        }
+    }
+    _openingHistory = false;
+    refreshActiveThread();
 }
 
 int ChatBridge::messageRow(qint64 messageId) const
@@ -980,6 +994,7 @@ void ChatBridge::markThreadUnread(qint64 threadId)
 void ChatBridge::clearAllHistory()
 {
     UserMgr::GetInstance()->ClearAllHistory();
+    loadLatestMessages();
     _chatNotice = tr("本地聊天记录已清除");
     emit chatNoticeChanged();
 }
@@ -1115,11 +1130,11 @@ void ChatBridge::openChat(int uid)
     if (uid == _currentUid && _currentKind == static_cast<int>(ChatThreadKind::Private)) {
         showChatMode();
         ProfileService::GetInstance()->requestProfile(uid);
-        ChatService::GetInstance()->MarkSessionRead(currentConversation());
         return;
     }
 
     closeAddFriend();
+    setChatAtBottom(false);
 
     _currentKind = static_cast<int>(ChatThreadKind::Private);
     _currentUid = uid;
@@ -1133,7 +1148,7 @@ void ChatBridge::openChat(int uid)
 
     // 先从本地库装最近一页：切进去立刻有内容，网络只负责补增量。
     // 这条会话本地没有消息时窗口为空，等 4005 回来再填
-    ChatService::GetInstance()->OpenWindow(_currentThreadId);
+    loadLatestWindow();
 
     // 消息模型切到这条会话，随后触发的 countChanged 会让界面滚到底
     _messages->setConversation(_currentThreadId, _currentKind, uid);
@@ -1144,8 +1159,6 @@ void ChatBridge::openChat(int uid)
     emit chatBlockedChanged();
 
     navigate(ChatMode, ChatPage);
-    // 历史可能已经在本地：先把当前已有的最后一条报上去，新消息到达时还会再报一次
-    ChatService::GetInstance()->MarkSessionRead(currentConversation());
 }
 
 //打开群聊：thread_id 由会话行或建群回包给出。群资料还没到就先拉一次，
@@ -1164,11 +1177,11 @@ void ChatBridge::openGroup(qint64 threadId)
     if (threadId == _currentThreadId
         && _currentKind == static_cast<int>(ChatThreadKind::Group)) {
         showChatMode();
-        ChatService::GetInstance()->MarkSessionRead(currentConversation());
         return;
     }
 
     closeAddFriend();
+    setChatAtBottom(false);
     _pendingOpenGroup = 0;
     _currentKind = static_cast<int>(ChatThreadKind::Group);
     _currentUid = 0;
@@ -1185,7 +1198,7 @@ void ChatBridge::openGroup(qint64 threadId)
         _currentSubtitle = group->_member_count > 0
             ? tr("%1 人").arg(group->_member_count) : QString();
 
-    ChatService::GetInstance()->OpenWindow(threadId);
+    loadLatestWindow();
     _messages->setConversation(threadId, _currentKind, 0);
     captureEntryUnread(threadId);
     emit currentChanged();
@@ -1193,7 +1206,6 @@ void ChatBridge::openGroup(qint64 threadId)
     emit chatBlockedChanged();
 
     navigate(ChatMode, ChatPage);
-    ChatService::GetInstance()->MarkSessionRead(currentConversation());
 
     //成员列表用于气泡名字与 @ 候选；没拉过就补一次
     if (group->_member_map.isEmpty())
@@ -1440,13 +1452,28 @@ int ChatBridge::deleteMessages(const QVariantList &keys)
     return removed;
 }
 
-//上滑加载更早的消息：只读本地库，不走网络。
-//服务端 4005 只能按消息号往后翻，更早的历史在首次登录回填时已经落库
-void ChatBridge::loadOlderMessages()
+void ChatBridge::loadLatestWindow()
 {
-    if (_currentThreadId <= 0)
+    _hasOlderMessages = ChatService::GetInstance()->OpenWindow(_currentThreadId);
+    _hasNewerMessages = false;
+    emit historyChanged();
+}
+
+void ChatBridge::loadLatestMessages()
+{
+    if (!_hasNewerMessages)
         return;
-    ChatService::GetInstance()->LoadOlder(_currentThreadId);
+    loadLatestWindow();
+    _messages->reload();
+}
+
+void ChatBridge::loadHistoryPage(bool older)
+{
+    bool &hasMore = older ? _hasOlderMessages : _hasNewerMessages;
+    if (_currentThreadId <= 0 || !hasMore)
+        return;
+    hasMore = ChatService::GetInstance()->LoadWindowPage(_currentThreadId, older);
+    emit historyChanged();
 }
 
 ConversationRef ChatBridge::currentConversation() const
@@ -1662,9 +1689,12 @@ void ChatBridge::navigate(int mode, int pane)
 //只看 mode/pane 会把"切到浏览器"和"上翻历史"都当成已读，用户就会漏消息
 void ChatBridge::refreshActiveThread()
 {
-    const bool viewing = _windowActive && _chatAtBottom
+    const bool viewing = _windowActive && _chatAtBottom && !_openingHistory && !_hasNewerMessages
         && _mode == ChatMode && _pane == ChatPage && _currentThreadId > 0;
-    UserMgr::GetInstance()->SetActiveThread(viewing ? _currentThreadId : 0);
+    auto *mgr = UserMgr::GetInstance().get();
+    mgr->SetActiveThread(viewing ? _currentThreadId : 0);
+    if (viewing)
+        ChatService::GetInstance()->MarkSessionRead(_currentThreadId);
 }
 
 void ChatBridge::setWindowActive(bool active)
@@ -1763,6 +1793,7 @@ bool ChatBridge::sendParts(const QVariantList &parts)
     }
     //按编辑器顺序发送：文本分帧，图片先发 4010，视频/文件先发 4013；
     //回执到达后再把资源交给资源服务器。@ 名单只挂在文本段上
+    loadLatestMessages();
     QStringList sent_uploads; //整批成功后才删输入区的临时压缩图
     for (const QVariant &part : parts) {
         const QVariantMap item = part.toMap();

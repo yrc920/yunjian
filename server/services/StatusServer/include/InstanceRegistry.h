@@ -1,6 +1,6 @@
 #pragma once
 // 聊天实例注册表：谁在线、地址是什么、当前承载多少会话
-// 实例启动时注册、每 15 秒心跳续期，超过 45 秒没有心跳即从可选列表剔除
+// 实例启动时注册，定时续租；过期实例不参与登录选路
 //
 
 #include "const.h"
@@ -25,7 +25,7 @@ class InstanceRegistry
 public:
 	static InstanceRegistry& Inst();
 
-	// 实例名是否在配置白名单内；白名单为空时放行并在启动日志里提示
+	// 实例名必须出现在配置的实例列表里
 	bool Allowed(const std::string& name) const;
 
 	bool Register(const std::string& name, const std::string& host, const std::string& rpc_host,

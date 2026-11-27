@@ -91,7 +91,8 @@ public:
     // ---- 会话与消息：单聊、群聊统一按 thread_id 访问 ----
     //按会话追加消息：单聊写好友对象里的容器，群聊写群对象；随后发出对应的变化通知。
     //conv 的 thread_id 允许为 0（客户端还没建单聊会话），此时按 peer_uid 回落到好友容器
-    void AppendChatMsgs(const ConversationRef &conv, std::vector<std::shared_ptr<TextChatData>> msgs);
+    void AppendChatMsgs(const ConversationRef &conv, std::vector<std::shared_ptr<TextChatData>> msgs,
+                        qint64 sync_cursor = 0);
     //本机批量删除：从当前窗口/预览里移除指定消息；库里的删除由调用方先完成
     void RemoveChatMsgs(qint64 thread_id, const QSet<qint64> &server_ids,
                         const QSet<QString> &client_ids);
@@ -108,11 +109,11 @@ public:
     QString ThreadTitle(qint64 thread_id) const; //单聊显示名或群名称
     int ThreadMemberCount(qint64 thread_id) const; //群成员数，单聊返回0
     bool ThreadMuted(qint64 thread_id) const; //群免打扰看服务端字段，单聊看本地标记
-    qint64 LastMessageId(const ConversationRef &conv) const; //当前最大消息ID, 作为翻页游标
+    qint64 LastMessageId(qint64 thread_id) const; //当前最大消息ID, 作为翻页游标
     bool HasPendingPrivateChat(int friend_id) const; //是否正在等待 4002 回包
     void MarkPrivateChatPending(int friend_id, bool pending);
     //对端已读：把自己发的、消息号不超过 last_read_id 的消息标成已读
-    bool MarkMessagesReadTo(int peer_uid, qint64 last_read_id);
+    bool MarkMessagesReadTo(qint64 thread_id, qint64 last_read_id);
     //撤回：把指定消息标记为已撤回并清空正文与资源，单聊与群聊都只看到提示
     bool MarkMessageRecalled(qint64 message_id);
     //发送超时或回执失败：把某条还在等待的消息标失败，界面给出重发入口
@@ -212,7 +213,10 @@ public:
     //把库里的好友、群、会话与预览装回内存：2002 到达前列表就是完整的
     void RestoreFromCache();
     //打开会话时用最近一页替换内存窗口；库里的数据才是全量，内存只保留看得见的一段
-    void SetThreadWindow(qint64 thread_id, std::vector<std::shared_ptr<TextChatData>> msgs);
+    void SetThreadWindow(qint64 thread_id, std::vector<std::shared_ptr<TextChatData>> msgs,
+                         bool has_newer = false);
+    void AppendWindowPage(qint64 thread_id, const std::vector<std::shared_ptr<TextChatData>> &msgs,
+                          bool has_newer);
     //上滑翻页：把更早的一页插到窗口头部，行号整体后移，模型按增量插入
     void PrependChatMsgs(qint64 thread_id,
                          const std::vector<std::shared_ptr<TextChatData>> &msgs);
@@ -289,6 +293,7 @@ private:
     //消息窗口所属会话：只用于"保留整段消息窗口"，与已读判定无关。
     //切到设置/联系人、窗口失焦或上翻历史时不能清掉，否则下一条消息会把历史替换成一条
     qint64 _window_thread = 0;
+    bool _window_has_newer = false;
     bool _upload_paused = false;
 };
 

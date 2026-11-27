@@ -35,7 +35,7 @@ public:
     void uploadPendingImage(const QString &uniqueId, qint64 messageId, const ConversationRef &conv);
     void discardPendingImage(const QString &uniqueId); //服务端拒绝时丢掉待上传记录
     //把会话已读到最新：只在"正在看"的时候调用，同一位置不会重复上报
-    void MarkSessionRead(const ConversationRef &conv);
+    void MarkSessionRead(qint64 threadId);
     //撤回自己发的消息：服务端校验时间窗与归属，成功回执后本地换成提示
     void RecallMessage(qint64 messageId);
     //重发一条失败的消息：文本直接重发，图片/视频/文件用本机文件重新走一遍发送流程
@@ -74,9 +74,9 @@ public:
     //窗口只在"正在看"的会话上存在，切走不保留，长期使用内存不随历史增长
     bool OpenWindow(qint64 threadId);
     //从搜索结果跳回：以 messageId 为中心装载前后上下文，返回是否还有更早
-    bool OpenWindowAt(qint64 threadId, qint64 messageId);
+    bool OpenWindowAt(qint64 threadId, qint64 messageId, bool &hasOlder, bool &hasNewer);
     //上滑翻页：再取更早一页插到窗口头部，返回是否还有更早
-    bool LoadOlder(qint64 threadId);
+    bool LoadWindowPage(qint64 threadId, bool older);
     //把库里的一行还原成内存消息：补全本地资源路径，缺文件时按需排入下载队列。
     //历史同步与本地翻页共用这一条路径，避免两套解析逻辑慢慢跑偏
     std::shared_ptr<TextChatData> MessageFromStored(const StoredMessage &row, int selfUid);
@@ -94,8 +94,9 @@ private:
         ConversationRef conv;
     };
     QHash<QString, PendingImage> _pending_images; //unique_id -> 待上传图片
-    //thread_id -> 已经上报到的 message_id；避免每次切回会话都重复发 4016
-    QHash<qint64, qint64> _read_reported;
+    //分别记服务端已确认的游标和在途请求，失败或断线后可以重报
+    QHash<qint64, qint64> _read_confirmed;
+    QHash<qint64, qint64> _read_pending;
     //发出后等回执的兜底：超过时限仍是"发送中"就标失败，不等用户发现
     void StartSendTimeout(const ConversationRef &conv, const QString &msgId);
 

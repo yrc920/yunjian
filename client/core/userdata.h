@@ -195,6 +195,13 @@ struct ChatThreadData {
     bool _pinned = false;
     bool _muted = false;
     bool _hidden = false;
+    //搜索窗口尚未读到最新时，会话预览仍跟随最新一条
+    std::shared_ptr<TextChatData> _later_preview;
+    std::shared_ptr<TextChatData> LatestMessage() const
+    {
+        return _later_preview ? _later_preview : (_chat_msgs.empty() ? nullptr : _chat_msgs.back());
+    }
+    qint64 _peer_read_id = 0; //对端已读游标，处理先到的已读通知与后到的发送回执
     QString _draft_preview; //草稿纯文本，会话列表用它替代最后一条消息
 };
 

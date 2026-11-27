@@ -148,7 +148,12 @@ public:
     bool isGroup() const;
     // 上滑到顶时由界面调用：从本地库再取一页更早的消息。
     //库里已经没有时会立即返回，代价只是一次带索引的空查询
-    Q_INVOKABLE void loadOlderMessages();
+    Q_PROPERTY(bool hasOlderMessages READ hasOlderMessages NOTIFY historyChanged)
+    Q_PROPERTY(bool hasNewerMessages READ hasNewerMessages NOTIFY historyChanged)
+    bool hasOlderMessages() const { return _hasOlderMessages; }
+    bool hasNewerMessages() const { return _hasNewerMessages; }
+    Q_INVOKABLE void loadHistoryPage(bool older);
+    Q_INVOKABLE void loadLatestMessages();
     QVariantMap groupInfo() const;
     QVariantList groupMembers() const;
     QVariantList mentionCandidates() const;
@@ -358,6 +363,7 @@ public:
     Q_INVOKABLE void authApply(int uid, const QString &remark, const QStringList &tags);
 
 signals:
+    void historyChanged();
     void modeChanged();
     void paneChanged();
     void profileChanged();
@@ -401,6 +407,7 @@ signals:
 private:
     // 按当前模式与页面重新判断"正在看哪个会话"，供未读计数使用
     void refreshActiveThread();
+    void loadLatestWindow();
     //进入会话时记下未读起点：第一条未读的服务端消息号，供消息列表画分割线
     void captureEntryUnread(qint64 thread_id);
     void navigate(int mode, int pane);
@@ -450,7 +457,10 @@ private:
     int _entryUnread = 0;
     qint64 _entryDividerId = 0;
     bool _windowActive = true;
-    bool _chatAtBottom = true;
+    bool _chatAtBottom = false;
+    bool _openingHistory = false;
+    bool _hasOlderMessages = false;
+    bool _hasNewerMessages = false;
     int _lastSettingsPane = UserInfoPage; //设置区上次停留的页，切回来时恢复
     //通讯录的选中项独立于聊天内查看的资料
     int _contactProfileUid = 0;

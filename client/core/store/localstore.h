@@ -160,13 +160,9 @@ public:
     void ClearAllMessages();
     //取最近 limit 条（含未回执的本地消息），按消息号升序返回
     QVector<StoredMessage> LoadNewest(qint64 thread_id, int limit, bool *has_more) const;
-    //取比 before_id 更早的一页，按消息号升序返回
-    QVector<StoredMessage> LoadBefore(qint64 thread_id, qint64 before_id, int limit,
-                                      bool *has_more) const;
-    //以 anchor_id 为中心取前后各一页，供搜索结果跳回上下文
-    QVector<StoredMessage> LoadAround(qint64 thread_id, qint64 anchor_id,
-                                      int before, int after,
-                                      bool *has_before, bool *has_after) const;
+    //按消息号向前或向后取一页，始终按升序返回
+    QVector<StoredMessage> LoadPage(qint64 thread_id, qint64 anchor_id, int limit,
+                                   bool older, bool *has_more) const;
     //本机已缓存文本消息的模糊搜索；thread_id 为 0 表示全部会话
     QVector<MessageSearchHit> SearchMessages(const QString &keyword, qint64 thread_id,
                                              int limit) const;

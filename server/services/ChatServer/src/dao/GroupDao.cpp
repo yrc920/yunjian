@@ -160,8 +160,7 @@ bool MysqlDao::GetGroupInfo(int uid, long long thread_id, GroupInfo& info,
 		//JOIN 成员行同时完成"是不是群成员"的校验，非成员查不到任何行
 		auto row = con->sql(
 			"SELECT c.name, c.notice, c.owner_id, UNIX_TIMESTAMP(c.created_at), c.icon, "
-			"(SELECT COUNT(*) FROM conversation_member g WHERE g.thread_id = c.thread_id), "
-			"cm.role, cm.muted, cm.nickname, cm.last_read_message_id, c.icon_owner "
+			"cm.role, cm.muted, cm.nickname, c.icon_owner "
 			"FROM conversation c JOIN conversation_member cm "
 			"ON cm.thread_id = c.thread_id AND cm.uid = ? "
 			"WHERE c.thread_id = ? AND c.thread_type = 2 AND c.state = 0")
@@ -175,13 +174,12 @@ bool MysqlDao::GetGroupInfo(int uid, long long thread_id, GroupInfo& info,
 		info.owner_id = row[2].get<int>();
 		info.created_at = row[3].isNull() ? 0 : row[3].get<int64_t>();
 		info.icon = row[4].isNull() ? "" : row[4].get<std::string>();
-		info.member_count = row[5].isNull() ? 0 : row[5].get<int>();
-		info.my_role = row[6].get<int>();
-		info.muted = row[7].get<int>() != 0;
-		info.my_nick = row[8].get<std::string>();
-		info.last_read_message_id = row[9].isNull() ? 0 : row[9].get<int64_t>();
-		info.icon_owner = row[10].isNull() ? 0 : row[10].get<int>();
+		info.my_role = row[5].get<int>();
+		info.muted = row[6].get<int>() != 0;
+		info.my_nick = row[7].get<std::string>();
+		info.icon_owner = row[8].get<int>();
 		LoadGroupMembers(*con, thread_id, members);
+		info.member_count = static_cast<int>(members.size());
 		return true;
 	}
 	catch (MysqlError& e) {
@@ -200,13 +198,9 @@ int MysqlDao::UpdateGroupField(long long thread_id, int uid, GroupField field,
 	if (!con)
 		return ErrorCodes::RPCFailed;
 	try {
-		int role = -1;
-		bool muted = false;
-		long long last_read = 0;
-		GroupMemberInfo member;
-		if (!GetGroupMemberOn(con.Get(), thread_id, uid, member, muted, last_read))
+		const int role = GetGroupRoleOn(con.Get(), thread_id, uid);
+		if (role < 0)
 			return ErrorCodes::GroupNotFound;
-		role = member.role;
 
 		if (field == GroupField::Name || field == GroupField::Notice
 			|| field == GroupField::Icon) {
@@ -258,10 +252,7 @@ int MysqlDao::InviteGroupMembers(long long thread_id, int operator_uid,
 	if (!con)
 		return ErrorCodes::RPCFailed;
 	try {
-		GroupMemberInfo self;
-		bool muted = false;
-		long long last_read = 0;
-		if (!GetGroupMemberOn(con.Get(), thread_id, operator_uid, self, muted, last_read))
+		if (GetGroupRoleOn(con.Get(), thread_id, operator_uid) < 0)
 			return ErrorCodes::GroupNotFound;
 
 		auto count_row = con->sql(
@@ -363,21 +354,19 @@ int MysqlDao::RemoveGroupMember(long long thread_id, int operator_uid, int targe
 	if (!con)
 		return ErrorCodes::RPCFailed;
 	try {
-		GroupMemberInfo self;
-		GroupMemberInfo target;
-		bool muted = false;
-		long long last_read = 0;
-		if (!GetGroupMemberOn(con.Get(), thread_id, operator_uid, self, muted, last_read))
+		const int self_role = GetGroupRoleOn(con.Get(), thread_id, operator_uid);
+		if (self_role < 0)
 			return ErrorCodes::GroupNotFound;
-		if (!GetGroupMemberOn(con.Get(), thread_id, target_uid, target, muted, last_read))
+		const int target_role = GetGroupRoleOn(con.Get(), thread_id, target_uid);
+		if (target_role < 0)
 			return ErrorCodes::GroupNotFound;
-		if (target.role == static_cast<int>(GroupRole::Owner))
+		if (target_role == static_cast<int>(GroupRole::Owner))
 			return ErrorCodes::GroupDenied;
 		//管理员只能移除普通成员，不能互相踢；群主不受这条限制
-		if (self.role == static_cast<int>(GroupRole::Admin)
-			&& target.role >= static_cast<int>(GroupRole::Admin))
+		if (self_role == static_cast<int>(GroupRole::Admin)
+			&& target_role >= static_cast<int>(GroupRole::Admin))
 			return ErrorCodes::GroupDenied;
-		if (self.role < static_cast<int>(GroupRole::Admin))
+		if (self_role < static_cast<int>(GroupRole::Admin))
 			return ErrorCodes::GroupDenied;
 
 		con->startTransaction();
@@ -406,17 +395,15 @@ int MysqlDao::SetGroupAdmin(long long thread_id, int operator_uid, int target_ui
 	if (!con)
 		return ErrorCodes::RPCFailed;
 	try {
-		GroupMemberInfo self;
-		GroupMemberInfo target;
-		bool muted = false;
-		long long last_read = 0;
-		if (!GetGroupMemberOn(con.Get(), thread_id, operator_uid, self, muted, last_read))
+		const int self_role = GetGroupRoleOn(con.Get(), thread_id, operator_uid);
+		if (self_role < 0)
 			return ErrorCodes::GroupNotFound;
-		if (self.role != static_cast<int>(GroupRole::Owner))
+		if (self_role != static_cast<int>(GroupRole::Owner))
 			return ErrorCodes::GroupDenied;
-		if (!GetGroupMemberOn(con.Get(), thread_id, target_uid, target, muted, last_read))
+		const int target_role = GetGroupRoleOn(con.Get(), thread_id, target_uid);
+		if (target_role < 0)
 			return ErrorCodes::GroupNotFound;
-		if (target.role == static_cast<int>(GroupRole::Owner))
+		if (target_role == static_cast<int>(GroupRole::Owner))
 			return ErrorCodes::GroupDenied;
 
 		const int role = admin ? static_cast<int>(GroupRole::Admin)
@@ -439,12 +426,10 @@ int MysqlDao::LeaveGroup(long long thread_id, int uid)
 	if (!con)
 		return ErrorCodes::RPCFailed;
 	try {
-		GroupMemberInfo self;
-		bool muted = false;
-		long long last_read = 0;
-		if (!GetGroupMemberOn(con.Get(), thread_id, uid, self, muted, last_read))
+		const int self_role = GetGroupRoleOn(con.Get(), thread_id, uid);
+		if (self_role < 0)
 			return ErrorCodes::GroupNotFound;
-		if (self.role == static_cast<int>(GroupRole::Owner))
+		if (self_role == static_cast<int>(GroupRole::Owner))
 			return ErrorCodes::GroupDenied;
 
 		con->startTransaction();
@@ -479,7 +464,7 @@ int MysqlDao::DismissGroup(long long thread_id, int uid)
 		//软删：只打标记，成员与消息都留着，供审计与保留策略处理；
 		//直接删会级联掉消息，群解散后历史就再也查不到了
 		con->sql(
-			"UPDATE conversation SET state = 1, dissolved_at = NOW() "
+			"UPDATE conversation SET state = 1 "
 			"WHERE thread_id = ? AND state = 0")
 			.bind(thread_id).execute();
 		return ErrorCodes::Success;
@@ -746,59 +731,13 @@ bool MysqlDao::SaveGroupResourceMessage(int sender_id, long long thread_id,
 	}
 }
 
-bool MysqlDao::MarkGroupRead(int uid, long long thread_id, long long last_message_id)
+//角色检查只读成员行；不存在、已解散或不是群聊时返回 -1
+int MysqlDao::GetGroupRoleOn(MysqlSession* session, long long thread_id, int uid)
 {
-	if (uid <= 0 || thread_id <= 0 || last_message_id <= 0)
-		return false;
-	auto con = pool_->Acquire();
-	if (!con)
-		return false;
-	try {
-		//GREATEST 保证游标只前进：乱序到达的旧"已读"不会把未读数又拉回来
-		auto result = con->sql(
-			"UPDATE conversation_member SET last_read_message_id = "
-			"GREATEST(last_read_message_id, ?) WHERE thread_id = ? AND uid = ?")
-			.bind(static_cast<int64_t>(last_message_id)).bind(thread_id).bind(uid).execute();
-		if (result.getAffectedItemsCount() > 0)
-			return true;
-		//值没变化时 affected 为 0，仍要确认是群成员，不能把"不是成员"当成成功
-		GroupMemberInfo member;
-		bool muted = false;
-		long long last_read = 0;
-		return GetGroupMemberOn(con.Get(), thread_id, uid, member, muted, last_read);
-	}
-	catch (MysqlError& e) {
-		LOG_ERROR << "mysql error marking group read: " << e.what();
-		return false;
-	}
-}
-
-//同一连接内复用：群资料、权限判断、消息写入都要先确认"我是不是这个群的成员"
-bool MysqlDao::GetGroupMemberOn(MysqlSession* session, long long thread_id, int uid,
-	GroupMemberInfo& member, bool& muted, long long& last_read_message_id)
-{
-	muted = false;
-	last_read_message_id = 0;
 	auto row = session->sql(
-		"SELECT cm.uid, u.name, u.nick, u.icon, u.sex, cm.role, cm.nickname, "
-		"cm.muted, cm.last_read_message_id, UNIX_TIMESTAMP(cm.joined_at) "
-		"FROM conversation_member cm "
+		"SELECT cm.role FROM conversation_member cm "
 		"JOIN conversation c ON c.thread_id = cm.thread_id AND c.thread_type = 2 "
-		"  AND c.state = 0 "
-		"JOIN user u ON u.uid = cm.uid "
-		"WHERE cm.thread_id = ? AND cm.uid = ?")
+		"AND c.state = 0 WHERE cm.thread_id = ? AND cm.uid = ?")
 		.bind(thread_id).bind(uid).execute().fetchOne();
-	if (row.isNull())
-		return false;
-	member.uid = row[0].get<int>();
-	member.name = row[1].get<std::string>();
-	member.nick = row[2].get<std::string>();
-	member.icon = row[3].get<std::string>();
-	member.sex = row[4].get<int>();
-	member.role = row[5].get<int>();
-	member.group_nick = row[6].get<std::string>();
-	muted = row[7].get<int>() != 0;
-	last_read_message_id = row[8].isNull() ? 0 : row[8].get<int64_t>();
-	member.joined_at = row[9].isNull() ? 0 : row[9].get<int64_t>();
-	return true;
+	return row.isNull() ? -1 : row[0].get<int>();
 }

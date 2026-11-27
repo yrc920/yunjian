@@ -226,6 +226,18 @@ ChatService::ChatService()
         if (success)
             QTimer::singleShot(0, qApp, [this] { RetryImageDownloads(); });
     });
+    auto *tcp = TcpMgr::GetInstance().get();
+    QObject::connect(tcp, &TcpMgr::sig_mark_read_rsp, qApp, [this](const QJsonObject &data) {
+        const qint64 threadId = data.value("thread_id").toInteger();
+        const qint64 messageId = data.value("message_id").toInteger();
+        if (_read_pending.value(threadId) == messageId)
+            _read_pending.remove(threadId);
+        if (threadId > 0 && messageId > 0 && data.value("error").toInt(-1) == 0)
+            _read_confirmed[threadId] = qMax(_read_confirmed.value(threadId), messageId);
+    });
+    QObject::connect(tcp, &TcpMgr::sig_connection_closed, qApp, [this] {
+        _read_pending.clear();
+    });
     //换账号前把上一个账号的待上传图、在途下载和排队任务一起作废，
     //否则新账号可能继续按旧资源名下载，文件会落到新账号目录里
     QObject::connect(UserMgr::GetInstance().get(), &UserMgr::SessionCleared,
@@ -234,7 +246,8 @@ ChatService::ChatService()
         _pending_resources.clear();
         _pending_videos.clear();
         _video_by_thumb.clear();
-        _read_reported.clear(); //换账号后已读位置要重新上报
+        _read_confirmed.clear();
+        _read_pending.clear();
         for (auto it = _chat_downloads.constBegin(); it != _chat_downloads.constEnd(); ++it) {
             UserMgr::GetInstance()->RemoveDownloadFile(it.key());
             if (!it.value().path.isEmpty())
@@ -356,18 +369,19 @@ QString ChatService::ResourcePath(ChatMsgType type, const QString &name)
     return UserMgr::ResourcePath(type, name);
 }
 
-//把会话已读到最新。只取已经有服务端消息号的消息，本地还没回执的占位不算；
-//同一 thread 上报到同一个位置时直接跳过，避免切换会话反复发请求。
-//群聊由服务端推进成员表的已读游标，单聊仍按 is_read 标记
-void ChatService::MarkSessionRead(const ConversationRef &conv)
+//只有当前正在阅读的会话才上报已读；游标从实际加载的消息中取
+void ChatService::MarkSessionRead(qint64 threadId)
 {
-    if (conv._thread_id <= 0)
+    auto *mgr = UserMgr::GetInstance().get();
+    if (threadId <= 0 || threadId != mgr->ActiveThread()
+        || !SessionService::GetInstance()->isReady())
         return;
-    const qint64 threadId = conv._thread_id;
-    const qint64 lastId = UserMgr::GetInstance()->LastMessageId(conv);
-    if (lastId <= 0 || _read_reported.value(threadId, 0) >= lastId)
+
+    const qint64 lastId = mgr->LastMessageId(threadId);
+    if (lastId <= 0 || _read_confirmed.value(threadId) >= lastId
+        || _read_pending.value(threadId) >= lastId)
         return;
-    _read_reported[threadId] = lastId;
+    _read_pending[threadId] = lastId;
 
     QJsonObject frame;
     frame["thread_id"] = threadId;
@@ -1419,74 +1433,77 @@ std::shared_ptr<TextChatData> ChatService::MessageFromStored(const StoredMessage
     return message;
 }
 
-//打开会话：用库里最近一页替换内存窗口。返回 true 表示库里还有更早的消息
+//打开会话：用库里最近一页替换内存窗口
 bool ChatService::OpenWindow(qint64 threadId)
 {
     auto *mgr = UserMgr::GetInstance().get();
-    if (!mgr->ThreadData(threadId))
+    auto thread = mgr->ThreadData(threadId);
+    if (!thread)
         return false;
 
-    bool hasMore = false;
-    const auto rows = LocalStore::GetInstance()->LoadNewest(threadId, kWindowPageSize, &hasMore);
-    std::vector<std::shared_ptr<TextChatData>> messages;
-    messages.reserve(static_cast<size_t>(rows.size()));
-    for (const auto &row : rows)
-        messages.push_back(MessageFromStored(row, mgr->GetUid()));
-    mgr->SetThreadWindow(threadId, std::move(messages));
-    return hasMore;
-}
-
-//搜索结果跳回：装载 anchor 前后各一页，消息列表随后定位到 anchor
-bool ChatService::OpenWindowAt(qint64 threadId, qint64 messageId)
-{
-    auto *mgr = UserMgr::GetInstance().get();
-    if (threadId <= 0 || messageId <= 0 || !mgr->ThreadData(threadId))
+    bool hasOlder = false;
+    auto *store = LocalStore::GetInstance().get();
+    if (!store->IsOpen()) {
+        mgr->SetThreadWindow(threadId, thread->_chat_msgs);
         return false;
-
-    bool hasBefore = false;
-    bool hasAfter = false;
-    const auto rows = LocalStore::GetInstance()->LoadAround(
-        threadId, messageId, kWindowPageSize, kWindowPageSize, &hasBefore, &hasAfter);
-    if (rows.isEmpty())
-        return false;
-
-    std::vector<std::shared_ptr<TextChatData>> messages;
-    messages.reserve(static_cast<size_t>(rows.size()));
-    for (const auto &row : rows)
-        messages.push_back(MessageFromStored(row, mgr->GetUid()));
-    mgr->SetThreadWindow(threadId, std::move(messages));
-    //调用方只关心是否装载成功；更早/更晚的余量由列表滚动时再按需加载
-    return !rows.isEmpty();
-}
-
-//上滑翻页：以窗口里最小的服务端消息号为游标向前取一页
-bool ChatService::LoadOlder(qint64 threadId)
-{
-    auto *mgr = UserMgr::GetInstance().get();
-    auto data = mgr->ThreadData(threadId);
-    if (!data)
-        return false;
-
-    qint64 first = 0;
-    for (const auto &message : data->_chat_msgs) {
-        if (message && message->_message_id > 0) {
-            first = message->_message_id;
-            break;
-        }
     }
-    if (first <= 0)
-        return false;
 
-    bool hasMore = false;
-    const auto rows = LocalStore::GetInstance()->LoadBefore(threadId, first,
-                                                           kWindowPageSize, &hasMore);
+    const auto rows = store->LoadNewest(threadId, kWindowPageSize, &hasOlder);
     std::vector<std::shared_ptr<TextChatData>> messages;
     messages.reserve(static_cast<size_t>(rows.size()));
     for (const auto &row : rows)
         messages.push_back(MessageFromStored(row, mgr->GetUid()));
-    if (!messages.empty())
+    mgr->SetThreadWindow(threadId, std::move(messages));
+    return hasOlder;
+}
+
+//搜索定位与手动翻页读取同一段按消息号排序的本地历史
+bool ChatService::OpenWindowAt(qint64 threadId, qint64 messageId, bool &hasOlder, bool &hasNewer)
+{
+    auto *mgr = UserMgr::GetInstance().get();
+    if (messageId <= 0 || !mgr->ThreadData(threadId))
+        return false;
+
+    auto *store = LocalStore::GetInstance().get();
+    const auto before = store->LoadPage(threadId, messageId + 1, kWindowPageSize, true, &hasOlder);
+    if (before.isEmpty() || before.constLast().server_id != messageId)
+        return false;
+    const auto after = store->LoadPage(threadId, messageId, kWindowPageSize, false, &hasNewer);
+
+    std::vector<std::shared_ptr<TextChatData>> messages;
+    messages.reserve(static_cast<size_t>(before.size() + after.size()));
+    for (const auto &row : before)
+        messages.push_back(MessageFromStored(row, mgr->GetUid()));
+    for (const auto &row : after)
+        messages.push_back(MessageFromStored(row, mgr->GetUid()));
+    mgr->SetThreadWindow(threadId, std::move(messages), hasNewer);
+    return true;
+}
+
+bool ChatService::LoadWindowPage(qint64 threadId, bool older)
+{
+    auto *mgr = UserMgr::GetInstance().get();
+    auto thread = mgr->ThreadData(threadId);
+    if (!thread || thread->_chat_msgs.empty())
+        return false;
+
+    const qint64 anchor = older ? thread->_chat_msgs.front()->_message_id
+                               : mgr->LastMessageId(threadId);
+    if (anchor <= 0)
+        return false;
+
+    bool hasMore = false;
+    const auto rows = LocalStore::GetInstance()->LoadPage(
+        threadId, anchor, kWindowPageSize, older, &hasMore);
+    std::vector<std::shared_ptr<TextChatData>> messages;
+    messages.reserve(static_cast<size_t>(rows.size()));
+    for (const auto &row : rows)
+        messages.push_back(MessageFromStored(row, mgr->GetUid()));
+    if (older)
         mgr->PrependChatMsgs(threadId, messages);
-    return hasMore && !messages.empty();
+    else
+        mgr->AppendWindowPage(threadId, messages, hasMore);
+    return hasMore;
 }
 
 //清掉本账号已下载的聊天资源。数据库里的消息不动，重新打开会话时按需重新下载

@@ -18,7 +18,7 @@ void FinishTask(const std::shared_ptr<FileTask>& task, int error)
 {
 	//写盘失败时把“已接收序号”退回落盘位置，客户端重传这一片不会因为窗口超前面被拒
 	if (error != ErrorCodes::Success) {
-		auto info = LogicSystem::GetInstance()->GetFileInfo(task->_md5);
+		auto info = LogicSystem::GetInstance()->GetFileInfo(task->_uid, task->_md5);
 		if (info)
 			info->_accepted_seq = info->_seq;
 	}
@@ -141,7 +141,7 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 	//窗口发送可能让多个分片同时在途，进度只能向前，不能被较早的分片回退。
 	//Redis 只在每 16 片或每 1 MB 落一次，最后一片必落：2KB 分片下每片写一次 Redis
 	//会让 10MB 文件产生 5120 次 SET，远比文件本体传输贵
-	auto file_info = LogicSystem::GetInstance()->GetFileInfo(task->_md5);
+	auto file_info = LogicSystem::GetInstance()->GetFileInfo(task->_uid, task->_md5);
 	if (file_info && task->_seq > file_info->_seq) {
 		const long long previous = file_info->_trans_size;
 		file_info->_seq = task->_seq; //最后落盘的分片序号

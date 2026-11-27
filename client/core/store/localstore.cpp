@@ -1,5 +1,6 @@
 #include "log.h"
 #include "localstore.h"
+#include "userdata.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -640,8 +641,8 @@ void LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
         "content = excluded.content,"
         "mentions = excluded.mentions,"
         "created_at = excluded.created_at,"
-        "status = excluded.status,"
-        "is_read = excluded.is_read,"
+        "status = CASE WHEN message.is_read THEN message.status ELSE excluded.status END,"
+        "is_read = MAX(message.is_read, excluded.is_read),"
         "recalled = excluded.recalled,"
         "recalled_text = COALESCE(NULLIF(excluded.recalled_text, ''), message.recalled_text),"
         "resource_name = excluded.resource_name,"
@@ -650,7 +651,6 @@ void LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
         "file_size = excluded.file_size,"
         "thumb_name = excluded.thumb_name"));
 
-    qint64 max_id = 0;
     bool ok = true;
     for (const StoredMessage &message : batch) {
         //位置绑定必须按序号覆盖：addBindValue 会累加，第二次 exec 就会参数个数不符
@@ -677,17 +677,16 @@ void LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
             ok = false;
             break;
         }
-        max_id = qMax(max_id, message.server_id);
     }
 
-    if (ok) {
+    if (ok && cursor > 0) {
         const qint64 now = QDateTime::currentSecsSinceEpoch();
         QSqlQuery bump(_db);
         bump.prepare(QStringLiteral(
             "UPDATE thread SET sync_cursor = CASE WHEN ? > sync_cursor THEN ? ELSE sync_cursor END,"
             " synced_at = ? WHERE thread_id = ?"));
-        bump.addBindValue(cursor > 0 ? cursor : max_id);
-        bump.addBindValue(cursor > 0 ? cursor : max_id);
+        bump.addBindValue(cursor);
+        bump.addBindValue(cursor);
         bump.addBindValue(now);
         bump.addBindValue(thread_id);
         if (!bump.exec()) {
@@ -705,8 +704,7 @@ void LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
 void LocalStore::SaveMessage(qint64 thread_id, int thread_type, int peer_uid,
                              const StoredMessage &message)
 {
-    SaveMessages(thread_id, thread_type, peer_uid, QVector<StoredMessage>{message},
-                 message.server_id);
+    SaveMessages(thread_id, thread_type, peer_uid, QVector<StoredMessage>{message}, 0);
 }
 
 //回执补号：先尝试就地更新占位行；若唯一索引冲突（同步已先落库），
@@ -722,14 +720,15 @@ void LocalStore::UpdateMessageAck(qint64 thread_id, const QString &client_msg_id
     }
     QSqlQuery update(_db);
     update.prepare(QStringLiteral(
-        "UPDATE OR IGNORE message SET server_id = ?, created_at = ?, status = ? "
-        "WHERE thread_id = ? AND client_msg_id = ? AND server_id IS NULL"));
+        "UPDATE OR IGNORE message SET server_id = ?, created_at = ?, status = ?, "
+        "is_read = MAX(is_read, ?) WHERE thread_id = ? AND client_msg_id = ? AND server_id IS NULL"));
     update.addBindValue(server_id);
     update.addBindValue(created_at);
     update.addBindValue(status);
+    update.addBindValue(status == static_cast<int>(ChatMessageStatus::Read) ? 1 : 0);
     update.addBindValue(thread_id);
     update.addBindValue(textValue(client_msg_id));
-    const bool ok = update.exec();
+    bool ok = update.exec();
     if (!ok)
         logError(update);
 
@@ -738,8 +737,10 @@ void LocalStore::UpdateMessageAck(qint64 thread_id, const QString &client_msg_id
         "DELETE FROM message WHERE thread_id = ? AND client_msg_id = ? AND server_id IS NULL"));
     cleanup.addBindValue(thread_id);
     cleanup.addBindValue(textValue(client_msg_id));
-    if (!cleanup.exec())
+    if (ok && !cleanup.exec()) {
         logError(cleanup);
+        ok = false;
+    }
 
     if (ok)
         _db.commit();
@@ -785,7 +786,7 @@ void LocalStore::MarkReadTo(qint64 thread_id, int self_uid, qint64 up_to_message
     QSqlQuery query(_db);
     query.prepare(QStringLiteral(
         "UPDATE message SET status = 4, is_read = 1 "
-        "WHERE thread_id = ? AND sender_id = ? AND server_id IS NOT NULL AND server_id <= ?"));
+        "WHERE thread_id = ? AND sender_id = ? AND server_id <= ? AND is_read = 0"));
     query.addBindValue(thread_id);
     query.addBindValue(self_uid);
     query.addBindValue(up_to_message_id);
@@ -875,20 +876,23 @@ void LocalStore::ClearThreadMessages(qint64 thread_id)
         logError(QStringLiteral("BEGIN"));
         return;
     }
-    QSqlQuery remove(_db);
-    remove.prepare(QStringLiteral("DELETE FROM message WHERE thread_id = ?"));
-    remove.addBindValue(thread_id);
-    bool ok = remove.exec();
-    if (!ok)
-        logError(remove);
-
     QSqlQuery preview(_db);
     preview.prepare(QStringLiteral(
         "UPDATE thread SET last_text = '', last_type = 0, last_sender = 0, "
-        "last_name = '', last_recalled = 0, draft = '' WHERE thread_id = ?"));
+        "last_name = '', last_recalled = 0, draft = '', sync_cursor = MAX(sync_cursor, "
+        "COALESCE((SELECT MAX(server_id) FROM message WHERE thread_id = ?), 0)) "
+        "WHERE thread_id = ?"));
     preview.addBindValue(thread_id);
-    if (!preview.exec()) {
+    preview.addBindValue(thread_id);
+    bool ok = preview.exec();
+    if (!ok)
         logError(preview);
+
+    QSqlQuery remove(_db);
+    remove.prepare(QStringLiteral("DELETE FROM message WHERE thread_id = ?"));
+    remove.addBindValue(thread_id);
+    if (ok && !remove.exec()) {
+        logError(remove);
         ok = false;
     }
 
@@ -907,16 +911,17 @@ void LocalStore::ClearAllMessages()
         logError(QStringLiteral("BEGIN"));
         return;
     }
-    QSqlQuery remove(_db);
-    bool ok = remove.exec(QStringLiteral("DELETE FROM message"));
-    if (!ok)
-        logError(remove);
-
     QSqlQuery preview(_db);
-    if (!preview.exec(QStringLiteral(
-            "UPDATE thread SET last_text = '', last_type = 0, last_sender = 0, "
-            "last_name = '', last_recalled = 0"))) {
+    bool ok = preview.exec(QStringLiteral(
+        "UPDATE thread SET last_text = '', last_type = 0, last_sender = 0, "
+        "last_name = '', last_recalled = 0, sync_cursor = MAX(sync_cursor, "
+        "COALESCE((SELECT MAX(server_id) FROM message WHERE thread_id = thread.thread_id), 0))"));
+    if (!ok)
         logError(preview);
+
+    QSqlQuery remove(_db);
+    if (ok && !remove.exec(QStringLiteral("DELETE FROM message"))) {
+        logError(remove);
         ok = false;
     }
 
@@ -946,7 +951,7 @@ QVector<StoredMessage> LocalStore::LoadNewest(qint64 thread_id, int limit, bool 
 
     QSqlQuery query(_db);
     query.prepare(QStringLiteral("SELECT %1 FROM message WHERE thread_id = ? "
-                                 "ORDER BY (server_id IS NULL) DESC, server_id DESC, id DESC "
+                                 "AND server_id IS NULL ORDER BY id DESC "
                                  "LIMIT ?").arg(QString::fromLatin1(kMessageColumns)));
     query.addBindValue(thread_id);
     query.addBindValue(limit + 1);
@@ -956,6 +961,20 @@ QVector<StoredMessage> LocalStore::LoadNewest(qint64 thread_id, int limit, bool 
     }
     while (query.next())
         messages.push_back(readMessage(query));
+    const int remaining = limit + 1 - static_cast<int>(messages.size());
+    if (remaining > 0) {
+        query.finish();
+        query.prepare(QStringLiteral("SELECT %1 FROM message WHERE thread_id = ? "
+                                     "AND server_id IS NOT NULL ORDER BY server_id DESC LIMIT ?")
+                          .arg(QString::fromLatin1(kMessageColumns)));
+        query.addBindValue(thread_id);
+        query.addBindValue(remaining);
+        if (!query.exec()) {
+            logError(query);
+        }
+        while (query.next())
+            messages.push_back(readMessage(query));
+    }
     if (messages.size() > limit) {
         messages.removeLast();
         if (has_more)
@@ -965,23 +984,22 @@ QVector<StoredMessage> LocalStore::LoadNewest(qint64 thread_id, int limit, bool 
     return messages;
 }
 
-//比 before_id 更早的一页；未回执的消息永远在末尾，不参与向前翻页
-QVector<StoredMessage> LocalStore::LoadBefore(qint64 thread_id, qint64 before_id, int limit,
-                                              bool *has_more) const
+QVector<StoredMessage> LocalStore::LoadPage(qint64 thread_id, qint64 anchor_id, int limit,
+                                             bool older, bool *has_more) const
 {
     QVector<StoredMessage> messages;
-    if (has_more)
-        *has_more = false;
-    if (!IsOpen() || thread_id <= 0 || before_id <= 0 || limit <= 0)
+    *has_more = false;
+    if (!IsOpen() || thread_id <= 0 || anchor_id < 0 || limit <= 0)
         return messages;
 
+    const QString range = older
+        ? QStringLiteral("server_id < ? ORDER BY server_id DESC")
+        : QStringLiteral("server_id > ? ORDER BY server_id");
     QSqlQuery query(_db);
     query.prepare(QStringLiteral("SELECT %1 FROM message WHERE thread_id = ? "
-                                 "AND server_id IS NOT NULL AND server_id < ? "
-                                 "ORDER BY server_id DESC LIMIT ?")
-                      .arg(QString::fromLatin1(kMessageColumns)));
+                                 "AND %2 LIMIT ?").arg(QString::fromLatin1(kMessageColumns), range));
     query.addBindValue(thread_id);
-    query.addBindValue(before_id);
+    query.addBindValue(anchor_id);
     query.addBindValue(limit + 1);
     if (!query.exec()) {
         logError(query);
@@ -991,71 +1009,10 @@ QVector<StoredMessage> LocalStore::LoadBefore(qint64 thread_id, qint64 before_id
         messages.push_back(readMessage(query));
     if (messages.size() > limit) {
         messages.removeLast();
-        if (has_more)
-            *has_more = true;
+        *has_more = true;
     }
-    std::reverse(messages.begin(), messages.end());
-    return messages;
-}
-
-//以 anchor_id 为中心取前后各一页，跳转搜索结果时用；返回按消息号升序
-QVector<StoredMessage> LocalStore::LoadAround(qint64 thread_id, qint64 anchor_id,
-                                              int before, int after,
-                                              bool *has_before, bool *has_after) const
-{
-    QVector<StoredMessage> messages;
-    if (has_before)
-        *has_before = false;
-    if (has_after)
-        *has_after = false;
-    if (!IsOpen() || thread_id <= 0 || anchor_id <= 0 || before <= 0 || after <= 0)
-        return messages;
-
-    QSqlQuery older(_db);
-    older.prepare(QStringLiteral("SELECT %1 FROM message WHERE thread_id = ? "
-                                 "AND server_id IS NOT NULL AND server_id <= ? "
-                                 "ORDER BY server_id DESC LIMIT ?")
-                      .arg(QString::fromLatin1(kMessageColumns)));
-    older.addBindValue(thread_id);
-    older.addBindValue(anchor_id);
-    older.addBindValue(before + 1);
-    if (!older.exec()) {
-        logError(older);
-        return messages;
-    }
-    QVector<StoredMessage> head;
-    while (older.next())
-        head.push_back(readMessage(older));
-    if (head.size() > before) {
-        head.removeLast();
-        if (has_before)
-            *has_before = true;
-    }
-    std::reverse(head.begin(), head.end());
-    messages = head;
-
-    QSqlQuery newer(_db);
-    newer.prepare(QStringLiteral("SELECT %1 FROM message WHERE thread_id = ? "
-                                 "AND server_id IS NOT NULL AND server_id > ? "
-                                 "ORDER BY server_id ASC LIMIT ?")
-                      .arg(QString::fromLatin1(kMessageColumns)));
-    newer.addBindValue(thread_id);
-    newer.addBindValue(anchor_id);
-    newer.addBindValue(after + 1);
-    if (!newer.exec()) {
-        logError(newer);
-        return messages;
-    }
-    QVector<StoredMessage> tail;
-    while (newer.next())
-        tail.push_back(readMessage(newer));
-    if (tail.size() > after) {
-        tail.removeLast();
-        if (has_after)
-            *has_after = true;
-    }
-    for (const auto &item : tail)
-        messages.push_back(item);
+    if (older)
+        std::reverse(messages.begin(), messages.end());
     return messages;
 }
 

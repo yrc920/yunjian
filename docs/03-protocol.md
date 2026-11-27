@@ -127,9 +127,9 @@
 
 **4001 → 4002**：`{fromuid,touid}` → `{error,uid,thread_id,name,nick,icon,sex}`。会话不存在时创建。
 
-**4003 → 4004**：`{fromuid,thread_id,last_time}`，首次都传 0；服务端每页固定 100 条。响应 `{error,thread_list[],load_more}`，返回的 `thread_id` 与 `time` 可作为下一页游标。
+**4003 → 4004**：`{fromuid,thread_id,last_time}`，首次游标传 0。响应 `{error,thread_list[],load_more}`，返回的 `thread_id` 与 `time` 可作为下一页游标。单聊会话项带 `peer_read_message_id`。
 
-**4005 → 4006**：`{fromuid,thread_id,message_id}`，首次传 0。响应 `{error,thread_id,thread_type,load_more,text_array[]}`，每条：
+**4005 → 4006**：`{fromuid,thread_id,message_id}`，首次游标传 0。每页最多 100 条，按帧长提前截页时 `load_more` 为 true。响应 `{error,thread_id,thread_type,load_more,text_array[]}`，每条：
 
 ```json
 {"message_id": 12, "thread_id": 1, "fromuid": 1003, "touid": 1004,
@@ -158,7 +158,7 @@
  "file_size":123456,"thumb":"<md5>.jpg","content":"...","unique_id":"..."}
 ```
 
-**4016 → 4017**：`{thread_id,message_id}`；单聊推进游标并推 4018 给对方，群聊只推进自己的游标。
+**4016 → 4017**：请求 `{thread_id,message_id}`，回包 `{error,thread_id,message_id}`。单聊游标推进后推 4018 给对方，群聊只推进自己的游标。
 
 **4019 → 4020**：`{message_id}`，2 分钟内且必须是发送者；回包带 `thread_id/message_id/thread_type`。成功后双方气泡改为"撤回了一条消息"，正文清空。
 

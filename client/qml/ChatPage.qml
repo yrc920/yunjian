@@ -39,33 +39,6 @@ Item {
     //发送好友申请的小弹层：留在当前聊天里完成，不切到联系人区域
     property bool reAddOpen: false
     property string reAddDraft: ""
-    property bool stickBottom: true //用户停在底部时才自动跟随新消息
-
-    // 到底判定取最后一条消息的底边，而不是 contentHeight：
-    // footer 和行尾留白会让 contentHeight 比实际滚动末端多一截，换账号/窗口后这一截还会变
-    function atListEnd() {
-        if (messageList.count === 0)
-            return true
-        const last = messageList.itemAtIndex(messageList.count - 1)
-        if (!last)
-            return messageList.contentY + messageList.height >= messageList.contentHeight - 8
-        const bottom = last.mapToItem(messageList.contentItem, 0, last.height).y
-        return messageList.contentY + messageList.height >= bottom - 8
-    }
-    //停在底部之外时新到的消息条数：底部浮签用它提示，不把用户强行拉回末尾
-    property int pendingNew: 0
-    property int lastMessageCount: 0
-    // 上滑加载更早消息：插入头部会让内容高度突然变大，这段时间按差值补偿 contentY，
-    // 把用户正在看的那一条按在原地，而不是被新插入的内容顶下去
-    property bool prepending: false
-    property real prependHeight: 0
-    // 刚切进会话的一小段时间：模型在重建、图片在加载，contentY 会被反复改写。
-    // 这段时间内不改写 stickBottom，并持续贴底，避免"打开会话停在第一条"。
-    property bool settling: false
-    //搜索结果跳转期间禁止自动贴底与内容高度变化触发的回尾逻辑
-    property bool jumping: false
-    property int jumpRow: -1
-
     readonly property bool hasAttachment: composerBridge.hasAttachment
     readonly property int headerHeight: Theme.toolbarHeight
     // 正文与输入区共用一个 880 的内容列：超宽窗口不把气泡拉成一条长线
@@ -126,19 +99,8 @@ Item {
         pendingDeleteItems = []
         closeMentionPicker()
         root.emojiOpen = false //换会话时收起面板，避免停在新会话上
-        root.stickBottom = true
-        root.pendingNew = 0
-        root.settling = true
-        root.jumping = false
-        root.jumpRow = -1
-        jumpTimer.stop()
-        root.prepending = false
-        root.prependHeight = 0
-        settleTimer.restart()
-        root.lastMessageCount = root.messages ? root.messages.count : 0
-        if (root.bridge)
-            root.bridge.setChatAtBottom(true)
-        Qt.callLater(messageList.positionViewAtEnd)
+        root.highlightMessageId = 0
+        messageList.resetPosition()
     }
     function syncDraft() {
         if (bridge)
@@ -160,24 +122,10 @@ Item {
             input.focus = false
         }
     }
-    //停/离底部决定当前会话算不算"正在看"：只有贴底时才允许清未读
-    onStickBottomChanged: {
+    function goToLatest() {
         if (root.bridge)
-            root.bridge.setChatAtBottom(stickBottom)
-        if (stickBottom)
-            root.pendingNew = 0
-    }
-
-    // 上滑到顶时向桥接要一页更早的消息：库里没有更早的会立即返回，代价是一次空查询
-    function loadOlder() {
-        if (!root.bridge)
-            return
-        if (root.prepending || root.settling || root.currentThreadId <= 0)
-            return
-        root.prepending = true
-        root.prependHeight = messageList.contentHeight
-        root.bridge.loadOlderMessages()
-        prependTimer.restart()
+            root.bridge.loadLatestMessages()
+        messageList.followLatest()
     }
 
     // 输入区、消息气泡与媒体卡片共用一套右键菜单，父项是整页，坐标直接是页面坐标
@@ -211,13 +159,7 @@ Item {
             root.bridge.clearScrollToMessage()
             return
         }
-        root.settling = false
-        root.stickBottom = false
-        root.pendingNew = 0
-        root.jumping = true
-        root.jumpRow = row
-        messageList.positionViewAtIndex(row, ListView.Center)
-        jumpTimer.restart()
+        messageList.reveal(row)
         root.highlightMessageId = id
         highlightTimer.restart()
         root.bridge.clearScrollToMessage()
@@ -227,7 +169,7 @@ Item {
         function onScrollToMessageChanged() {
             const id = root.bridge ? root.bridge.scrollToMessageId : 0
             if (id > 0)
-                Qt.callLater(function() { root.scrollToMessage(id) })
+                root.scrollToMessage(id)
         }
     }
     Timer {
@@ -235,18 +177,6 @@ Item {
         interval: 2500
         onTriggered: root.highlightMessageId = 0
     }
-    //等列表完成一次布局后再定位一次，随后恢复正常滚动判定
-    Timer {
-        id: jumpTimer
-        interval: 700
-        onTriggered: {
-            if (root.jumpRow >= 0)
-                messageList.positionViewAtIndex(root.jumpRow, ListView.Center)
-            root.jumping = false
-            root.jumpRow = -1
-        }
-    }
-
     Connections {
         target: root.bridge
         function onResourceSaved(ok, path) {
@@ -613,11 +543,15 @@ Item {
                         : (root.inputLocked ? readOnlyBar.top : composer.top)
     }
 
-    ListView {
+    ChatTimeline {
         id: messageList
         objectName: "messageList"
         // 消息搜索打开时锁住列表：面板里的结果滚到边界也不会带着消息一起滚
-        interactive: !root.messageSearchOpen
+        interactive: root.visible && root.enabled && !root.messageSearchOpen
+        hasOlder: root.bridge ? root.bridge.hasOlderMessages : false
+        hasNewer: root.bridge ? root.bridge.hasNewerMessages : false
+        onPageRequested: (older) => { if (root.bridge) root.bridge.loadHistoryPage(older) }
+        onReadingLatestChanged: if (root.bridge) root.bridge.setChatAtBottom(readingLatest)
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: root.blockedText.length > 0 ? blockedBar.bottom
@@ -629,10 +563,8 @@ Item {
         // 留白用 header/footer 放在内容里：滚动时消息可以经过这段；底部 18，最后一条离输入框约 20
         header: Item { width: messageList.width; height: 24 }
         footer: Item { width: messageList.width; height: 18 }
-        clip: true
         spacing: 14
         model: root.messages
-        boundsBehavior: Flickable.StopAtBounds
 
         // 每行只创建一种气泡：文本/图片用 ChatBubble，视频/文件用 MediaBubble。
         // 之前两种组件同时存在，隐藏的图片也会解码缩略图，长会话快速滚动时非常卡。
@@ -739,7 +671,8 @@ Item {
                 Loader {
                     id: loader
                     width: parent.width
-                    visible: !model.recalled && !model.isSystem
+                    active: !model.recalled && !model.isSystem
+                    visible: active
                     sourceComponent: (model.msgType === 2 || model.msgType === 3)
                         ? mediaComponent : bubbleComponent
                 }
@@ -854,94 +787,6 @@ Item {
             }
         }
 
-        // 只有停在底部时才跟随新消息；向上翻历史时不再被拉回底部，
-        // 图片异步加载导致的高度变化也用短定时器合并，避免连续跳动
-        onCountChanged: {
-            const total = messageList.count
-            const delta = total - root.lastMessageCount
-            root.lastMessageCount = total
-            if (root.jumping)
-                return
-            //正在向前补历史时不贴底：那会把刚翻上去的内容又甩回末尾，也不该计新消息
-            if (root.prepending)
-                return
-            if (delta > 0 && !root.stickBottom && !root.settling)
-                root.pendingNew += delta
-            if (root.stickBottom || root.settling) {
-                root.pendingNew = 0
-                Qt.callLater(messageList.positionViewAtEnd)
-            }
-        }
-        onContentHeightChanged: {
-            if (root.jumping)
-                return
-            //插入期间按差值把 contentY 往下推，视觉上内容停在原位
-            if (root.prepending) {
-                messageList.contentY += messageList.contentHeight - root.prependHeight
-                root.prependHeight = messageList.contentHeight
-            }
-            if ((root.stickBottom || root.settling) && !messageList.moving)
-                scrollTimer.restart()
-        }
-        //离底部 64px 内就视为“在底部”：图片加载让 contentHeight 变高时还能继续跟到底，
-        //快速滚动到末尾也不会停在最后一张图上
-        onMovementEnded: {
-            //用户主动拖动说明要自己看，settling 立即结束，jumping 也取消，不再强行贴底
-            if (root.jumping) {
-                root.jumping = false
-                root.jumpRow = -1
-                jumpTimer.stop()
-            }
-            if (root.settling) {
-                root.settling = false
-                settleTimer.stop()
-            }
-            // 只有真正贴到底（8px）才继续跟随；小范围向上滚动不能被拉回，否则滚轮会一卡一卡
-            root.stickBottom = root.atListEnd()
-        }
-        onContentYChanged: {
-            if (root.jumping)
-                return
-            //settling 期间的位置变化是程序贴底造成的，不能据此判定"用户翻上去了"
-            if (root.settling)
-                return
-            // 滚轮滚动时 moving/flicking 可能一直为真、也未必发 movementEnded；
-            // 只要位置到了底部就恢复跟随，否则「回到最新」会在已经到底时还亮着
-            root.stickBottom = root.atListEnd()
-            //离顶部 120px 内就开始预取，别等真的拉到 0 才发请求
-            if (contentY < 120 && count > 0 && !root.prepending)
-                root.loadOlder()
-        }
-    }
-
-    // 打开会话后的贴底窗口：模型重建与首屏图片加载都在这段时间内完成
-    Timer {
-        id: settleTimer
-        interval: 320
-        onTriggered: {
-            root.settling = false
-            if (root.jumping)
-                return
-            if (root.stickBottom)
-                messageList.positionViewAtEnd()
-        }
-    }
-
-    // 前插补偿的观察窗口：委托是懒创建的，内容高度会在几帧内分几次变大，
-    // 因此留一小段时间持续按差值补偿，而不是只算一次
-    Timer {
-        id: prependTimer
-        interval: 160
-        onTriggered: {
-            root.prepending = false
-            root.prependHeight = 0
-        }
-    }
-
-    Timer {
-        id: scrollTimer
-        interval: 40
-        onTriggered: if (root.stickBottom && !root.jumping) messageList.positionViewAtEnd()
     }
 
     // 没有消息时只显示一个轻提示，输入区仍然可以正常使用
@@ -1034,7 +879,7 @@ Item {
         height: 40
         radius: 20
         z: 20
-        visible: !root.stickBottom && messageList.count > 0
+        visible: !messageList.following && messageList.count > 0
             && !root.selecting && !root.inputLocked
         color: toLatestArea.containsMouse ? Theme.panelAlt : Theme.panelBg
         border.width: 1
@@ -1054,8 +899,7 @@ Item {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: {
-                root.stickBottom = true
-                Qt.callLater(messageList.positionViewAtEnd)
+                root.goToLatest()
             }
         }
     }
@@ -1477,7 +1321,7 @@ Item {
     // 上翻历史时新消息到了：不强行拉回底部，只给一张可点的浮签
     Rectangle {
         id: newMessagePill
-        visible: root.pendingNew > 0 && !root.inputLocked
+        visible: messageList.pendingNew > 0 && !root.inputLocked
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: root.inputLocked ? readOnlyBar.top : composer.top
         anchors.bottomMargin: 12
@@ -1492,7 +1336,7 @@ Item {
         Text {
             id: pillLabel
             anchors.centerIn: parent
-            text: "↓ " + (root.pendingNew > 99 ? "99+" : root.pendingNew) + " 条新消息"
+            text: "↓ " + (messageList.pendingNew > 99 ? "99+" : messageList.pendingNew) + " 条新消息"
             color: Theme.accent
             font.pixelSize: Theme.fontCaption
         }
@@ -1500,9 +1344,7 @@ Item {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
             onClicked: {
-                root.pendingNew = 0
-                root.stickBottom = true
-                messageList.positionViewAtEnd()
+                root.goToLatest()
             }
         }
     }
@@ -1686,8 +1528,7 @@ Item {
 
     // 自己刚发出一条消息：无论之前翻到哪里都跟到底部
     function sent() {
-        root.stickBottom = true
-        Qt.callLater(messageList.positionViewAtEnd)
+        root.goToLatest()
     }
 
     // 撤回后重新编辑：把原文填回输入框，光标放到末尾

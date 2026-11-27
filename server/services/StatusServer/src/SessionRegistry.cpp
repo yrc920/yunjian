@@ -9,7 +9,7 @@
 namespace {
 
 //申请租约：同一 session_id 重入直接返回原 epoch，避免客户端重试把 epoch 推高
-//epoch 取 max(计数器+1, Redis 当前毫秒)，Redis 被清空后也不会回退到旧值以下
+//epoch 取近期计数、当前租约与 Redis 时间的最大值；离线用户的计数自动过期
 const char* kAllocateScript = R"lua(
 local cur_sid = redis.call('HGET', KEYS[1], 'sid')
 if cur_sid == ARGV[1] then
@@ -22,11 +22,11 @@ if cnt == 1 then redis.call('PEXPIRE', KEYS[3], ARGV[4]) end
 if cnt > tonumber(ARGV[5]) then return {-1, 0, '', ''} end
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
-local epoch = tonumber(redis.call('GET', KEYS[2]) or '0') + 1
-if epoch < now then epoch = now end
+local previous = tonumber(redis.call('HGET', KEYS[1], 'epoch') or '0')
+local epoch = math.max(now, previous + 1, tonumber(redis.call('GET', KEYS[2]) or '0') + 1)
 local prev_inst = redis.call('HGET', KEYS[1], 'inst') or ''
 local prev_sid = redis.call('HGET', KEYS[1], 'sid') or ''
-redis.call('SET', KEYS[2], epoch)
+redis.call('SET', KEYS[2], epoch, 'EX', 86400)
 redis.call('HSET', KEYS[1], 'sid', ARGV[1], 'inst', ARGV[2], 'epoch', epoch)
 redis.call('PEXPIRE', KEYS[1], ARGV[3])
 return {1, epoch, prev_inst, prev_sid}
@@ -46,7 +46,7 @@ local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 local epoch = tonumber(redis.call('GET', KEYS[2]) or '0') + 1
 if epoch < now then epoch = now end
-redis.call('SET', KEYS[2], epoch)
+redis.call('SET', KEYS[2], epoch, 'EX', 86400)
 redis.call('HSET', KEYS[1], 'sid', ARGV[1], 'inst', ARGV[3], 'epoch', epoch)
 redis.call('PEXPIRE', KEYS[1], ARGV[2])
 return {1, epoch}

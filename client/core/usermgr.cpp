@@ -228,37 +228,29 @@ bool UserMgr::UpdateFriendProfile(int uid, const QString &nick, const QString &d
 
 //对端已读：只处理自己发的、已经有服务端消息号的那些，回执没回来的不参与。
 //群聊不做逐条已读，这条路径只服务单聊
-bool UserMgr::MarkMessagesReadTo(int peer_uid, qint64 last_read_id)
+bool UserMgr::MarkMessagesReadTo(qint64 thread_id, qint64 last_read_id)
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
-    if (last_read_id <= 0)
+    const int peer_uid = FriendIdByThread(thread_id);
+    auto info = _friend_map.value(peer_uid);
+    if (!info || last_read_id <= info->_chat_thread->_peer_read_id || !_user_info)
         return false;
-    const int self_uid = _user_info ? _user_info->_uid : 0;
 
-    auto find_it = _friend_map.find(peer_uid);
-    const qint64 thread_id = find_it != _friend_map.end() && (*find_it)
-        ? (*find_it)->_chat_thread->_thread_id : 0;
-    //库里先改：窗口只保留最近一页，早于窗口的自己的消息不在内存里，也要变成已读
-    if (thread_id > 0)
-        LocalStore::GetInstance()->MarkReadTo(thread_id, self_uid, last_read_id);
-
-    if (find_it == _friend_map.end() || !(*find_it))
-        return false;
+    auto &thread = *info->_chat_thread;
+    thread._peer_read_id = last_read_id;
+    const int self_uid = _user_info->_uid;
+    LocalStore::GetInstance()->MarkReadTo(thread_id, self_uid, last_read_id);
 
     bool changed = false;
-    for (const auto &msg : (*find_it)->_chat_thread->_chat_msgs) {
-        if (!msg || msg->_from_uid != self_uid)
-            continue;
-        if (msg->_message_id <= 0 || msg->_message_id > last_read_id)
-            continue;
-        if (msg->_status == ChatMessageStatus::Read)
+    for (const auto &msg : thread._chat_msgs) {
+        if (!msg || msg->_from_uid != self_uid || msg->_message_id <= 0
+            || msg->_message_id > last_read_id || msg->_status == ChatMessageStatus::Read)
             continue;
         msg->_status = ChatMessageStatus::Read;
         changed = true;
     }
-
     if (changed)
-        emit ConversationChanged((*find_it)->_chat_thread->_thread_id, peer_uid);
+        emit ConversationChanged(thread_id, peer_uid);
     return changed;
 }
 
@@ -1140,7 +1132,7 @@ void UserMgr::AddFriend(std::shared_ptr<AuthInfo> auth_info)
 //按会话追加消息：单聊写好友对象里的容器，群聊写群对象。
 //找到容器后统一走 ChatThreadData::AppendMsgs，去重、覆盖回执字段与排序只维护一份
 void UserMgr::AppendChatMsgs(const ConversationRef &conv,
-                             std::vector<std::shared_ptr<TextChatData>> msgs)
+                             std::vector<std::shared_ptr<TextChatData>> msgs, qint64 sync_cursor)
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     std::shared_ptr<ChatThreadData> thread;
@@ -1160,32 +1152,41 @@ void UserMgr::AppendChatMsgs(const ConversationRef &conv,
     if (thread_id > 0) {
         QVector<StoredMessage> stored;
         stored.reserve(static_cast<int>(msgs.size()));
-        qint64 cursor = 0;
         for (const auto &message : msgs) {
             if (!message)
                 continue;
+            if (message->_status == ChatMessageStatus::Sent && message->_message_id > 0
+                && message->_message_id <= thread->_peer_read_id
+                && _user_info && message->_from_uid == _user_info->_uid)
+                message->_status = ChatMessageStatus::Read;
             stored.push_back(storedFromMessage(message, thread_id));
-            cursor = qMax(cursor, message->_message_id);
         }
-        store->SaveMessages(thread_id, static_cast<int>(kind), conv._peer_uid, stored, cursor);
+        store->SaveMessages(thread_id, static_cast<int>(kind), conv._peer_uid, stored, sync_cursor);
     }
 
     //只有窗口里正在显示的会话保留整段消息；其余会话只留最新一条做列表预览。
     //这里必须用 _window_thread 而不是 _active_thread：后者在切窗口/上翻时会变成 0，
     //拿它判断会把正在看的历史替换成一条
     const bool keep_window = thread_id > 0 && thread_id == _window_thread;
-    if (keep_window) {
+    if (keep_window && _window_has_newer) {
+        for (const auto &message : msgs) {
+            if (message && (!thread->_later_preview || message->_message_id == 0
+                || (thread->_later_preview->_message_id > 0
+                    && message->_message_id >= thread->_later_preview->_message_id)))
+                thread->_later_preview = message;
+        }
+    } else if (keep_window) {
         //回填的历史页整体比窗口更早，只落库、不进内存：硬插进头部会让正在看的人跳位。
         //窗口为空时（首次打开、库里还没有消息）照常追加，让首屏能显示出来
-        const qint64 window_max = thread->_chat_msgs.empty() || !thread->_chat_msgs.back()
-            ? 0 : thread->_chat_msgs.back()->_message_id;
+        const qint64 window_min = thread->_chat_msgs.empty()
+            ? 0 : thread->_chat_msgs.front()->_message_id;
         std::vector<std::shared_ptr<TextChatData>> newer;
         newer.reserve(msgs.size());
         for (const auto &message : msgs) {
             if (!message)
                 continue;
-            if (window_max <= 0 || message->_message_id <= 0
-                || message->_message_id > window_max)
+            if (window_min <= 0 || message->_message_id <= 0
+                || message->_message_id >= window_min)
                 newer.push_back(message);
         }
         if (!newer.empty())
@@ -1206,14 +1207,17 @@ void UserMgr::AppendChatMsgs(const ConversationRef &conv,
         const bool replace = !head || newest->_time > head->_time
             || (newest->_time == head->_time && newest->_message_id > head->_message_id);
         if (replace) {
-            thread->_chat_msgs.clear();
-            thread->_chat_msgs.push_back(newest);
+            auto &rows = thread->_chat_msgs;
+            rows.erase(std::remove_if(rows.begin(), rows.end(), [](const auto &message) {
+                return !message || message->_status != ChatMessageStatus::Sending;
+            }), rows.end());
+            thread->AppendMsgs({newest});
         }
     }
 
     //预览字段跟最后一条一起更新：重启后不必为每个会话再查一次消息
-    if (thread_id > 0 && !thread->_chat_msgs.empty()) {
-        const auto &last = thread->_chat_msgs.back();
+    if (thread_id > 0) {
+        const auto last = thread->LatestMessage();
         if (last) {
             store->SaveThreadPreview(thread_id, last->_time, last->_msg_content,
                                      static_cast<int>(last->_msg_type),
@@ -1315,6 +1319,7 @@ void UserMgr::AppendChatThreads(const QJsonArray &threads)
         store->EnsureThread(thread_id, static_cast<int>(ChatThreadKind::Private), uid);
         store->SaveThreadTime(thread_id, info->_last_time);
         store->SaveThreadUnread(thread_id, unread, _at_me_threads.contains(thread_id));
+        MarkMessagesReadTo(thread_id, item.value("peer_read_message_id").toInteger());
     }
     emit UnreadChanged();
 }
@@ -1422,20 +1427,38 @@ void UserMgr::RestoreFromCache()
 //打开会话：用库里最近一页替换内存窗口。库里才是全量，内存只保留看得见的一段，
 //会话切走再切回时重新取，长期使用内存不会随历史线性增长
 void UserMgr::SetThreadWindow(qint64 thread_id,
-                              std::vector<std::shared_ptr<TextChatData>> msgs)
+                              std::vector<std::shared_ptr<TextChatData>> msgs, bool has_newer)
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     auto data = findThreadData(thread_id);
     if (!data)
         return;
+    if (thread_id != _window_thread) {
+        if (auto previous = findThreadData(_window_thread)) {
+            //等待回执的消息仍需保留，供网络与资源回调更新
+            auto &rows = previous->_chat_msgs;
+            const auto latest = previous->LatestMessage();
+            rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const auto &message) {
+                return message != latest && (!message || message->_status != ChatMessageStatus::Sending);
+            }), rows.end());
+            if (latest && previous->_later_preview)
+                previous->AppendMsgs({latest});
+            previous->_later_preview.reset();
+        }
+    }
+
+    _window_has_newer = has_newer;
+    if (has_newer)
+        data->_later_preview = data->LatestMessage();
+    else
+        data->_later_preview.reset();
     data->_thread_id = thread_id;
     data->_chat_msgs = std::move(msgs);
     //从这里开始，这条会话的消息窗口就由内存保留；切走/失焦/上翻都不改变它
     _window_thread = thread_id;
 }
 
-//上滑翻页：先腾空再按"新页 + 旧窗口"重新合并，复用同一套去重与排序规则。
-//只发 MessagesPrepended，不发 ConversationChanged —— 后者会被模型当成整表重排
+//分页已经按消息号排好序，与当前窗口头部的消息不重叠
 void UserMgr::PrependChatMsgs(qint64 thread_id,
                               const std::vector<std::shared_ptr<TextChatData>> &msgs)
 {
@@ -1444,17 +1467,30 @@ void UserMgr::PrependChatMsgs(qint64 thread_id,
     if (!data || msgs.empty())
         return;
 
-    auto existing = data->_chat_msgs;
-    data->_chat_msgs.clear();
-    data->AppendMsgs(msgs);
-    data->AppendMsgs(existing);
-
-    const int added = static_cast<int>(data->_chat_msgs.size())
-        - static_cast<int>(existing.size());
-    if (added > 0)
-        emit MessagesPrepended(thread_id, added);
+    auto &rows = data->_chat_msgs;
+    rows.insert(rows.begin(), msgs.begin(), msgs.end());
+    emit MessagesPrepended(thread_id, static_cast<int>(msgs.size()));
 }
 
+void UserMgr::AppendWindowPage(qint64 thread_id,
+                               const std::vector<std::shared_ptr<TextChatData>> &msgs,
+                               bool has_newer)
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    auto data = findThreadData(thread_id);
+    if (!data)
+        return;
+
+    auto &rows = data->_chat_msgs;
+    rows.insert(rows.end(), msgs.begin(), msgs.end());
+    _window_has_newer = has_newer;
+    if (!has_newer) {
+        if (data->_later_preview && data->_later_preview->_message_id == 0)
+            data->AppendMsgs({data->_later_preview});
+        data->_later_preview.reset();
+    }
+    emit ConversationChanged(thread_id, FriendIdByThread(thread_id));
+}
 
 QString UserMgr::ThreadDraft(qint64 thread_id) const
 {
@@ -1521,6 +1557,9 @@ void UserMgr::ClearThreadHistory(qint64 thread_id)
     if (!data)
         return;
     data->_chat_msgs.clear();
+    data->_later_preview.reset();
+    if (_window_thread == thread_id)
+        _window_has_newer = false;
     LocalStore::GetInstance()->ClearThreadMessages(thread_id);
     const int peer = FriendIdByThread(thread_id);
     if (auto info = _friend_map.value(peer))
@@ -1537,12 +1576,16 @@ void UserMgr::ClearAllHistory()
         if (!it.value())
             continue;
         it.value()->_chat_thread->_chat_msgs.clear();
+        it.value()->_chat_thread->_later_preview.reset();
         it.value()->_last_msg.clear();
     }
     for (const auto &group : _group_list) {
-        if (group)
+        if (group) {
             group->_chat_thread->_chat_msgs.clear();
+            group->_chat_thread->_later_preview.reset();
+        }
     }
+    _window_has_newer = false;
     LocalStore::GetInstance()->ClearAllMessages();
     emit FriendListChanged();
     emit GroupListChanged();
@@ -1679,7 +1722,8 @@ void UserMgr::UpdateChatMessage(const ConversationRef &conv, const QString &msg_
             message->_message_id = message_id;
         if (conv._thread_id > 0)
             message->_thread_id = conv._thread_id;
-        message->_status = status;
+        message->_status = status == ChatMessageStatus::Sent && message->_message_id > 0
+            && message->_message_id <= thread->_peer_read_id ? ChatMessageStatus::Read : status;
         thread->AppendMsgs({message});
         //整条重新落库：发消息时会话可能还没有 thread_id，那时库里并没有这一行，
         //只做 UPDATE 会永远补不上；这里按主键合并，存在就改、不存在就插
@@ -1690,6 +1734,12 @@ void UserMgr::UpdateChatMessage(const ConversationRef &conv, const QString &msg_
                                                    storedFromMessage(message, tid));
         emit ConversationChanged(thread->_thread_id, conv._peer_uid);
         return;
+    }
+    if (conv._thread_id > 0 && message_id > 0) {
+        const auto result = status == ChatMessageStatus::Sent && message_id <= thread->_peer_read_id
+            ? ChatMessageStatus::Read : status;
+        LocalStore::GetInstance()->UpdateMessageAck(conv._thread_id, msg_id, message_id,
+            QDateTime::currentSecsSinceEpoch(), static_cast<int>(result));
     }
 }
 
@@ -2220,17 +2270,17 @@ int UserMgr::ThreadMemberCount(qint64 thread_id) const
 }
 
 //历史消息按最大 message_id 继续翻页；待确认消息 ID 为 0，不参与游标
-qint64 UserMgr::LastMessageId(const ConversationRef &conv) const
+qint64 UserMgr::LastMessageId(qint64 thread_id) const
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
-    std::shared_ptr<ChatThreadData> thread;
-    ChatThreadKind kind = ChatThreadKind::Private;
-    if (!resolveConversation(conv, thread, kind) || !thread)
-        return 0;
-    qint64 lastId = 0;
-    for (const auto &message : thread->_chat_msgs)
-        lastId = qMax(lastId, message->_message_id);
-    return lastId;
+    auto thread = findThreadData(thread_id);
+    if (thread) {
+        for (auto it = thread->_chat_msgs.rbegin(); it != thread->_chat_msgs.rend(); ++it) {
+            if (*it && (*it)->_message_id > 0)
+                return (*it)->_message_id;
+        }
+    }
+    return 0;
 }
 
 // ---- 群聊 ----
@@ -2556,6 +2606,7 @@ void UserMgr::ClearSession()
     _at_me_threads.clear();
     _active_thread = 0;
     _window_thread = 0;
+    _window_has_newer = false;
     emit UnreadChanged();
     if (hadIcon)
         emit UserIconChanged();

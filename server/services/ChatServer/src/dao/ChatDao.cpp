@@ -3,42 +3,52 @@
 #include <unordered_map>
 #include "Log.h"
 
-bool MysqlDao::MarkChatMessagesRead(int uid, long long thread_id, long long last_message_id,
-	bool& changed, int& peer_uid)
+int MysqlDao::AdvanceReadCursor(int uid, long long thread_id, long long message_id,
+	int& notify_uid)
 {
-	changed = false;
-	peer_uid = 0;
-	if (uid <= 0 || thread_id <= 0 || last_message_id <= 0)
-		return false;
-
+	notify_uid = 0;
 	auto con = pool_->Acquire();
 	if (!con)
-		return false;
-
+		return ErrorCodes::RPCFailed;
 
 	try {
-		//单聊才有"对端已读"回执；成员行同时完成归属校验
+		//单聊和群聊共用成员游标；只有单聊需要找到回执接收人
 		auto member = con->sql(
-			"SELECT cm2.uid FROM conversation_member cm2 "
-			"JOIN conversation c ON c.thread_id = cm2.thread_id "
-			"WHERE cm2.thread_id = ? AND cm2.uid <> ? AND c.thread_type = 1 LIMIT 1")
+			"SELECT cm.last_read_message_id, peer.uid FROM conversation_member cm "
+			"JOIN conversation c ON c.thread_id = cm.thread_id AND c.state = 0 "
+			"LEFT JOIN conversation_member peer ON c.thread_type = 1 "
+			"AND peer.thread_id = cm.thread_id AND peer.uid <> cm.uid "
+			"WHERE cm.thread_id = ? AND cm.uid = ?")
 			.bind(thread_id).bind(uid).execute().fetchOne();
 		if (member.isNull())
-			return false;
-		peer_uid = member[0].get<int>();
+			return ErrorCodes::UidInvalid;
+		if (member[0].get<int64_t>() >= message_id)
+			return ErrorCodes::Success;
 
-		//已读位置只前进不后退：重复上报或乱序上报都不会把游标改小
+		//游标只能指向本会话实际存在的消息；归档前后的消息编号保持一致
 		auto result = con->sql(
 			"UPDATE conversation_member SET last_read_message_id = ? "
-			"WHERE thread_id = ? AND uid = ? AND last_read_message_id < ?")
-			.bind(static_cast<int64_t>(last_message_id)).bind(thread_id).bind(uid)
-			.bind(static_cast<int64_t>(last_message_id)).execute();
-		changed = result.getAffectedItemsCount() > 0;
-		return true;
+			"WHERE thread_id = ? AND uid = ? AND last_read_message_id < ? AND ("
+			"EXISTS (SELECT 1 FROM chat_message WHERE message_id = ? AND thread_id = ?) OR "
+			"EXISTS (SELECT 1 FROM chat_message_archive WHERE message_id = ? AND thread_id = ?))")
+			.bind(message_id).bind(thread_id).bind(uid).bind(message_id)
+			.bind(message_id).bind(thread_id).bind(message_id).bind(thread_id).execute();
+		if (result.getAffectedItemsCount() > 0) {
+			if (!member[1].isNull())
+				notify_uid = member[1].get<int>();
+			return ErrorCodes::Success;
+		}
+
+		//并发上报若已将游标推进到同一条或更后面，仍返回成功
+		auto current = con->sql(
+			"SELECT last_read_message_id FROM conversation_member WHERE thread_id = ? AND uid = ?")
+			.bind(thread_id).bind(uid).execute().fetchOne();
+		return !current.isNull() && current[0].get<int64_t>() >= message_id
+			? ErrorCodes::Success : ErrorCodes::Error_Json;
 	}
 	catch (MysqlError& e) {
 		LOG_ERROR << "mysql error marking read: " << e.what();
-		return false;
+		return ErrorCodes::RPCFailed;
 	}
 }
 
@@ -229,27 +239,27 @@ bool MysqlDao::GetChatThreads(int uid, long long last_thread_id, int limit,
 		const std::string base_sql =
 			"SELECT c.thread_id, c.thread_type, UNIX_TIMESTAMP(c.last_message_at), "
 			"(c.thread_type = 1), "
-			"CASE WHEN c.thread_type = 1 THEN "
-			"  (SELECT p.uid FROM conversation_member p "
-			"    WHERE p.thread_id = c.thread_id AND p.uid <> ? LIMIT 1) ELSE 0 END, "
+			"peer.uid, "
 			"u.name, u.nick, u.icon, u.sex, "
 			"c.name, c.owner_id, cm.role, cm.nickname, cm.muted, "
 			"(SELECT COUNT(*) FROM conversation_member g WHERE g.thread_id = c.thread_id), "
 			"(SELECT COUNT(*) FROM chat_message m WHERE m.thread_id = c.thread_id "
-			"   AND m.message_id > cm.last_read_message_id AND m.sender_id <> ?), "
+			"   AND m.message_id > cm.last_read_message_id AND m.sender_id <> ? "
+			"   AND m.upload_state = 1), "
 			"(c.thread_type = 2 AND EXISTS (SELECT 1 FROM chat_message m2 "
 			"   WHERE m2.thread_id = c.thread_id AND m2.message_id > cm.last_read_message_id "
-			"   AND m2.sender_id <> ? AND FIND_IN_SET(?, m2.mentions))), c.icon, c.icon_owner "
+			"   AND m2.sender_id <> ? AND FIND_IN_SET(?, m2.mentions))), c.icon, c.icon_owner, "
+			"peer.last_read_message_id "
 			"FROM conversation c "
 			"JOIN conversation_member cm ON cm.thread_id = c.thread_id AND cm.uid = ? "
-			"LEFT JOIN user u ON u.uid = CASE WHEN c.thread_type = 1 THEN "
-			"  (SELECT p2.uid FROM conversation_member p2 "
-			"    WHERE p2.thread_id = c.thread_id AND p2.uid <> ? LIMIT 1) ELSE 0 END "
+			"LEFT JOIN conversation_member peer ON c.thread_type = 1 "
+			"AND peer.thread_id = c.thread_id AND peer.uid <> cm.uid "
+			"LEFT JOIN user u ON u.uid = peer.uid "
 			"WHERE c.state = 0"; //已解散的群不再出现在会话列表里
 
-		//前 6 个参数是 SELECT / JOIN / 成员过滤里的 uid，三种游标分支共用
+		//三种游标分支共用未读与成员过滤
 		auto bind_common = [&](MysqlStatement& stmt) {
-			stmt.bind(uid).bind(uid).bind(uid).bind(std::to_string(uid)).bind(uid).bind(uid);
+			stmt.bind(uid).bind(uid).bind(std::to_string(uid)).bind(uid);
 		};
 		auto parse_rows = [&](MysqlResult& res) {
 			auto row = res.fetchOne();
@@ -269,6 +279,7 @@ bool MysqlDao::GetChatThreads(int uid, long long last_thread_id, int limit,
 					info.peer_nick = row[6].isNull() ? "" : row[6].get<std::string>();
 					info.peer_icon = row[7].isNull() ? "" : row[7].get<std::string>();
 					info.peer_sex = row[8].isNull() ? 0 : row[8].get<int>();
+					info.peer_read_message_id = row[19].isNull() ? 0 : row[19].get<int64_t>();
 				}
 				else {
 					info.thread_type = static_cast<int>(ThreadType::Group);
@@ -656,44 +667,6 @@ bool MysqlDao::UpdateChatMessageStatus(long long message_id, int sender, int upl
 	}
 }
 
-
-//群系统消息的 client_msg_id：同一秒内可能连续写多条（建群 + 邀请），
-//用进程内自增序号保证 (thread_id, sender_id, client_msg_id) 唯一键不会撞
-namespace {
-std::string NextSystemMsgId(long long thread_id)
-{
-	static std::atomic<unsigned long long> seq{0};
-	return "sys_" + std::to_string(thread_id) + "_" + std::to_string(++seq);
-}
-
-//群成员资料统一按"角色高的在前、先加入的在前"排列，资料页与消息里的名字都用这一份
-bool LoadGroupMembers(MysqlSession& session, long long thread_id,
-	std::vector<GroupMemberInfo>& members)
-{
-	members.clear();
-	auto res = session.sql(
-		"SELECT cm.uid, u.name, u.nick, u.icon, u.sex, cm.role, cm.nickname, "
-		"UNIX_TIMESTAMP(cm.joined_at) "
-		"FROM conversation_member cm JOIN user u ON u.uid = cm.uid "
-		"WHERE cm.thread_id = ? ORDER BY cm.role DESC, cm.joined_at ASC")
-		.bind(thread_id).execute();
-	auto row = res.fetchOne();
-	while (!row.isNull()) {
-		GroupMemberInfo member;
-		member.uid = row[0].get<int>();
-		member.name = row[1].get<std::string>();
-		member.nick = row[2].get<std::string>();
-		member.icon = row[3].get<std::string>();
-		member.sex = row[4].get<int>();
-		member.role = row[5].get<int>();
-		member.group_nick = row[6].get<std::string>();
-		member.joined_at = row[7].isNull() ? 0 : row[7].get<int64_t>();
-		members.push_back(std::move(member));
-		row = res.fetchOne();
-	}
-	return true;
-}
-}
 
 bool MysqlDao::GetThreadType(long long thread_id, int& thread_type)
 {

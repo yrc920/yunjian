@@ -218,7 +218,7 @@ FocusScope {
             color: Theme.textHint
         }
 
-        ListView {
+        MessageListView {
             id: resultList
             anchors.left: parent.left
             anchors.right: parent.right
@@ -228,7 +228,6 @@ FocusScope {
             anchors.rightMargin: 12
             anchors.topMargin: 8
             anchors.bottomMargin: 12
-            clip: true
             spacing: 2
             model: root.controller ? root.controller.messageSearchResults : []
             // 右侧留 12px 给滚动条，行与时间都不被压住
@@ -293,12 +292,6 @@ FocusScope {
                 }
             }
         }
-    }
-
-    //面板空白区吞掉滚轮；结果列表自己的滚动仍交给 Flickable，聊天页由 ChatPage 锁住
-    WheelHandler {
-        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        blocking: true
     }
 
     //输入防抖：连续打字只查最后一次

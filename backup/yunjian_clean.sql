@@ -83,7 +83,6 @@ CREATE TABLE `conversation` (
   `icon`            varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '群头像资源名，单聊为空',
   `icon_owner`      int NOT NULL DEFAULT 0 COMMENT '群头像上传者，下载时按它定位目录',
   `state`           tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 正常 1 已解散',
-  `dissolved_at`    datetime DEFAULT NULL,
   `notice`          varchar(500) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
   `last_message_id` bigint unsigned NOT NULL DEFAULT 0,
   `last_message_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,

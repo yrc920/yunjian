@@ -21,7 +21,6 @@ redis.call('HSET', KEYS[1], 'conns', 0, 'sessions', 0,
            'host', ARGV[1], 'rpc_host', ARGV[2], 'client_port', ARGV[3],
            'rpc_port', ARGV[4], 'capacity', ARGV[5], 'started_at', ARGV[6])
 redis.call('PEXPIRE', KEYS[1], ARGV[7])
-redis.call('SADD', KEYS[2], ARGV[8])
 return 1
 )lua";
 
@@ -71,7 +70,7 @@ InstanceRegistry::InstanceRegistry()
 			_allowed.push_back(word);
 	}
 	if (_allowed.empty())
-		LOG_WARN << "[instance] 白名单为空，将接受任意实例注册，请在 [chatservers] Name 中配置";
+		LOG_ERROR << "[instance] 请在 [chatservers] Name 中配置聊天实例";
 }
 
 InstanceRegistry& InstanceRegistry::Inst()
@@ -82,8 +81,6 @@ InstanceRegistry& InstanceRegistry::Inst()
 
 bool InstanceRegistry::Allowed(const std::string& name) const
 {
-	if (_allowed.empty())
-		return true;
 	return std::find(_allowed.begin(), _allowed.end(), name) != _allowed.end();
 }
 
@@ -107,12 +104,12 @@ bool InstanceRegistry::Register(const std::string& name, const std::string& host
 	if (capacity <= 0)
 		capacity = 1000;
 
-	const std::vector<std::string> keys{ InstanceKey(name), INSTANCE_SET };
+	const std::vector<std::string> keys{ InstanceKey(name) };
 	const std::vector<std::string> args{
 		host, control_host, std::to_string(client_port), std::to_string(rpc_port),
 		std::to_string(capacity),
 		std::to_string(std::time(nullptr)),
-		std::to_string(INSTANCE_TTL_SECONDS * 1000), name
+		std::to_string(INSTANCE_TTL_SECONDS * 1000)
 	};
 
 	auto* reply = RedisMgr::GetInstance()->Eval(kRegisterScript, keys, args);
@@ -132,8 +129,6 @@ bool InstanceRegistry::Unregister(const std::string& name)
 {
 	if (name.empty())
 		return false;
-	//立即从集合与哈希中删除，新登录不再分配到正在退出的实例
-	RedisMgr::GetInstance()->SRem(INSTANCE_SET, name);
 	const bool removed = RedisMgr::GetInstance()->Del(InstanceKey(name));
 	LOG_INFO << "[instance] unregistered name=" << name;
 	return removed;
@@ -204,21 +199,11 @@ bool InstanceRegistry::Get(const std::string& name, InstanceInfo& info)
 std::vector<InstanceInfo> InstanceRegistry::List()
 {
 	std::vector<InstanceInfo> result;
-	std::vector<std::string> names;
-	if (!RedisMgr::GetInstance()->SMembers(INSTANCE_SET, names))
-		return result;
-
-	//集合成员可能比哈希活得久，这里顺手清掉过期成员，避免集合无限增长
-	std::vector<std::string> stale;
-	for (const auto& name : names) {
+	for (const auto& name : _allowed) {
 		InstanceInfo info;
 		if (Get(name, info))
 			result.push_back(info);
-		else
-			stale.push_back(name);
 	}
-	for (const auto& name : stale)
-		RedisMgr::GetInstance()->SRem(INSTANCE_SET, name);
 	return result;
 }
 
