@@ -26,11 +26,11 @@ flowchart LR
 
 | 进程 | 入口 | 主要职责 | 详细文档 |
 | --- | --- | --- | --- |
-| GateServer | `services/GateServer/src/GateServer.cpp` | HTTP、口令校验、签发路由结果 | [07](07-gate-server.md) |
-| VerifyServer | `services/VerifyServer/src/VerifyServer.cpp` | 验证码与邮件 | [10](10-verify-server.md) |
-| StatusServer | `services/StatusServer/src/StatusServer.cpp` | 令牌、租约、实例表、踢人 | [08](08-status-server.md) |
-| ChatServer | `services/ChatServer/src/ChatServer.cpp` | 长连接、好友、消息、群聊 | [09](09-chat-server.md) |
-| ResourceServer | `services/ResourceServer/src/ResourceServer.cpp` | 头像与聊天资源传输 | [11](11-resource-server.md) |
+| GateServer | `services/GateServer/app/main.cpp` | HTTP、口令校验、签发路由结果 | [07](07-gate-server.md) |
+| VerifyServer | `services/VerifyServer/app/main.cpp` | 验证码与邮件 | [10](10-verify-server.md) |
+| StatusServer | `services/StatusServer/app/main.cpp` | 令牌、租约、实例表、踢人 | [08](08-status-server.md) |
+| ChatServer | `services/ChatServer/app/main.cpp` | 长连接、好友、消息、群聊 | [09](09-chat-server.md) |
+| ResourceServer | `services/ResourceServer/app/main.cpp` | 头像与聊天资源传输 | [11](11-resource-server.md) |
 
 ## 0.2 一次登录的代码路径
 
@@ -62,12 +62,12 @@ sequenceDiagram
 
 | 步骤 | 文件 |
 | --- | --- |
-| HTTP 入口与四个接口 | `services/GateServer/src/LogicSystem.cpp` |
-| 口令哈希线程池 | `services/GateServer/src/PasswordPool.cpp` |
-| 选路与签发令牌 | `services/StatusServer/src/StatusServiceImpl.cpp` |
-| 登录、快照与租约 | `services/ChatServer/src/logic/LogicSystemSession.cpp` |
-| 连接与帧读写 | `services/ChatServer/src/CSession.cpp` |
-| 客户端登录页 | `client/bridge/loginbridge.cpp` |
+| HTTP 路由与处理器 | `services/GateServer/http/LogicSystem.cpp` |
+| 口令哈希线程池 | `services/GateServer/auth/PasswordPool.cpp` |
+| 选路与签发令牌 | `services/StatusServer/rpc/StatusServiceImpl.cpp` |
+| 登录、快照与租约 | `services/ChatServer/logic/LogicSystemSession.cpp` |
+| 连接与帧读写 | `services/ChatServer/transport/CSession.cpp` |
+| 客户端登录页 | `client/bridge/auth/loginbridge.cpp` |
 | 客户端会话建立 | `client/core/service/sessionservice.cpp` |
 
 ## 0.3 一条消息的代码路径
@@ -103,15 +103,32 @@ sequenceDiagram
 
 ## 0.4 代码地图
 
-| 想改什么 | 从哪里开始 |
+### 客户端
+
+| 职责 | 目录 |
 | --- | --- |
-| 新增长连接消息 | 两端 `const.h` / `global.h` 加号 → `RegisterCallBacks()` → 客户端 `TcpMgr` 注册处理 |
-| 改表结构字段 | `backup/yunjian.sql` → 对应 DAO → 协议 JSON → 客户端模型 |
-| 改登录流程 | `LogicSystemSession.cpp` + `sessionservice.cpp` |
-| 改消息投递 | `LogicSystemChat.cpp` + `SessionRouter` + `ChatServiceImpl` |
-| 改资源上传 | `ResourceHandler.cpp` + `FileWorker.cpp` + 客户端 `fileservice.cpp` |
-| 改群权限 | `GroupDao.cpp` 的 `GroupRole` 判断 + `LogicSystemGroup.cpp` |
-| 改界面 | `client/qml/`，状态与命令走 `bridge/`，不要直接访问网络层 |
+| 程序入口、QML 模块配置与打包 | `client/app/`、`client/cmake/` |
+| 窗口、认证、聊天、联系人、设置 | `client/qml/app/`、`auth/`、`chat/`、`contacts/`、`settings/` |
+| 跨页面组件、主题与表情配置 | `client/qml/components/`、`theme/` |
+| 界面命令、列表模型、桌面集成 | `client/bridge/` |
+| 会话业务与网络收发 | `client/core/service/`、`client/network/` |
+| 内存状态和 SQLite | `client/core/state/`、`client/core/store/` |
+
+登录与页面切换从 `bridge/app/` 和 `bridge/auth/` 开始。聊天动作从 `bridge/chat/` 进入，发消息、查询历史与下载资源位于 `core/service/chat/`。界面经由 bridge 调用业务方法，列表模型从 `UserMgr` 读取状态。
+
+### 服务端
+
+所有服务的进程入口都在 `app/main.cpp`。同一模块的头文件与实现放在一起。下面的目录都以 `server/services/` 为起点。
+
+| 服务 | 模块 |
+| --- | --- |
+| GateServer | `http/` 路由和连接、`auth/` 用户口令和认证数据、`rpc/` 下游调用 |
+| StatusServer | `registry/` 会话租约和实例注册、`rpc/` 服务入口与踢人调用 |
+| ChatServer | `transport/` 连接、`protocol/` 帧与校验、`logic/` 客户端请求、`session/` 在线状态、`rpc/` 跨实例、`storage/` 持久化与缓存 |
+| ResourceServer | `transport/` 连接、`protocol/` 帧、`transfer/` 传输请求与调度、`storage/` 文件和数据库操作、`rpc/` 服务间回调 |
+| VerifyServer | `rpc/` 验证码请求、`email/` 邮件发送 |
+
+共享基础设施与 RPC 定义分别在 `server/common/` 和 `server/proto/`。修改长连接协议时，核对 `ChatServer/protocol/const.h`、客户端 `core/global.h` 和协议测试。修改数据库结构时，同步检查两份 `backup/` 快照与相应的 DAO。
 
 ## 0.5 日志
 

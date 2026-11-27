@@ -4,7 +4,7 @@
 // 这里的边界值（头长、文件名、md5）都曾经是真实故障点，改动 ResourceFrame.h
 // 后必须重新跑一遍，尤其是「头长超过包体」与「头长接近 UINT32_MAX」两条。
 
-#include "ResourceFrame.h"
+#include "protocol/ResourceFrame.h"
 
 #include <cstdint>
 #include <initializer_list>

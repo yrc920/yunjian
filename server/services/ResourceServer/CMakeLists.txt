@@ -17,44 +17,46 @@ find_package(OpenSSL REQUIRED)
 
 # ---------- 源文件清单 ----------
 set(SERVER_SOURCES
-    src/ResourceServer.cpp     # 主入口：监听、信号与停服顺序
-    src/StorageJanitor.cpp     # 残留 .part 的定期清理
-    src/CServer.cpp            # TCP 监听器
-    src/CSession.cpp           # 2+4 协议收发与连接清理
-    src/MsgNode.cpp            # 头部与包体编码
-    src/LogicSystem.cpp        # 逻辑线程池与续传进度
-    src/LogicWorker.cpp        # 单个逻辑线程
-    src/ResourceHandler.cpp    # 上传、同步、下载协议处理
-    src/FileSystem.cpp         # 文件线程池
-    src/FileWorker.cpp         # 分片落盘与头像入库
-    src/DownloadWorker.cpp     # 分片读取
-    src/MysqlDao.cpp           # 用户资料查询与头像更新
-    src/ChatGrpcClient.cpp     # 图片上传完成后通知 ChatServer
-    src/StatusGrpcClient.cpp   # 在线位置查询：接收方在哪台 ChatServer
+    app/main.cpp     # 主入口：监听、信号与停服顺序
+    storage/StorageJanitor.cpp     # 残留 .part 的定期清理
+    transport/CServer.cpp            # TCP 监听器
+    transport/CSession.cpp           # 2+4 协议收发与连接清理
+    protocol/MsgNode.cpp            # 头部与包体编码
+    transfer/LogicSystem.cpp        # 逻辑线程池与续传进度
+    transfer/LogicWorker.cpp        # 单个逻辑线程
+    transfer/ResourceHandler.cpp    # 上传、同步、下载协议处理
+    storage/FileSystem.cpp         # 文件线程池
+    storage/FileWorker.cpp         # 分片落盘与头像入库
+    storage/DownloadWorker.cpp     # 分片读取
+    storage/MysqlDao.cpp           # 用户资料查询与头像更新
+    rpc/ChatGrpcClient.cpp     # 图片上传完成后通知 ChatServer
+    rpc/StatusGrpcClient.cpp   # 在线位置查询：接收方在哪台 ChatServer
 )
 
 set(SERVER_HEADERS
-    include/CServer.h
-    include/CSession.h
-    include/MsgNode.h
-    include/LogicSystem.h
-    include/LogicWorker.h
-    include/ResourceHandler.h
-    include/ResourceFrame.h    # 帧编码与文件名约束（纯函数，单元测试直接覆盖）
-    include/StorageJanitor.h   # 清理线程
-    include/FileSystem.h
-    include/FileWorker.h
-    include/DownloadWorker.h
-    include/FileTask.h
-    include/MysqlDao.h
-    include/ChatGrpcClient.h
-    include/const.h
-    include/data.h
+    transport/CServer.h
+    transport/CSession.h
+    protocol/MsgNode.h
+    transfer/LogicSystem.h
+    transfer/LogicWorker.h
+    transfer/ResourceHandler.h
+    protocol/ResourceFrame.h    # 帧编码与文件名约束（纯函数，单元测试直接覆盖）
+    storage/StorageJanitor.h   # 清理线程
+    storage/FileSystem.h
+    storage/FileWorker.h
+    storage/DownloadWorker.h
+    storage/FileTask.h
+    storage/MysqlDao.h
+    rpc/ChatGrpcClient.h
+    rpc/StatusGrpcClient.h
+    protocol/const.h
+    protocol/data.h
 )
 
 # ---------- 可执行目标 ----------
 add_executable(${SERVER_NAME} ${SERVER_SOURCES} ${SERVER_HEADERS})
-target_include_directories(${SERVER_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${SERVER_SOURCES} ${SERVER_HEADERS})
+target_include_directories(${SERVER_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 target_link_libraries(${SERVER_NAME} PRIVATE
     # 公共基础设施（配置、事件循环线程池、Redis 连接池）

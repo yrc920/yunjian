@@ -95,7 +95,7 @@ cmake --build --preset macos-clang
 
 Qt Creator 用户直接打开 `client/CMakeLists.txt`，选择 Qt 6.5 Kit 即可。
 
-客户端 UI 是纯 QML / Qt Quick；`QApplication` 与 `QSystemTrayIcon` 只提供托盘与通知能力，不创建 QWidget 页面。macOS 的标题栏外观由 `bridge/windowchrome_mac.mm`（Objective-C++）处理，Windows 使用空实现。
+客户端 UI 是纯 QML / Qt Quick；`QApplication` 与 `QSystemTrayIcon` 只提供托盘与通知能力，不创建 QWidget 页面。macOS 的标题栏外观由 `bridge/platform/windowchrome_mac.mm`（Objective-C++）处理，Windows 使用空实现。
 
 ## 2.6 产物布局
 

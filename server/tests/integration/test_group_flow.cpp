@@ -7,7 +7,7 @@
 
 #include "TestClient.h"
 #include "TestSupport.h"
-#include "const.h"
+#include "protocol/const.h"
 
 #include <json/json.h>
 

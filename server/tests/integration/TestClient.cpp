@@ -459,6 +459,12 @@ bool ParseOptions(int argc, char** argv, Options& out)
 		else if (key == "--passwd" && has_value) {
 			out.passwd = argv[++i];
 		}
+		else if (key == "--peer-email" && has_value) {
+			out.peer_email = argv[++i];
+		}
+		else if (key == "--peer-passwd" && has_value) {
+			out.peer_passwd = argv[++i];
+		}
 		else if (key == "--storage" && has_value) {
 			out.storage = argv[++i];
 		}
@@ -466,7 +472,7 @@ bool ParseOptions(int argc, char** argv, Options& out)
 			std::cerr << "未知参数: " << key << "\n"
 				<< "用法: " << argv[0]
 				<< " [--gate host:port] [--res host:port] [--email 邮箱]"
-				<< " [--passwd 密码] [--storage 目录]\n";
+				<< " [--passwd 密码] [--peer-email 邮箱] [--peer-passwd 密码] [--storage 目录]\n";
 			return false;
 		}
 	}

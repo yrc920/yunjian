@@ -186,10 +186,10 @@ cd server/build/macos-clang/bin
 
 | 目录 | 内容 |
 | --- | --- |
-| `client/` | Qt 6 客户端：`core/` 业务与状态、`network/` 通信、`bridge/` QML 边界、`qml/` 界面、`resources/` 资源 |
+| `client/` | Qt 6 客户端，包含 `app/` 入口、`core/` 业务与状态、`network/` 通信、`bridge/` QML 边界和按功能分组的 `qml/` |
 | `server/common/` | 公共库 `yunjian_common`：配置、日志、Redis、MySQL、TLS、线程池 |
 | `server/proto/` | 全仓唯一的 proto 定义 |
-| `server/services/` | 五个服务：Gate / Status / Chat / Verify / Resource |
+| `server/services/` | 五个服务，各自从 `app/main.cpp` 启动，按 HTTP、RPC、连接、业务或存储职责组织 |
 | `server/tests/` | CTest 单元与集成测试 |
 | `server/deploy/docker/` | Dockerfile、compose、配置模板与部署脚本 |
 | `backup/` | 两份结构一致的数据库快照：含演示数据与干净库 |
@@ -226,7 +226,7 @@ ChatServer 是“一套代码、配置驱动多实例”：`services/ChatServer/
 ## 工程约定
 
 - **标准**：服务端 C++20，客户端 C++17，禁用编译器扩展；源码 UTF-8 无 BOM。
-- **协议同步**：消息号在服务端 `ChatServer/include/const.h` 与客户端 `core/global.h` 各有一份，请求与响应必须相邻，两端都有编译期断言。
+- **协议同步**：消息号在服务端 `ChatServer/protocol/const.h` 与客户端 `core/global.h` 各有一份，请求与响应必须相邻，两端都有编译期断言。
 - **配置即实例**：服务按工作目录读取 `config.ini`，一份配置对应一个运行实例。
 - **错误码单一来源**：跨服务错误码定义在 `server/common/include/Protocol.h`；资源通道使用独立的 12xx 段。
 - **提交前验证**：`ctest --preset <preset>` 必须全绿；新增协议字段要同时修改两端的校验与测试。

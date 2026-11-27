@@ -10,7 +10,7 @@
 
 namespace {
 
-// 与 GateServer 的 ErrorCodes 一一对应（server/services/GateServer/include/const.h）
+// 与 GateServer 的 ErrorCodes 一一对应（server/services/GateServer/http/const.h）
 enum class Flow { Login, Register, Reset };
 
 QString codeText(int code, Flow flow)

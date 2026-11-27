@@ -36,10 +36,10 @@ flowchart TB
 | --- | --- |
 | `core/global.*` | 协议号、错误码、XOR、全局开关 |
 | `core/log.*` | 日志初始化、类别、轮转 |
-| `core/userdata.*` | 数据结构：用户、好友、群、会话、消息 |
-| `core/usermgr.*` | 唯一数据源、本地缓存编排、未读与 @ 状态 |
+| `core/state/userdata.*` | 数据结构：用户、好友、群、会话、消息 |
+| `core/state/usermgr*.cpp` | 唯一数据源、本地缓存编排、未读与 @ 状态 |
 | `core/service/*` | 认证、会话、聊天、好友、群、资料、文件、自动登录 |
-| `core/store/localstore.*` | SQLite 建表、迁移、读写 |
+| `core/store/localstore*.cpp` | SQLite 建表、迁移、读写 |
 | `network/httpmgr.*` | HTTP 短连接 |
 | `network/tcpmgr.*` | 聊天长连接与消息分发 |
 | `network/filetcpmgr.*` | 资源通道分片与进度 |
@@ -131,6 +131,8 @@ sequenceDiagram
 
 `MessageListView.qml` 提供聊天和搜索结果共用的原生滚动。聊天页的 `ChatTimeline.qml` 管理贴底、搜索定位和双向分页。点击搜索结果后仍在同一聊天列表里上下翻页。窗口在前台、聊天页可见且读到最新时，客户端清除未读并上报已读游标。
 
+`UserMgr` 的资料、会话窗口、群与资源状态实现在 `core/state/` 的对应文件中，共用同一个对象。SQLite 连接和迁移在 `localstore.cpp`，消息、会话与联系人查询由同目录的实现文件负责。
+
 ## 6.7 界面
 
 ```mermaid
@@ -144,13 +146,14 @@ flowchart LR
 
 | 区域 | 主要文件 |
 | --- | --- |
-| 登录 / 注册 / 重置 | `AuthPage.qml`、`Login.qml`、`Register.qml`、`Reset.qml` |
-| 聊天窗 | `ChatWindow.qml`、`ChatPage.qml`、`ChatBubble.qml`、`MediaBubble.qml` |
-| 好友 | `FriendInfoPage.qml`、`ApplyFriendPage.qml`、`FriendSearchPopup.qml`、`TagEditor.qml` |
-| 群聊 | `GroupInfoPage.qml`、`CreateGroupDialog.qml` |
-| 转发与搜索 | `ForwardDialog.qml`、`MessageSearchPanel.qml` |
-| 设置与外观 | `SettingsPanel.qml`、`GeneralSettingsPage.qml`、`AppearanceMenu.qml`、`Theme.qml` |
-| 通用组件 | `PageHeader`、`SettingsRow`、`AppButton`、`AppInput`、`AppTextArea`、`Avatar`、`SearchField`、`ContextMenu` 等 |
+| 登录 / 注册 / 重置 | `qml/auth/` 下的 `AuthPage.qml`、`Login.qml`、`Register.qml`、`Reset.qml` |
+| 窗口与聊天 | `qml/app/ChatWindow.qml`、`qml/chat/ChatPage.qml`、`ConversationList.qml`、`ChatMessageDelegate.qml` |
+| 好友与群 | `qml/contacts/` 下的好友与群列表、资料页、申请和建群 |
+| 转发与搜索 | `qml/chat/` 下的 `ForwardDialog.qml`、`ChatRecordPopup.qml`、`MessageSearchPanel.qml` |
+| 设置与外观 | `qml/settings/` 和 `qml/theme/Theme.qml` |
+| 通用组件 | `qml/components/` 下的输入框、操作按钮、头像、页头与菜单 |
+
+QML 源码按功能存放。构建时由 `client/cmake/Qml.cmake` 登记到同一个 `YunJian` 模块，并映射到同一资源目录。新增或移动 QML 文件时更新这份清单。
 
 视觉规范集中在 `Theme.qml`：日间为白色面板与低对比蓝灰背景，夜间为深墨蓝表面；墨蓝/雾蓝用于操作与焦点，朱红只用于提醒和危险状态。字号、表面层级、间距、导航宽度、标题栏高度及圆角由令牌统一管理。
 
@@ -187,7 +190,7 @@ flowchart LR
 | Windows | `cmake --preset windows-mingw` | `windeployqt --qmldir client/qml` |
 | macOS | `cmake --preset macos-clang` | `macdeployqt yunjian.app -qmldir=client/qml` |
 
-macOS 的标题栏文字与深浅色由 `bridge/windowchrome_mac.mm` 处理；Windows 保持系统标题栏。托盘与通知使用 `QSystemTrayIcon`，不引入 QWidget 页面。
+macOS 的标题栏文字与深浅色由 `bridge/platform/windowchrome_mac.mm` 处理；Windows 保持系统标题栏。托盘与通知使用 `QSystemTrayIcon`，不引入 QWidget 页面。
 
 ## 6.11 扩展指引
 

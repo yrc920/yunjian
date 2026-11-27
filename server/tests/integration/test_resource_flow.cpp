@@ -8,7 +8,7 @@
 
 #include "TestClient.h"
 #include "TestSupport.h"
-#include "const.h" //ResourceServer 的消息 ID 与分片上限
+#include "protocol/const.h" //ResourceServer 的消息 ID 与分片上限
 
 #include <boost/filesystem.hpp>
 #include <json/json.h>

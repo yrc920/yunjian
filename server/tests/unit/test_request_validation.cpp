@@ -4,9 +4,9 @@
 // 校验写松了，越权请求会落到业务代码里；写紧了，正常客户端会被无理由拒绝。
 // 下面的用例按「一个风险点一条用例」组织，改动校验规则时先看这里为什么会红。
 
-#include "RequestValidation.h"
+#include "protocol/RequestValidation.h"
 #include "JsonUtil.h"
-#include "const.h"
+#include "protocol/const.h"
 
 #include <json/json.h>
 

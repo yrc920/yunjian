@@ -17,28 +17,28 @@ set(SERVER_NAME StatusServer)
 #   InstanceRegistry 实例注册、心跳、负载与下线
 #   ChatControlClient 只负责把"旧连接该下线了"推给目标实例
 set(SERVER_SOURCES
-    src/StatusServer.cpp        # 主入口：启动 gRPC 服务
-    src/StatusServiceImpl.cpp   # gRPC 服务实现
-    src/SessionRegistry.cpp     # 会话租约与 epoch
-    src/InstanceRegistry.cpp    # 实例注册与选路
-    src/ChatControlClient.cpp   # 到聊天实例的控制链路（踢人）
+    app/main.cpp        # 主入口：启动 gRPC 服务
+    rpc/StatusServiceImpl.cpp   # gRPC 服务实现
+    registry/SessionRegistry.cpp     # 会话租约与 epoch
+    registry/InstanceRegistry.cpp    # 实例注册与选路
+    rpc/ChatControlClient.cpp   # 到聊天实例的控制链路（踢人）
 )
 
 # ---------- 头文件清单 ----------
 # 列出头文件便于 IDE 展示，实际的 #include 依赖由编译器在构建时追踪
 set(SERVER_HEADERS
-    include/StatusServiceImpl.h
-    include/SessionRegistry.h
-    include/InstanceRegistry.h
-    include/ChatControlClient.h
-    include/const.h
+    rpc/StatusServiceImpl.h
+    registry/SessionRegistry.h
+    registry/InstanceRegistry.h
+    rpc/ChatControlClient.h
+    registry/const.h
 )
 
 # ---------- 可执行目标 ----------
 add_executable(${SERVER_NAME} ${SERVER_SOURCES} ${SERVER_HEADERS})
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${SERVER_SOURCES} ${SERVER_HEADERS})
 
-# 本服务 include/ 目录加入头文件搜索路径
-target_include_directories(${SERVER_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(${SERVER_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # ---------- 链接库 ----------
 # yunjian_proto:            共享 proto 生成代码（静态库）

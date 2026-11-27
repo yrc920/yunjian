@@ -6,19 +6,19 @@ ChatServer 是系统的消息面：维护客户端长连接、处理好友与群
 
 | 模块 | 职责 |
 | --- | --- |
-| `CServer` | 监听、接受连接、心跳扫描、租约续期定时器、实例注册 |
-| `CSession` | 单连接状态：读写、帧编解码、发送队列、令牌桶 |
-| `LogicSystem` | 消息分发、4 个逻辑分片、投递线程、业务 handler |
+| `transport/CServer` | 监听、接受连接、心跳扫描、租约续期定时器、实例注册 |
+| `transport/CSession` | 单连接状态：读写、帧编解码、发送队列、令牌桶 |
+| `logic/LogicSystem` | 消息分发、4 个逻辑分片、投递线程、业务 handler |
 | `logic/LogicSystemSession` | 登录、登出、心跳、快照 |
 | `logic/LogicSystemFriend` | 搜索、申请、同意、资料、备注、删除 |
 | `logic/LogicSystemChat` | 单聊消息、历史、已读、撤回 |
 | `logic/LogicSystemGroup` | 群资料、成员、设置、广播 |
-| `dao/*` | 用户、好友、消息、群聊的 SQL |
-| `UserMgr` | `uid → session` 映射 |
-| `SessionRouter` | 在线位置缓存，未命中回源 StatusServer |
-| `ChatServiceImpl` | gRPC 服务端：跨实例通知、踢人 |
-| `ChatGrpcClient` | 调用对端实例 |
-| `ArchiveJanitor` | 过期消息搬到归档表 |
+| `storage/` | 用户、好友、消息、群聊的 SQL |
+| `session/UserMgr` | `uid → session` 映射 |
+| `session/SessionRouter` | 在线位置缓存，未命中回源 StatusServer |
+| `rpc/ChatServiceImpl` | gRPC 服务端：跨实例通知、踢人 |
+| `rpc/ChatGrpcClient` | 调用对端实例 |
+| `storage/ArchiveJanitor` | 过期消息搬到归档表 |
 
 ## 9.2 启动
 

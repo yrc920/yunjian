@@ -1,0 +1,339 @@
+#include "usermgr.h"
+#include "localstore.h"
+#include "log.h"
+#include "global.h"
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QTextDocument>
+
+namespace {
+constexpr qint64 MaxAvatarBytes = 4 * 1024 * 1024;
+
+//头像文件按 PNG 签名和 IEND 尾块校验：下载中断留下的半截文件不能当图片用
+bool isAvatarPng(const QByteArray &png)
+{
+    static const QByteArray signature("\x89PNG\r\n\x1a\n", 8);
+    if (png.size() <= signature.size() + 8 || png.size() > MaxAvatarBytes
+        || !png.startsWith(signature))
+        return false;
+    return png.mid(png.size() - 8, 4) == QByteArrayLiteral("IEND");
+}
+
+//直接给 data URL：同一路径覆盖保存后 Image 会命中旧缓存，data URL 每次都是新内容
+QString avatarSource(const QByteArray &png)
+{
+    return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
+}
+
+//草稿是带格式的 HTML，会话列表只显示一行纯文本。空段落与换行都压成空格，
+//并截断到 120 字，避免一条很长的草稿把整行布局撑坏。
+//空文档的 toHtml() 也会返回完整 HTML 骨架，不能只看"html 非空"就当成草稿
+QString draftPreview(const QString &html)
+{
+    if (html.isEmpty())
+        return {};
+    QTextDocument doc;
+    doc.setHtml(html);
+    const QString raw = doc.toPlainText();
+    //图片/表情在文本里是对象替换符；只有它们没有文字时，仍算一条草稿
+    const bool has_object = raw.contains(QChar::ObjectReplacementCharacter);
+    QString text = raw;
+    text.remove(QChar::ObjectReplacementCharacter);
+    text.replace(QChar::ParagraphSeparator, QLatin1Char(' '));
+    text.replace(QLatin1Char('\n'), QLatin1Char(' '));
+    text = text.simplified();
+    if (text.isEmpty())
+        return has_object ? QStringLiteral("草稿") : QString();
+    return text.left(120);
+}
+}
+
+UserMgr::UserMgr() : _user_info(nullptr)
+{
+
+}
+
+UserMgr::~UserMgr() {}
+
+//登录后先恢复本机头像；服务端 icon 仍保留，换设备时作为兜底
+void UserMgr::SetUserInfo(std::shared_ptr<UserInfo> user_info)
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    const QString previousIcon = GetIcon();
+    _user_info = std::move(user_info);
+    _localIcon.clear();
+    CleanPendingImages(); //新会话没有草稿，上次退出遗留的待上传图可以安全清掉
+    const QString path = LocalAvatarPath();
+    if (!path.isEmpty()) {
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly) && file.size() <= MaxAvatarBytes) {
+            const QByteArray png = file.read(MaxAvatarBytes + 1);
+            if (isAvatarPng(png))
+                _localIcon = avatarSource(png);
+        }
+    }
+    if (GetIcon() != previousIcon)
+        emit UserIconChanged();
+}
+
+std::shared_ptr<UserInfo> UserMgr::GetUserInfo()
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    return _user_info;
+}
+
+//本人资料改成功: 更新本地缓存并通知界面; 昵称与签名允许清空, 性别 0 表示不公开
+void UserMgr::UpdateMyProfile(const QString &nick, int sex, const QString &desc)
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    if (!_user_info)
+        return;
+    _user_info->_nick = nick;
+    _user_info->_sex = sex;
+    _user_info->_desc = desc;
+    emit UserProfileChanged();
+}
+
+int UserMgr::GetUid()
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    return _user_info ? _user_info->_uid : 0;
+}
+
+void UserMgr::SetToken(const QString &token)
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    _token = token; //资源服务器复用聊天登录下发的token
+}
+
+QString UserMgr::GetToken() const
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    return _token;
+}
+
+//账号数据根目录：users/<uid>/
+//头像、好友头像缓存、聊天图片和临时上传图都放在这里，本地登录多个账号也不会互相串
+QString UserMgr::AccountRootPath()
+{
+    auto mgr = GetInstance();
+    std::lock_guard<std::recursive_mutex> lock(mgr->_mtx);
+    const int uid = mgr->_user_info ? mgr->_user_info->_uid : 0;
+    if (uid <= 0)
+        return {};
+
+    const QString root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (root.isEmpty())
+        return {};
+
+    return QDir(root).filePath(QStringLiteral("users/%1").arg(uid));
+}
+
+QString UserMgr::LocalAvatarPath()
+{
+    const QString account = AccountRootPath();
+    if (account.isEmpty())
+        return {};
+    return QDir(account).filePath(QStringLiteral("avatar.png"));
+}
+
+//下载中断、进程被杀都会留下半截文件；只校验非空会把残图当成已缓存，之后不再重试
+bool UserMgr::IsCompleteAvatarFile(const QString &path)
+{
+    if (path.isEmpty())
+        return false;
+
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    if (file.size() <= 16 || file.size() > MaxAvatarBytes)
+        return false;
+
+    static const QByteArray signature("\x89PNG\r\n\x1a\n", 8);
+    if (file.read(8) != signature)
+        return false;
+
+    //IEND是PNG最后一个块，文件被截断时读不到；只认最后8字节里的块类型
+    if (!file.seek(file.size() - 8))
+        return false;
+    return file.read(4) == QByteArrayLiteral("IEND");
+}
+
+QString UserMgr::GetIcon() const
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    if (!_user_info)
+        return {}; //还没登录
+    return _localIcon.isEmpty() ? _user_info->_icon : _localIcon; //本机优先，缺失回落服务端
+}
+
+//只更新内存中的显示头像；写盘由裁剪器完成，失败时不发布变更
+bool UserMgr::SetLocalAvatar(const QByteArray &png)
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    if (GetUid() <= 0 || !isAvatarPng(png))
+        return false;
+
+    const QString source = avatarSource(png);
+    if (_localIcon != source) {
+        _localIcon = source;
+        emit UserIconChanged();
+    }
+    return true;
+}
+
+//把本地库装回内存：好友、群、成员、会话映射与每条会话的预览。
+//这一步在 2002 之前执行，网络回来之前列表就已经有内容，不必等服务端逐个下发
+void UserMgr::RestoreFromCache()
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    auto store = LocalStore::GetInstance();
+    if (!store->IsOpen())
+        return;
+
+    const auto friends = store->LoadFriends();
+    for (const auto &item : friends) {
+        auto info = std::make_shared<FriendInfo>(item.uid, item.name, item.nick, item.icon,
+                                                 item.sex, item.signature, item.remark);
+        info->_tags = item.tags;
+        info->_is_friend = item.is_friend;
+        info->_chat_thread->_thread_id = 0;
+        _friend_map.insert(item.uid, info);
+        if (item.is_friend)
+            _friend_list.push_back(info);
+    }
+
+    const auto groups = store->LoadGroups();
+    for (const auto &item : groups) {
+        auto group = std::make_shared<GroupInfo>(item.thread_id);
+        group->_name = item.name;
+        group->_notice = item.notice;
+        group->_owner_id = item.owner_id;
+        group->_my_role = item.my_role;
+        group->_my_nick = item.my_nick;
+        group->_muted = item.muted;
+        group->_left_state = item.left_state;
+        group->_member_count = item.member_count;
+        group->_created_at = item.created_at;
+        _group_map.insert(item.thread_id, group);
+        _group_list.push_back(group);
+    }
+
+    //成员整表读回：气泡上的发送者名字、@ 候选与群昵称都靠它，不必等 5004
+    for (const auto &item : store->LoadMembers()) {
+        auto group = _group_map.value(item.thread_id);
+        if (!group)
+            continue;
+        group->_member_map.insert(item.uid,
+            GroupMember(item.uid, item.name, item.nick, item.icon, item.sex,
+                        item.role, item.group_nick, item.joined_at));
+    }
+
+    const auto threads = store->LoadThreads();
+    for (const auto &item : threads) {
+        std::shared_ptr<ChatThreadData> data;
+        if (item.thread_type == static_cast<int>(ChatThreadKind::Group)) {
+            auto group = _group_map.value(item.thread_id);
+            if (!group)
+                continue;
+            group->_last_time = item.last_time;
+            group->_unread = item.unread;
+            group->_at_me = item.at_me;
+            data = group->_chat_thread;
+        } else {
+            auto info = _friend_map.value(item.peer_uid);
+            if (!info)
+                continue; //没有这个人的资料，会话行渲染不出来
+            info->_chat_thread->_thread_id = item.thread_id;
+            info->_last_time = item.last_time;
+            info->_last_msg = item.last_text; //模型在窗口为空时用它兜底
+            data = info->_chat_thread;
+        }
+        if (!data)
+            continue;
+        data->_thread_id = item.thread_id;
+        data->_pinned = item.pinned;
+        //群免打扰来自 grp，不覆盖；thread.muted 只服务单聊
+        data->_muted = item.thread_type == static_cast<int>(ChatThreadKind::Group)
+            ? false : item.muted;
+        data->_hidden = item.hidden;
+        data->_draft_preview = draftPreview(item.draft);
+        if (item.unread > 0)
+            _unread[item.thread_id] = item.unread;
+        if (item.at_me)
+            _at_me_threads.insert(item.thread_id);
+
+        //预览只放形状，不读资源、不触发下载；真正打开会话时再按窗口取消息
+        if (!item.last_text.isEmpty() || item.last_type != 0) {
+            auto message = std::make_shared<TextChatData>(QString(), item.last_text,
+                item.last_sender, item.peer_uid, 0, item.thread_id,
+                ChatMessageStatus::Sent);
+            message->_msg_type = static_cast<ChatMsgType>(item.last_type);
+            message->_time = item.last_time;
+            message->_file_name = item.last_name;
+            message->_recalled = item.last_recalled;
+            data->_chat_msgs.push_back(message);
+        }
+    }
+
+    emit FriendListChanged();
+    emit GroupListChanged();
+    emit UnreadChanged();
+    emit FriendTagsChanged();
+}
+
+QString UserMgr::ThreadDraft(qint64 thread_id) const
+{
+    return LocalStore::GetInstance()->LoadDraft(thread_id);
+}
+
+void UserMgr::SetThreadDraft(qint64 thread_id, const QString &html)
+{
+    if (thread_id <= 0)
+        return;
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    LocalStore::GetInstance()->SaveThreadDraft(thread_id, html);
+    if (auto data = findThreadData(thread_id)) {
+        data->_draft_preview = draftPreview(html);
+        emit ThreadStateChanged(thread_id);
+    }
+}
+
+//换账号或返回登录时清空全部会话数据；模型通过成对的 AboutToChange/Changed 重建
+void UserMgr::ClearSession()
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    emit SessionCleared(); //在 uid 被清掉之前通知，业务层还能按旧账号删除半截文件
+    //先关库再清内存：换账号时旧连接必须释放，否则下一次 Open 会沿用上一个账号的库
+    LocalStore::GetInstance()->Close();
+    const bool hadIcon = !GetIcon().isEmpty();
+    emit ApplyListAboutToChange();
+    emit FriendListAboutToChange();
+    _user_info.reset();
+    _token.clear();
+    _localIcon.clear();
+    _apply_list.clear();
+    _friend_list.clear();
+    _friend_map.clear();
+    _group_list.clear();
+    _group_map.clear();
+    _pending_private_chats.clear();
+    _uploads.clear();
+    _downloads.clear();
+    _upload_paused = false;
+
+    emit ApplyListChanged();
+    emit FriendListChanged();
+    emit GroupListChanged();
+    emit FriendTagsChanged(); //换账号后筛选条不能留着上一个账号的标签
+    _unread.clear(); //未读属于上一次登录，换账号必须清掉
+    _at_me_threads.clear();
+    _active_thread = 0;
+    _window_thread = 0;
+    _window_has_newer = false;
+    emit UnreadChanged();
+    if (hadIcon)
+        emit UserIconChanged();
+}

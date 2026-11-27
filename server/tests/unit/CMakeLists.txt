@@ -32,7 +32,7 @@ endfunction()
 yunjian_unit_test(request_validation
     test_request_validation.cpp)
 target_include_directories(yunjian_request_validation PRIVATE
-    "${PROJECT_SOURCE_DIR}/services/ChatServer/include"
+    "${PROJECT_SOURCE_DIR}/services/ChatServer"
     "${PROJECT_SOURCE_DIR}/common/include")
 target_link_libraries(yunjian_request_validation PRIVATE
     JsonCpp::JsonCpp)
@@ -41,7 +41,7 @@ target_link_libraries(yunjian_request_validation PRIVATE
 yunjian_unit_test(resource_frame
     test_resource_frame.cpp)
 target_include_directories(yunjian_resource_frame PRIVATE
-    "${PROJECT_SOURCE_DIR}/services/ResourceServer/include")
+    "${PROJECT_SOURCE_DIR}/services/ResourceServer")
 target_link_libraries(yunjian_resource_frame PRIVATE
     JsonCpp::JsonCpp
     Boost::filesystem)
@@ -51,9 +51,9 @@ target_link_libraries(yunjian_resource_frame PRIVATE
 # 复用到测试里才能保证测的就是服务端实际用的那份组包逻辑
 yunjian_unit_test(protocol_limits
     test_protocol_limits.cpp
-    "${PROJECT_SOURCE_DIR}/services/ChatServer/src/MsgNode.cpp")
+    "${PROJECT_SOURCE_DIR}/services/ChatServer/protocol/MsgNode.cpp")
 target_include_directories(yunjian_protocol_limits PRIVATE
-    "${PROJECT_SOURCE_DIR}/services/ChatServer/include")
+    "${PROJECT_SOURCE_DIR}/services/ChatServer")
 # 取值转换在公共库里；Boost.Asio 由 yunjian_common 以 PUBLIC 传递
 target_link_libraries(yunjian_protocol_limits PRIVATE
     yunjian_common)

@@ -19,7 +19,7 @@ namespace testclient {
 namespace asio = boost::asio;
 using asio::ip::tcp;
 
-//登录用的消息 ID。这里不 include services/ChatServer/include/const.h：
+//登录用的消息 ID。这里不 include services/ChatServer/protocol/const.h：
 //资源服务也有一份 const.h，两份都定义了 ErrorCodes 与 MSG_IDS，同一个目标里不能并存。
 //各测试文件在 include 对应 const.h 后用 static_assert 校验这两个值与枚举一致
 constexpr std::uint16_t kChatLoginReq = 2001;
@@ -125,10 +125,12 @@ struct Options
 	Endpoint resource;
 	std::string email = "456@456.com";
 	std::string passwd = "745230";
+	std::string peer_email = "123@123.com";
+	std::string peer_passwd = "745230";
 	std::string storage; //ResourceServer 的 storage 目录，用于清理测试文件
 };
 
-//解析 --gate / --res / --email / --passwd / --storage，
+//解析 --gate / --res / --email / --passwd / --peer-email / --peer-passwd / --storage，
 //失败时打印用法并返回 false
 bool ParseOptions(int argc, char** argv, Options& out);
 

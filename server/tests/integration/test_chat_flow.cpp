@@ -3,11 +3,11 @@
 // 与单元测试的分工：这里不检查校验规则的细节，只确认「一条真实连接能不能把
 // 业务跑通」，覆盖的是 TCP 帧、会话注册、DAO、Redis 令牌之间是否接得上。
 //
-// 前置条件：本地栈已启动，且测试账号在库里有至少一个单聊会话（由洗库快照提供）。
+// 前置条件：本地栈已启动，且两个测试账号已建立好友关系和单聊会话。
 
 #include "TestClient.h"
 #include "TestSupport.h"
-#include "const.h"
+#include "protocol/const.h"
 
 #include <json/json.h>
 
@@ -71,18 +71,25 @@ int main(int argc, char** argv)
 	}
 	CHECK(ordered);
 
+	LoginResult peer_login;
+	REQUIRE(HttpLogin(options.gate, options.peer_email, options.peer_passwd, peer_login, error));
+	const int peer = peer_login.uid;
+	REQUIRE(peer != login.uid);
+	ChatConn peer_conn;
+	REQUIRE(peer_conn.Connect(peer_login.chat, error));
+	Json::Value peer_response;
+	REQUIRE(peer_conn.Login(peer_login, peer_response, error));
+
 	// ---------- 翻页 ----------
 	//复合游标：同一条记录不能在两页里重复出现
-	int peer = 0;
 	Json::Value peer_thread;
 	for (const auto& thread : threads) {
-		if (IntField(thread["thread_type"]) == 1 && IntField(thread["uid"]) > 0) {
-			peer = IntField(thread["uid"]);
+		if (IntField(thread["thread_type"]) == 1 && IntField(thread["uid"]) == peer) {
 			peer_thread = thread;
 			break;
 		}
 	}
-	REQUIRE(peer > 0);
+	REQUIRE(!peer_thread.isNull());
 
 	Json::Value page_request;
 	page_request["fromuid"] = login.uid;
@@ -128,14 +135,14 @@ int main(int argc, char** argv)
 	Json::Value history_request;
 	history_request["fromuid"] = login.uid;
 	history_request["thread_id"] = peer_thread["thread_id"];
-	history_request["message_id"] = 0;
+	history_request["message_id"] = message_id - 1;
 	REQUIRE(conn.Send(ID_LOAD_CHAT_MSG_REQ, history_request, error));
 	Json::Value history;
 	REQUIRE(conn.RecvUntil(ID_LOAD_CHAT_MSG_RSP, history, error));
 	CHECK_EQ(IntField(history["error"]), 0);
 	CHECK(history["text_array"].isArray());
 
-	//刚发的那条应该在最新一页里
+	//从刚发送的消息之前开始查，历史长度不会影响断言
 	bool found = false;
 	for (const auto& msg : history["text_array"]) {
 		if (Int64Field(msg["message_id"]) == message_id)
@@ -143,15 +150,25 @@ int main(int argc, char** argv)
 	}
 	CHECK(found);
 
-	// ---------- 已读上报 ----------
+	// ---------- 已读上报与另一端的实时通知 ----------
+	Json::Value delivered;
+	REQUIRE(peer_conn.RecvUntil(ID_NOTIFY_TEXT_CHAT_MSG_REQ, delivered, error));
+	REQUIRE(!delivered["text_array"].empty());
+	CHECK_EQ(Int64Field(delivered["text_array"][0]["message_id"]), message_id);
+
 	Json::Value read_request;
-	read_request["fromuid"] = login.uid;
 	read_request["thread_id"] = peer_thread["thread_id"];
 	read_request["message_id"] = message_id;
-	REQUIRE(conn.Send(ID_MARK_READ_REQ, read_request, error));
+	REQUIRE(peer_conn.Send(ID_MARK_READ_REQ, read_request, error));
 	Json::Value read_response;
-	REQUIRE(conn.RecvUntil(ID_MARK_READ_RSP, read_response, error));
+	REQUIRE(peer_conn.RecvUntil(ID_MARK_READ_RSP, read_response, error));
 	CHECK_EQ(IntField(read_response["error"]), 0);
+	Json::Value notice;
+	REQUIRE(conn.RecvUntil(ID_NOTIFY_MSG_READ, notice, error));
+	CHECK_EQ(IntField(notice["uid"]), peer);
+	CHECK_EQ(Int64Field(notice["thread_id"]), Int64Field(peer_thread["thread_id"]));
+	CHECK_EQ(Int64Field(notice["message_id"]), message_id);
+	peer_conn.Close();
 
 	// ---------- 撤回 ----------
 	//刚发的消息在 2 分钟窗口内，撤回必须成功；

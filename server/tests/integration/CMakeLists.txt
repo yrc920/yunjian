@@ -6,7 +6,7 @@
 #
 #  前置条件：
 #    · 网关 / ChatServer / ResourceServer / MySQL / Redis 已启动
-#    · 测试账号在库中存在，且至少有一个单聊会话（洗库快照自带）
+#    · 两个测试账号已建立好友关系和单聊会话（见 docs/14-testing.md）
 #  缺任一条时测试返回 77，CTest 记为 Skipped。
 #
 #  账号与地址通过命令行传入，可在 configure 时覆盖：
@@ -21,6 +21,8 @@ set(YUNJIAN_TEST_GATE "127.0.0.1:8080" CACHE STRING "集成测试连接的 GateS
 set(YUNJIAN_TEST_RESOURCE "127.0.0.1:9090" CACHE STRING "集成测试连接的 ResourceServer 地址")
 set(YUNJIAN_TEST_EMAIL "456@456.com" CACHE STRING "集成测试账号邮箱")
 set(YUNJIAN_TEST_PASSWD "745230" CACHE STRING "集成测试账号密码（客户端 xor 之后的值）")
+set(YUNJIAN_TEST_PEER_EMAIL "123@123.com" CACHE STRING "已读回执测试的对端邮箱")
+set(YUNJIAN_TEST_PEER_PASSWD "745230" CACHE STRING "已读回执测试的对端密码（客户端 xor 之后的值）")
 
 # ---------- 客户端库 ----------
 # 登录与帧收发只实现一次；三个用例都链接它
@@ -36,8 +38,8 @@ target_link_libraries(yunjian_test_client PUBLIC
 
 # ---------- 注册 ----------
 # INCLUDE_DIR 是该用例要引用的服务端头文件目录：
-#   ChatServer/include      聊天协议的消息 ID
-#   ResourceServer/include  资源协议的消息 ID 与分片上限
+#   ChatServer/protocol      聊天协议的消息 ID
+#   ResourceServer/protocol  资源协议的消息 ID 与分片上限
 function(yunjian_integration_test NAME SOURCE INCLUDE_DIR)
     add_executable(yunjian_${NAME} ${SOURCE})
     # 服务的 const.h 会引用 common 的 Defer.h，两个目录都要在搜索路径里
@@ -54,6 +56,8 @@ function(yunjian_integration_test NAME SOURCE INCLUDE_DIR)
             --res "${YUNJIAN_TEST_RESOURCE}"
             --email "${YUNJIAN_TEST_EMAIL}"
             --passwd "${YUNJIAN_TEST_PASSWD}"
+            --peer-email "${YUNJIAN_TEST_PEER_EMAIL}"
+            --peer-passwd "${YUNJIAN_TEST_PEER_PASSWD}"
             # 测试上传的文件写在资源服务的 storage 下，结束时按这个目录清理
             --storage "$<TARGET_FILE_DIR:ResourceServer>/storage")
 
@@ -67,10 +71,10 @@ function(yunjian_integration_test NAME SOURCE INCLUDE_DIR)
 endfunction()
 
 yunjian_integration_test(chat_flow test_chat_flow.cpp
-    "${PROJECT_SOURCE_DIR}/services/ChatServer/include")
+    "${PROJECT_SOURCE_DIR}/services/ChatServer")
 yunjian_integration_test(group_flow test_group_flow.cpp
-    "${PROJECT_SOURCE_DIR}/services/ChatServer/include")
+    "${PROJECT_SOURCE_DIR}/services/ChatServer")
 yunjian_integration_test(resource_flow test_resource_flow.cpp
-    "${PROJECT_SOURCE_DIR}/services/ResourceServer/include")
+    "${PROJECT_SOURCE_DIR}/services/ResourceServer")
 # 资源用例结束时按 storage 目录清理自己上传的文件，需要 filesystem
 target_link_libraries(yunjian_resource_flow PRIVATE Boost::filesystem)

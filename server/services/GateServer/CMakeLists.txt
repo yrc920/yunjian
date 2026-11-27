@@ -15,38 +15,38 @@ set(SERVER_NAME GateServer)
 # 每个服务自持源码：GateServer 同时消费 Status 与 Verify
 # 两个 gRPC 服务，因此链接对应的客户端封装
 set(SERVER_SOURCES
-    src/GateServer.cpp        # 主入口：初始化配置、Redis、MySQL、服务
-    src/CServer.cpp           # HTTP 服务骨架（boost::beast 监听）
-    src/HttpConnection.cpp    # 单个 HTTP 连接的处理（明文与 HTTPS 共用）
-    src/LogicSystem.cpp       # 业务分发：URL 路由 -> 具体处理函数
-    src/MysqlDao.cpp          # 数据访问层（用户表查询等）
-    src/StatusGrpcClient.cpp  # 调用 StatusServer 的 gRPC 客户端
-    src/VerifyGrpcClient.cpp  # 调用 VerifyServer 的 gRPC 客户端
-    src/PasswordHash.cpp      # 密码哈希与校验（libsodium Argon2id）
-    src/PasswordPool.cpp      # 口令哈希线程池（不占用 HTTP IO 线程）
+    app/main.cpp        # 主入口：初始化配置、Redis、MySQL、服务
+    http/CServer.cpp           # HTTP 服务骨架（boost::beast 监听）
+    http/HttpConnection.cpp    # 单个 HTTP 连接的处理（明文与 HTTPS 共用）
+    http/LogicSystem.cpp       # 业务分发：URL 路由 -> 具体处理函数
+    auth/MysqlDao.cpp          # 数据访问层（用户表查询等）
+    rpc/StatusGrpcClient.cpp  # 调用 StatusServer 的 gRPC 客户端
+    rpc/VerifyGrpcClient.cpp  # 调用 VerifyServer 的 gRPC 客户端
+    auth/PasswordHash.cpp      # 密码哈希与校验（libsodium Argon2id）
+    auth/PasswordPool.cpp      # 口令哈希线程池（不占用 HTTP IO 线程）
 )
 
 # ---------- 头文件清单 ----------
 # 列出头文件便于 IDE 展示，实际的 #include 依赖由编译器在构建时追踪
 # 因此被包含的头文件发生改动时，相关源文件会重新编译
 set(SERVER_HEADERS
-    include/CServer.h
-    include/HttpConnection.h
-    include/LogicSystem.h
-    include/MysqlDao.h
-    include/StatusGrpcClient.h
-    include/VerifyGrpcClient.h
-    include/PasswordHash.h
-    include/PasswordPool.h
-    include/const.h
+    http/CServer.h
+    http/HttpConnection.h
+    http/LogicSystem.h
+    auth/MysqlDao.h
+    rpc/StatusGrpcClient.h
+    rpc/VerifyGrpcClient.h
+    auth/PasswordHash.h
+    auth/PasswordPool.h
+    http/const.h
 )
 
 # ---------- 可执行目标 ----------
 add_executable(${SERVER_NAME} ${SERVER_SOURCES} ${SERVER_HEADERS})
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${SERVER_SOURCES} ${SERVER_HEADERS})
 
-# 本服务 include/ 目录加入头文件搜索路径，
 # 源码内 #include "xxx.h" 可直接引用本服务头文件
-target_include_directories(${SERVER_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(${SERVER_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # ---------- 链接库 ----------
 # yunjian_proto:            共享 proto 生成代码（静态库）

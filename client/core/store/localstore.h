@@ -191,6 +191,7 @@ private:
     bool upgradeSchemaV4(); //v4：会话补置顶/免打扰/隐藏，支持本机整理会话
     void applyPragmas();
     //SQL 失败时把驱动给出的原始错误一起打出来：只打语句本身很难定位是语法还是约束
+    static QVariant textValue(const QString &value);
     void logError(const QString &sql) const;
     void logError(const QSqlQuery &query) const;
 

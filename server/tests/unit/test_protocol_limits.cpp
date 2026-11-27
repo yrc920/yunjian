@@ -5,9 +5,9 @@
 //   2. 发包组帧：ID 与长度都必须是网络序，长度字段只有 2 字节
 //   3. 结果集取值：id 列是 unsigned，直接按 int64 读会抛 bad_value_access
 
-#include "MsgNode.h"
+#include "protocol/MsgNode.h"
 #include "MysqlSession.h"
-#include "const.h"
+#include "protocol/const.h"
 
 #include <boost/mysql/field_view.hpp>
 #include <boost/mysql/string_view.hpp>

@@ -13,24 +13,24 @@ set(SERVER_NAME VerifyServer)
 
 # ---------- 源文件清单 ----------
 set(SERVER_SOURCES
-    src/VerifyServer.cpp      # 主入口：启动 gRPC 服务，注册信号处理
-    src/VerifyServiceImpl.cpp # gRPC 服务实现：验证码生成、Redis 读写、发信调度
-    src/EmailSender.cpp       # SMTP 客户端封装（POCO）
+    app/main.cpp      # 主入口：启动 gRPC 服务，注册信号处理
+    rpc/VerifyServiceImpl.cpp # gRPC 服务实现：验证码生成、Redis 读写、发信调度
+    email/EmailSender.cpp       # SMTP 客户端封装（POCO）
 )
 
 # ---------- 头文件清单 ----------
 # 列出头文件便于 IDE 展示，实际的 #include 依赖由编译器在构建时追踪
 set(SERVER_HEADERS
-    include/VerifyServiceImpl.h
-    include/EmailSender.h
-    include/const.h
+    rpc/VerifyServiceImpl.h
+    email/EmailSender.h
+    rpc/const.h
 )
 
 # ---------- 可执行目标 ----------
 add_executable(${SERVER_NAME} ${SERVER_SOURCES} ${SERVER_HEADERS})
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${SERVER_SOURCES} ${SERVER_HEADERS})
 
-# 本服务 include/ 目录加入头文件搜索路径
-target_include_directories(${SERVER_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(${SERVER_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # ---------- 链接库 ----------
 # yunjian_proto:            共享 proto 生成代码（静态库）

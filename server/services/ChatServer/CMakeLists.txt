@@ -18,46 +18,46 @@ set(SERVER_NAME ChatServer)
 #   2. 对服务间：gRPC 服务端（ChatServiceImpl）与客户端
 #      （ChatGrpcClient 调对端聊天实例、StatusGrpcClient 调 StatusServer）
 set(SERVER_SOURCES
-    src/ChatServer.cpp         # 主入口：初始化配置、启动 TCP 与 gRPC
-    src/ChatServiceImpl.cpp    # gRPC 服务实现（服务间消息转发）
-    src/CServer.cpp            # TCP 监听器（boost::asio acceptor）
-    src/CSession.cpp           # 单个 TCP 会话的收发
-    src/logic/LogicSystem.cpp  # 业务分发：队列、分片、协议校验与注册
-    src/logic/LogicSystemSession.cpp # 登录、登出、心跳
-    src/logic/LogicSystemFriend.cpp  # 好友、申请、资料与备注
-    src/logic/LogicSystemChat.cpp    # 单聊消息、已读、撤回、会话分页
-    src/logic/LogicSystemGroup.cpp   # 群聊资料、成员与广播
-    src/ArchiveJanitor.cpp     # 过期消息归档（独立线程，分批搬运）
-    src/MsgNode.cpp            # 消息协议编解码节点（包头+包体）
-    src/dao/MysqlDao.cpp       # 连接池生命周期与用户资料读写
-    src/dao/FriendDao.cpp      # 好友、申请、备注与好友列表
-    src/dao/ChatDao.cpp        # 会话、消息、已读、撤回与归档
-    src/dao/GroupDao.cpp       # 群资料、成员、权限与群系统消息
-    src/UserCache.cpp          # 用户资料的缓存读取（Redis + MySQL 回填）
-    src/UserMgr.cpp            # 在线用户管理（uid -> session 映射）
-    src/ChatGrpcClient.cpp     # 调用对端聊天实例的 gRPC 客户端
-    src/StatusGrpcClient.cpp   # 调用 StatusServer：租约、位置、实例注册
-    src/SessionRouter.cpp      # 在线位置缓存，未命中回源 StatusServer
+    app/main.cpp         # 主入口：初始化配置、启动 TCP 与 gRPC
+    rpc/ChatServiceImpl.cpp    # gRPC 服务实现（服务间消息转发）
+    transport/CServer.cpp            # TCP 监听器（boost::asio acceptor）
+    transport/CSession.cpp           # 单个 TCP 会话的收发
+    logic/LogicSystem.cpp  # 业务分发：队列、分片、协议校验与注册
+    logic/LogicSystemSession.cpp # 登录、登出、心跳
+    logic/LogicSystemFriend.cpp  # 好友、申请、资料与备注
+    logic/LogicSystemChat.cpp    # 单聊消息、已读、撤回、会话分页
+    logic/LogicSystemGroup.cpp   # 群聊资料、成员与广播
+    storage/ArchiveJanitor.cpp     # 过期消息归档（独立线程，分批搬运）
+    protocol/MsgNode.cpp            # 消息协议编解码节点（包头+包体）
+    storage/MysqlDao.cpp       # 连接池生命周期与用户资料读写
+    storage/FriendDao.cpp      # 好友、申请、备注与好友列表
+    storage/ChatDao.cpp        # 会话、消息、已读、撤回与归档
+    storage/GroupDao.cpp       # 群资料、成员、权限与群系统消息
+    storage/UserCache.cpp          # 用户资料的缓存读取（Redis + MySQL 回填）
+    session/UserMgr.cpp            # 在线用户管理（uid -> session 映射）
+    rpc/ChatGrpcClient.cpp     # 调用对端聊天实例的 gRPC 客户端
+    rpc/StatusGrpcClient.cpp   # 调用 StatusServer：租约、位置、实例注册
+    session/SessionRouter.cpp      # 在线位置缓存，未命中回源 StatusServer
 )
 
 # ---------- 头文件清单 ----------
 # 列出头文件便于 IDE 展示，实际的 #include 依赖由编译器在构建时追踪
 set(SERVER_HEADERS
-    include/ChatServiceImpl.h
-    include/CServer.h
-    include/CSession.h
-    include/LogicSystem.h
-    include/ArchiveJanitor.h
-    include/RequestValidation.h
-    include/MsgNode.h
-    include/MysqlDao.h
-    include/UserCache.h
-    include/UserMgr.h
-    include/ChatGrpcClient.h
-    include/StatusGrpcClient.h
-    include/SessionRouter.h
-    include/const.h
-    include/data.h
+    rpc/ChatServiceImpl.h
+    transport/CServer.h
+    transport/CSession.h
+    logic/LogicSystem.h
+    storage/ArchiveJanitor.h
+    protocol/RequestValidation.h
+    protocol/MsgNode.h
+    storage/MysqlDao.h
+    storage/UserCache.h
+    session/UserMgr.h
+    rpc/ChatGrpcClient.h
+    rpc/StatusGrpcClient.h
+    session/SessionRouter.h
+    protocol/const.h
+    protocol/data.h
 )
 
 # ---------- 实例清单 ----------
@@ -89,9 +89,9 @@ get_filename_component(CHAT_PRIMARY_NAME "${CHAT_PRIMARY_CFG}" NAME_WE)
 
 # ---------- 可执行目标 ----------
 add_executable(${SERVER_NAME} ${SERVER_SOURCES} ${SERVER_HEADERS})
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${SERVER_SOURCES} ${SERVER_HEADERS})
 
-# 本服务 include/ 目录加入头文件搜索路径
-target_include_directories(${SERVER_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(${SERVER_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # ---------- 链接库 ----------
 # yunjian_proto:            共享 proto 生成代码（静态库）
