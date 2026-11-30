@@ -210,7 +210,7 @@ Status ChatServiceImpl::NotifyImageUploaded(ServerContext* context,
 
     //聊天图片/视频/文件全部落盘后，把消息从“未上传”改成“已上传”
     const bool ok = MysqlDao::GetInstance()->UpdateChatMessageStatus(
-        message.message_id, message.sender_id, 1);
+        message.message_id, message.sender_id, request->name());
     response->set_error(ok ? ErrorCodes::Success : ErrorCodes::RPCFailed);
 
     //接收方在本实例在线时立即推送；资源服务器已向状态服务查好目标实例。

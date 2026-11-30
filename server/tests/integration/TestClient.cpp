@@ -64,6 +64,7 @@ Settings Settings::Read()
         {address.substr(0, separator), address.substr(separator + 1)},
         {Env("YUNJIAN_TEST_EMAIL", "456@456.com"), Env("YUNJIAN_TEST_PASSWD", "745230")},
         {Env("YUNJIAN_TEST_PEER_EMAIL", "123@123.com"), Env("YUNJIAN_TEST_PEER_PASSWD", "745230")},
+        Env("YUNJIAN_TEST_CLOSE_DISPOSABLE_USER", "0") == "1",
     };
 }
 
@@ -85,16 +86,16 @@ std::string RunId()
     return id;
 }
 
-Account Login(const Endpoint& gate, const Credentials& credentials)
+Json::Value GateRequest(const Endpoint& gate, std::string_view path, const Json::Value& body)
 {
     asio::io_context context;
     tcp::socket socket(context);
     Connect(socket, gate);
-    http::request<http::string_body> request(http::verb::post, "/user_login", 11);
+    http::request<http::string_body> request(http::verb::post, std::string(path), 11);
     request.set(http::field::host, gate.host + ":" + gate.port);
     request.set(http::field::content_type, "application/json");
     request.keep_alive(false);
-    request.body() = JsonToCompact(Object({{"email", credentials.email}, {"passwd", credentials.password}}));
+    request.body() = JsonToCompact(body);
     request.prepare_payload();
     http::write(socket, request);
 
@@ -102,9 +103,15 @@ Account Login(const Endpoint& gate, const Credentials& credentials)
     http::response<http::string_body> response;
     http::read(socket, buffer, response);
     if (response.result() != http::status::ok)
-        throw std::runtime_error("Gate login returned HTTP " + std::to_string(response.result_int()));
+        throw std::runtime_error("Gate returned HTTP " + std::to_string(response.result_int()));
 
-    const auto data = Decode(response.body());
+    return Decode(response.body());
+}
+
+Account Login(const Endpoint& gate, const Credentials& credentials)
+{
+    const auto data = GateRequest(gate, "/user_login",
+        Object({{"email", credentials.email}, {"passwd", credentials.password}}));
     ExpectError(data, 0);
     Account account{
         data["uid"].asInt(), data["token"].asString(),
@@ -211,6 +218,45 @@ void EnsureFriends(ChatClient& user, ChatClient& peer)
                                                {"applyname", "CTest"}, {"bakname", ""}}));
         peer.Request(ID_AUTH_FRIEND_REQ, Object({{"fromuid", peer.Uid()}, {"touid", user.Uid()}, {"back", ""}}));
     }
+}
+
+Json::Value CreateGroup(ChatClient& owner, int member, const std::string& name)
+{
+    Json::Value members(Json::arrayValue);
+    members.append(member);
+    return owner.Request(ID_CREATE_GROUP_REQ, Object({
+        {"fromuid", owner.Uid()}, {"name", name}, {"members", members},
+    }));
+}
+
+void GroupAction(ChatClient& user, Json::Int64 group, const std::string& action, int error)
+{
+    user.Request(ID_GROUP_MEMBER_OP_REQ, Object({
+        {"fromuid", user.Uid()}, {"thread_id", group}, {"action", action},
+    }), error);
+}
+
+Json::Value CreateFileMessage(ChatClient& sender, ChatClient& reader, const std::string& name,
+                              const std::string& digest, std::size_t bytes, Json::Int64 group)
+{
+    const auto thread = group > 0 ? group : sender.Request(ID_CREATE_PRIVATE_CHAT_REQ, Object({
+        {"fromuid", sender.Uid()}, {"touid", reader.Uid()},
+    }))["thread_id"].asInt64();
+    const int receiver = group > 0 ? 0 : reader.Uid();
+    const auto id = RunId();
+    const auto reply = sender.Request(ID_RESOURCE_CHAT_MSG_REQ, Object({
+        {"fromuid", sender.Uid()}, {"touid", receiver}, {"thread_id", thread},
+        {"thread_type", group > 0 ? 2 : 1},
+        {"md5", digest}, {"name", name}, {"unique_id", id}, {"token", "chat-session"},
+        {"msg_type", 3}, {"file_name", name}, {"file_size", Json::UInt64(bytes)},
+    }));
+    return Object({{"message_id", reply["message_id"]}, {"thread_id", thread},
+                   {"touid", receiver}, {"thread_type", group > 0 ? 2 : 1}, {"unique_id", id}});
+}
+
+void RecallMessage(ChatClient& sender, Json::Int64 message)
+{
+    sender.Request(ID_RECALL_MSG_REQ, Object({{"message_id", message}}));
 }
 
 } // namespace integration

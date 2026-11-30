@@ -1,6 +1,7 @@
 #include "conversationmodel.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "timeformat.h"
 #include "userdata.h"
@@ -97,11 +98,22 @@ ConversationModel::ConversationModel(QObject *parent) : QAbstractListModel(paren
             return;
         emit dataChanged(index(0, 0), index(_rows.size() - 1, 0), {UnreadRole, AtMeRole});
     });
-    //草稿与单聊免打扰：只刷新这一行，不重排；置顶会走 ConversationChanged
     connect(mgr, &UserMgr::ThreadStateChanged, this, [this](qint64 thread_id) {
-        const int row = indexOfThread(thread_id);
+        int row = indexOfThread(thread_id);
         if (row < 0)
             return;
+        const auto ordered = computeRows();
+        const auto it = std::find_if(ordered.cbegin(), ordered.cend(),
+            [thread_id](const Row &item) { return item.thread == thread_id; });
+        if (it != ordered.cend()) {
+            const int destination = static_cast<int>(it - ordered.cbegin());
+            if (destination != row
+                && beginMoveRows({}, row, row, {}, destination > row ? destination + 1 : destination)) {
+                _rows.move(row, destination);
+                endMoveRows();
+                row = destination;
+            }
+        }
         const auto idx = index(row, 0);
         emit dataChanged(idx, idx, {DraftRole, MutedRole, PinnedRole});
     });
@@ -179,10 +191,14 @@ QVector<ConversationModel::Row> ConversationModel::computeRows() const
         rows.push_back(row);
     }
     //置顶优先；同一组里没有消息的会话排在后面，stable_sort 让同时间的行保持原顺序
-    std::stable_sort(rows.begin(), rows.end(), [this](const Row &left, const Row &right) {
+    const auto activity = [this, mgr](const Row &row) {
+        const auto thread = mgr->ThreadData(row.thread);
+        return qMax(lastMessageTime(row) * 1000, thread ? thread->_draft_activity : 0);
+    };
+    std::stable_sort(rows.begin(), rows.end(), [&activity](const Row &left, const Row &right) {
         if (left.pinned != right.pinned)
             return left.pinned;
-        return lastMessageTime(left) > lastMessageTime(right);
+        return activity(left) > activity(right);
     });
     return rows;
 }

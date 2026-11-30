@@ -69,7 +69,9 @@ void LogicSystem::LoginHandler(std::shared_ptr<CSession> session,
 	//客户端拿到 thread_more 后按游标继续拉
 	std::vector<ChatThreadInfo> chat_threads;
 	bool thread_more = false;
-	if (MysqlDao::GetInstance()->GetChatThreads(uid, 0, 50, chat_threads, thread_more)) {
+	const bool threads_ok = MysqlDao::GetInstance()->GetChatThreads(uid, 0, 50, chat_threads, thread_more);
+	rtvalue["threads_ok"] = threads_ok;
+	if (threads_ok) {
 		Json::Value thread_array(Json::arrayValue);
 		for (const auto& thread : chat_threads)
 			thread_array.append(BuildThreadItem(thread));
@@ -115,24 +117,7 @@ void LogicSystem::LoginHandler(std::shared_ptr<CSession> session,
 		}
 	}
 
-	//从数据库获取好友列表
-	std::vector<std::shared_ptr<UserInfo>> friend_list;
-	GetFriendList(uid, friend_list);
-	for (auto& friend_ele : friend_list) {
-		Json::Value obj;
-		obj["name"] = friend_ele->name;
-		obj["uid"] = friend_ele->uid;
-		obj["icon"] = friend_ele->icon;
-		obj["nick"] = friend_ele->nick;
-		obj["sex"] = friend_ele->sex;
-		obj["desc"] = friend_ele->desc;
-		obj["back"] = friend_ele->back;
-		//标签随好友列表一次性下发, 客户端不用再逐个好友查
-		obj["tags"] = Json::arrayValue;
-		for (const auto& tag : friend_ele->tags)
-			obj["tags"].append(tag);
-		rtvalue["friend_list"].append(obj); //将好友信息添加到Json值对象的friend_list数组中
-	}
+	rtvalue["paged_friends"] = true;
 
 	//令牌已校验通过；这里申请租约，由状态服务决定谁是当前会话并返回单调递增的 epoch。
 	//申请放在资料与好友列表加载之后：新设备登录失败时不能把旧设备踢掉，用户不会两头落空。

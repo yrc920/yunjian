@@ -28,14 +28,14 @@ SslReloadSeconds = 60
 Host = 127.0.0.1
 # 经典协议端口（Boost.MySQL）
 Port = 3306
-User = root
-Passwd = 123456
+User = yunjian_app
+Passwd = __MYSQL_APP_PASSWORD__
 Schema = yunjian
 
 [Redis]
 Host = 127.0.0.1
 Port = 6380
-Passwd = 123456
+Passwd = __REDIS_PASSWORD__
 
 # 对端聊天实例走容器内部 RPC
 [PeerServer]

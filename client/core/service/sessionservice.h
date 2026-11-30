@@ -4,6 +4,8 @@
 #include <QObject>
 #include <QString>
 #include <QTimer>
+#include <QQueue>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
 #include "global.h"
@@ -35,7 +37,11 @@ public:
     bool isReady() const { return _ready; }
     ServerInfo session() const { return _current; }
 
+    void syncHistory(qint64 threadId);
+    bool historySyncing() const { return _history_active.thread > 0 || !_history_queue.isEmpty(); }
+
 signals:
+    void historySyncChanged();
     void connecting();                       // 开始连接，界面可显示进度
     void connectFailed(const QString &msg, int code = 0); // code=0 连接层失败，其余为服务端错误码
     void sessionReady();                     // 长连接就绪，可以进入聊天界面
@@ -60,16 +66,20 @@ private:
     //permanent 为真表示凭证已失效或重试到上限，不再重连
     void scheduleReconnect(const QString &reason, bool permanent = false);
     void startReconnectAttempt();
+    void connectPendingRoute();
     void onSessionTimeout();
     void finishLogout();
     void failAndReset(const QString &msg, int code = 0);
 
     // 拉会话历史；lastMessageId 为 0 表示第一页，否则从这个游标往后取
-    void requestMessages(qint64 threadId, qint64 lastMessageId = 0);
+    void sendNextHistoryPage();
     // thread_id + time 复合游标翻页：上一页最后一条的 thread_id 与活跃时间作为下一页起点
     void loadMoreThreads(qint64 lastThreadId, qint64 lastTime);
     //会话列表全部页到齐：用差集找出服务端已经没有的群（解散/被移出）
     void finishThreadList();
+    void loadFriendPage(int after);
+    QJsonArray _friend_snapshot;
+    int _friend_cursor = 0;
 
     ServerInfo _current{};
     ServerInfo _pending{};   // 等待连接的会话信息
@@ -86,9 +96,14 @@ private:
     QTimer _heartbeat_watchdog;
     QTimer _logout_timer;  // 登出回包超时：控制面不回包也不能把连接一直挂着
     bool _logging_out = false; // 正在等登出回包，避免重复发帧
-    //本次登录已经拉取的历史页数。正常登录游标已经在头部，一页就结束；
-    //上限只用来拦住异常数据导致的无限翻页
-    int _history_pages = 0;
+    struct HistoryPage {
+        qint64 thread = 0;
+        qint64 cursor = 0;
+        bool changes = false;
+    };
+    QQueue<HistoryPage> _history_queue;
+    HistoryPage _history_active;
+    QTimer _history_timeout;
     QSet<qint64> _seen_threads; //本次登录服务端会话列表里出现过的 thread_id
     bool _threads_complete = false;
 };

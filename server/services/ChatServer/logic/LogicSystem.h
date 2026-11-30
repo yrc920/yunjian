@@ -111,7 +111,7 @@ private:
 	bool isPureDigit(const std::string& str); //判断字符串是否纯数字
 	//获取好友申请信息列表
 	bool GetFriendApplyInfo(int to_uid, std::vector<std::shared_ptr<ApplyInfo>>& list);
-	bool GetFriendList(int self_id, std::vector<std::shared_ptr<UserInfo>>& user_list);
+	void ListFriends(std::shared_ptr<CSession> session, const short&, const Json::Value& root);
 
 	//逻辑线程数：4 个分片足以覆盖几千并发，又不至于让会话热点行争用过度。
 	//分片键是会话ID，保证同一连接的消息按到达顺序处理

@@ -211,6 +211,10 @@ void LogicSystem::RegisterCallBacks()
 	_fun_callbacks[MSG_CHAT_LOGIN] = std::bind(&LogicSystem::LoginHandler, this,
 		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 
+	_fun_callbacks[ID_LIST_FRIENDS_REQ] = [this](auto session, const short& id, const auto& root) {
+		ListFriends(std::move(session), id, root);
+	};
+
 	//注册搜索用户信息处理函数
 	_fun_callbacks[ID_SEARCH_USER_REQ] = std::bind(&LogicSystem::SearchInfo, this,
 		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
@@ -272,6 +276,7 @@ Json::Value LogicSystem::BuildThreadItem(const ChatThreadInfo& thread) const
 	item["thread_type"] = thread.thread_type;
 	item["time"] = Json::Int64(thread.updated_at);
 	item["unread"] = thread.unread;
+	item["first_unread_id"] = Json::Int64(thread.first_unread_id);
 	if (thread.thread_type == static_cast<int>(ThreadType::Group)) {
 		item["group_name"] = thread.group_name;
 		item["icon"] = thread.group_icon;

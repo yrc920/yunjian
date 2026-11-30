@@ -4,6 +4,7 @@
 #include "groupservice.h"
 #include "localstore.h"
 #include "profileservice.h"
+#include "sessionservice.h"
 #include <QDateTime>
 #include <QUrl>
 
@@ -60,6 +61,11 @@ void ChatBridge::searchMessages(const QString &query, bool currentOnly)
         _messageSearchResults.append(item);
     }
     emit messageSearchChanged();
+}
+
+bool ChatBridge::historySyncing() const
+{
+    return SessionService::GetInstance()->historySyncing();
 }
 
 void ChatBridge::clearMessageSearch()
@@ -130,6 +136,7 @@ QString ChatBridge::currentIcon() const
 
 void ChatBridge::clearConversation()
 {
+    clearEntryDivider();
     if (_currentThreadId <= 0 && _currentUid <= 0)
         return;
     _currentThreadId = 0;
@@ -432,6 +439,8 @@ void ChatBridge::setWindowActive(bool active)
         return;
     _windowActive = active;
     refreshActiveThread();
+    if (active && _mode == ChatMode && _pane == ChatPage && _currentThreadId > 0)
+        SessionService::GetInstance()->syncHistory(_currentThreadId);
 }
 
 void ChatBridge::setChatAtBottom(bool atBottom)
@@ -442,25 +451,34 @@ void ChatBridge::setChatAtBottom(bool atBottom)
     refreshActiveThread();
 }
 
-//未读起点只在打开会话的瞬间算一次：消息窗口刚装好，未读还没被清掉。
-//未读超过当前窗口时找不到第一条，分割线退化为不画，避免把线插错位置
+void ChatBridge::clearEntryDivider()
+{
+    if (_entryDividerId == 0)
+        return;
+    _entryDividerId = 0;
+    emit entryDividerChanged();
+}
+
 void ChatBridge::captureEntryUnread(qint64 thread_id)
 {
-    _entryUnread = 0;
-    _entryDividerId = 0;
-    if (thread_id <= 0)
-        return;
-    _entryUnread = UserMgr::GetInstance()->ThreadUnread(thread_id);
-    if (_entryUnread <= 0)
-        return;
-    auto data = UserMgr::GetInstance()->ThreadData(thread_id);
-    if (!data || data->_chat_msgs.empty())
-        return;
-    const int size = static_cast<int>(data->_chat_msgs.size());
-    const int index = size - _entryUnread;
-    if (index < 0 || index >= size)
-        return;
-    const auto &message = data->_chat_msgs[index];
-    if (message && message->_message_id > 0)
-        _entryDividerId = message->_message_id;
+    auto *manager = UserMgr::GetInstance().get();
+    const auto thread = manager->ThreadData(thread_id);
+    qint64 divider = 0;
+    if (thread && manager->ThreadUnread(thread_id) > 0) {
+        divider = thread->_first_unread_id;
+        if (divider > 0 && _messages->rowForMessage(divider) < 0 && !_openingHistory) {
+            bool older = false;
+            bool newer = false;
+            if (ChatService::GetInstance()->OpenWindowAt(thread_id, divider, older, newer)) {
+                _hasOlderMessages = older;
+                _hasNewerMessages = newer;
+                _messages->reload();
+                emit historyChanged();
+            }
+        }
+    }
+    if (_entryDividerId != divider) {
+        _entryDividerId = divider;
+        emit entryDividerChanged();
+    }
 }

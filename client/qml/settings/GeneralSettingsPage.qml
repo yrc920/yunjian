@@ -150,7 +150,7 @@ Item {
 
             SettingsRow {
                 title: "清理图片与文件"
-                subtitle: "删除这台设备保存的图片、视频和文件；再次查看会重新下载"
+                subtitle: "清除此设备的下载缓存，仍有权限的附件可重新下载"
                 actionMode: true
                 actionText: "清理"
                 onActionTriggered: {
@@ -205,7 +205,7 @@ Item {
         title: root.pending === "history" ? "清除聊天记录" : "清理图片与文件"
         body: root.pending === "history"
             ? "这台设备上的消息和草稿会被删除，下次登录不会恢复；其他设备不受影响。"
-            : "这台设备上下载的图片、视频和文件会被删除；聊天记录保留，再次查看时会重新下载。"
+            : "此设备的下载缓存将被清除。仍有访问权限的附件可以重新下载。"
         confirmText: root.pending === "history" ? "清除聊天记录" : "清理文件"
         danger: true
         onConfirmed: {

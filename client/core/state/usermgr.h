@@ -91,8 +91,8 @@ public:
     // ---- 会话与消息：单聊、群聊统一按 thread_id 访问 ----
     //按会话追加消息：单聊写好友对象里的容器，群聊写群对象；随后发出对应的变化通知。
     //conv 的 thread_id 允许为 0（客户端还没建单聊会话），此时按 peer_uid 回落到好友容器
-    void AppendChatMsgs(const ConversationRef &conv, std::vector<std::shared_ptr<TextChatData>> msgs,
-                        qint64 sync_cursor = 0);
+    bool AppendChatMsgs(const ConversationRef &conv, std::vector<std::shared_ptr<TextChatData>> msgs,
+                        qint64 sync_cursor = 0, bool changes = false);
     //本机批量删除：从当前窗口/预览里移除指定消息；库里的删除由调用方先完成
     void RemoveChatMsgs(qint64 thread_id, const QSet<qint64> &server_ids,
                         const QSet<QString> &client_ids);
@@ -121,7 +121,7 @@ public:
     //从本地会话里删掉一条消息（重发前先移除旧的失败记录，避免出现两条）
     bool RemoveChatMessage(const ConversationRef &conv, const QString &msg_id);
     //未读：只按会话计数，打开会话时清零；群聊另外记录"有人@我"
-    void IncThreadUnread(qint64 thread_id);
+    void IncThreadUnread(qint64 thread_id, qint64 message_id = 0);
     void ClearThreadUnread(qint64 thread_id);
     int ThreadUnread(qint64 thread_id) const;
     bool ThreadAtMe(qint64 thread_id) const;
@@ -151,13 +151,13 @@ public:
     //接收方收到图片/视频/文件通知：按 msgid 合并或追加，避免与历史同步重复
     void UpsertResourceMessage(const ConversationRef &conv, std::shared_ptr<TextChatData> message);
     //下载进度与结果：按资源名更新所有引用该资源的消息
-    void UpdateResourceDownloadProgress(const QString &resource_name, qint64 current, qint64 total);
+    void UpdateResourceDownloadProgress(const QString &resource_name, qint64 current, qint64 total, int owner_uid = 0);
     void FinishResourceDownload(const QString &resource_name, const QString &local_path,
-                                const QString &display_path, const QSize &pixel_size);
-    void FailResourceDownload(const QString &resource_name);
+                                const QString &display_path, const QSize &pixel_size, int owner_uid = 0);
+    void FailResourceDownload(const QString &resource_name, int owner_uid = 0);
     //视频首帧单独下载：只替换预览地址，不改变视频本身的下载状态
     void SetVideoThumb(const QString &thumb_name, const QString &local_path,
-                       const QSize &pixel_size);
+                       const QSize &pixel_size, int owner_uid = 0);
     void SetResourceState(qint64 message_id, ResourceTransferState state, int progress);
     //消息还没拿到服务端 ID 时按客户端 msgid 更新，视频首帧就绪后用它刷新预览
     void SetResourceStateByUniqueId(const ConversationRef &conv, const QString &msg_id,
@@ -221,8 +221,8 @@ public:
     void PrependChatMsgs(qint64 thread_id,
                          const std::vector<std::shared_ptr<TextChatData>> &msgs);
     //当前会话的本地起草内容，切走再切回时恢复
-    QString ThreadDraft(qint64 thread_id) const;
-    void SetThreadDraft(qint64 thread_id, const QString &html);
+    QVariantMap ThreadDraft(qint64 thread_id) const;
+    void SetThreadDraft(qint64 thread_id, QVariantMap draft);
 
     // ---- 离开与清理 ----
     //被移出群或群解散：保留对象与全部历史，只标记状态，之后不能再发消息

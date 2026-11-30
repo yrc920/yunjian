@@ -37,6 +37,7 @@ CREATE TABLE `user` (
   `desc`  varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
   `sex`   tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 未知 1 男 2 女',
   `icon`  varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
+  `deleted_at` datetime DEFAULT NULL,
   PRIMARY KEY (`uid`),
   UNIQUE KEY `uk_user_name` (`name`),
   UNIQUE KEY `uk_user_email` (`email`)
@@ -84,11 +85,13 @@ CREATE TABLE `conversation` (
   `icon_owner`      int NOT NULL DEFAULT 0 COMMENT '群头像上传者，下载时按它定位目录',
   `state`           tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 正常 1 已解散',
   `notice`          varchar(500) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
+  change_revision bigint unsigned NOT NULL DEFAULT 0,
   `last_message_id` bigint unsigned NOT NULL DEFAULT 0,
   `last_message_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `created_at`      timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`thread_id`),
   UNIQUE KEY `uk_conversation_dm` (`dm_key`),
+  KEY `idx_conversation_owner` (`owner_id`,`state`),
   KEY `idx_conversation_last` (`state`,`last_message_at`,`thread_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -118,6 +121,7 @@ CREATE TABLE `chat_message` (
   `thread_id`    bigint unsigned NOT NULL,
   `sender_id`    int NOT NULL,
   `recv_id`      int NOT NULL DEFAULT 0 COMMENT '单聊为接收者；群聊固定 0',
+  change_seq bigint unsigned NOT NULL DEFAULT 0,
   `client_msg_id` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
   `content`      text COLLATE utf8mb4_unicode_ci NOT NULL,
   `created_at`   timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -128,6 +132,7 @@ CREATE TABLE `chat_message` (
   PRIMARY KEY (`message_id`),
   UNIQUE KEY `uk_chat_client_msg` (`thread_id`,`sender_id`,`client_msg_id`),
   KEY `idx_chat_message_thread` (`thread_id`,`message_id`),
+  KEY idx_chat_changes (thread_id,change_seq),
   KEY `idx_chat_created` (`created_at`,`message_id`),
   CONSTRAINT `fk_message_conversation` FOREIGN KEY (`thread_id`)
     REFERENCES `conversation` (`thread_id`) ON DELETE CASCADE

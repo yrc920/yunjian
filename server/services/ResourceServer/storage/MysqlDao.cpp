@@ -1,4 +1,6 @@
+#include "database/MessageRevision.h"
 #include "storage/MysqlDao.h"
+#include "protocol/JsonUtil.h"
 #include "config/ConfigMgr.h"
 #include "protocol/const.h"
 #include <cstdlib>
@@ -69,42 +71,60 @@ bool MysqlDao::UpdateUserIcon(int uid, const std::string& icon)
 	}
 }
 
-bool MysqlDao::CanAccessResource(int requester, int owner, const std::string& name)
+bool MysqlDao::CanAccessResource(int requester, int owner, const std::string& name, long long message_id)
 {
-	if (requester <= 0 || owner <= 0 || name.empty())
+	if (requester <= 0 || owner <= 0 || name.empty() || message_id < 0)
 		return false;
-	if (requester == owner)
-		return true; //自己的文件不用再查
 
-	auto con = pool_->Acquire(); //从池里借一条会话
+	auto con = pool_->Acquire();
 	if (!con)
-		return false; //池不可用时按拒绝处理：宁可下载失败，也不越权放行
-
+		return false;
 
 	try {
-		//头像是公开资源：只要这个文件仍是对方的当前头像，任何登录用户都能取
-		auto icon = con->sql("SELECT 1 FROM user WHERE uid = ? AND icon = ?")
-			.bind(owner).bind(name).execute().fetchOne();
-		if (!icon.isNull())
-			return true;
+		if (message_id == 0) {
+			auto icon = con->sql("SELECT 1 FROM user WHERE uid = ? AND icon = ? AND deleted_at IS NULL")
+				.bind(owner).bind(name).execute().fetchOne();
+			if (!icon.isNull())
+				return true;
 
-		//其余资源要求双方至少共处一个仍然有效的会话：
-		//单聊两人各一行成员记录，群聊同 thread_id；已解散的群不再放行
-		auto shared = con->sql(
-			"SELECT 1 FROM conversation_member mine "
-			"JOIN conversation c ON c.thread_id = mine.thread_id AND c.state = 0 "
-			"JOIN conversation_member peer ON peer.thread_id = mine.thread_id "
-			"WHERE mine.uid = ? AND peer.uid = ? LIMIT 1")
-			.bind(requester).bind(owner).execute().fetchOne();
-		return !shared.isNull();
+			return !con->sql("SELECT 1 FROM conversation c "
+				"JOIN conversation_member cm ON cm.thread_id = c.thread_id "
+				"WHERE c.thread_type = 2 AND c.state = 0 AND c.icon_owner = ? AND c.icon = ? "
+				"AND cm.uid = ? LIMIT 1").bind(owner).bind(name).bind(requester).execute().fetchOne().isNull();
+		}
+
+		auto row = con->sql(
+			"SELECT m.msg_type, m.content FROM ("
+			"SELECT thread_id, sender_id, msg_type, content, state, upload_state FROM chat_message "
+			"WHERE message_id = ? UNION ALL "
+			"SELECT thread_id, sender_id, msg_type, content, state, upload_state FROM chat_message_archive "
+			"WHERE message_id = ?) m "
+			"JOIN conversation c ON c.thread_id = m.thread_id AND c.state = 0 "
+			"JOIN conversation_member cm ON cm.thread_id = m.thread_id AND cm.uid = ? "
+			"WHERE m.sender_id = ? AND m.state = 0 AND m.upload_state = 1 LIMIT 1")
+			.bind(message_id).bind(message_id).bind(requester).bind(owner).execute().fetchOne();
+		if (row.isNull())
+			return false;
+
+		const int type = row[0].get<int>();
+		const auto content = row[1].get<std::string>();
+		if (type == 1)
+			return content == name;
+		if (type != 2 && type != 3)
+			return false;
+		Json::Value meta;
+		if (!JsonFromString(content, meta) || !meta.isObject())
+			return false;
+		return meta["resource"].asString() == name
+			|| (type == 2 && meta["thumb"].asString() == name);
 	}
-	catch (MysqlError& e) {
-		LOG_ERROR << "mysql error checking resource access: " << e.what();
+	catch (const MysqlError& error) {
+		LOG_ERROR << "mysql error checking resource access: " << error.what();
 		return false;
 	}
 }
 
-bool MysqlDao::UpdateChatMessageStatus(long long message_id, int sender, int upload_state)
+bool MysqlDao::UpdateChatMessageStatus(long long message_id, int sender, const std::string& resource)
 {
 	auto con = pool_->Acquire();
 	if (!con)
@@ -112,11 +132,7 @@ bool MysqlDao::UpdateChatMessageStatus(long long message_id, int sender, int upl
 
 
 	try {
-		//gRPC 不可用时的兜底路径，同样带上 sender 限定。
-		//列名是 upload_state：status 只存在于客户端消息模型，库里没有这一列
-		con->sql("UPDATE chat_message SET upload_state = ? WHERE message_id = ? AND sender_id = ?")
-			.bind(upload_state).bind(static_cast<int64_t>(message_id)).bind(sender).execute();
-		return true;
+		return message_revision::MarkUploaded(*con, message_id, sender, resource);
 	}
 	catch (MysqlError& e) {
 		LOG_ERROR << "mysql error in UpdateChatMessageStatus: " << e.what();

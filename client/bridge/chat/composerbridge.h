@@ -43,6 +43,7 @@ public:
     Q_INVOKABLE int insertEmoji(QQuickTextDocument *document, int position,
                                 const QString &token, const QUrl &url, int width, int height);
     Q_INVOKABLE QVariantList parts(QQuickTextDocument *document) const;
+    Q_INVOKABLE void consumeSent(const QVariantList &parts, int count);
     //发送成功后立即清掉当前会话草稿：不等 600ms 防抖，列表不会短暂显示"未寄出"
     Q_INVOKABLE void clearDraft();
     //按扩展名区分拖入/粘贴的本地文件：image 走富文本，video/file 走附件列表
@@ -78,9 +79,7 @@ private:
     QString _errorText;
     qint64 _draftKey = 0; //已有会话用 thread_id，新好友用负 uid 临时区分，只在内存暂存
     int _emojiSerial = 0; //表情格式序号：每个表情一个，仅用于拆开相邻 fragment
-    QHash<qint64, QString> _drafts;
-    //附件按会话暂存：切走再回来时待发送的文件还在，不因为换会话被动丢掉
-    QHash<qint64, QVariantList> _attachment_drafts;
+    QHash<qint64, QVariantMap> _drafts;
     QTextDocument *_document = nullptr; //当前绑定的输入文档，切会话复用同一个对象
     QTimer _draftTimer;                 //停止输入 600ms 后落库，避免每敲一个字写一次盘
     QHash<QString, int> _mentions; //@显示名 -> uid，发送时按正文里是否还有该名字过滤

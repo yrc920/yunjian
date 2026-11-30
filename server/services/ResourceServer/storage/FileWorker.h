@@ -21,7 +21,7 @@ public:
 
 private:
 	void TaskCallback(std::shared_ptr<FileTask> task); //解码、写盘、推进进度
-	void UpdateAvatarInfo(int uid, const std::string& name); //最后一片写user.icon与缓存
+	bool UpdateAvatarInfo(int uid, const std::string& name);
 
 	std::thread _work_thread;
 	std::queue<std::shared_ptr<FileTask>> _task_que;

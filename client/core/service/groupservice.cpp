@@ -118,7 +118,7 @@ GroupService::GroupService()
             mgr->SetGroupMemberCount(threadId, data.value("member_count").toInt());
         //成员名单以服务端为准：邀请、移除、设管理员后统一重拉一次
         if (action == "invite" || action == "remove" || action == "set_admin"
-            || action == "unset_admin")
+            || action == "unset_admin" || action == "transfer_owner")
             RequestGroupInfo(threadId);
         emit memberOpFinished(true, threadId, action, data.value("message").toString());
     });
@@ -316,4 +316,12 @@ void GroupService::appendSystemMessage(qint64 thread_id, const QJsonObject &mess
     conv._thread_id = thread_id;
     conv._kind = ChatThreadKind::Group;
     UserMgr::GetInstance()->AppendChatMsgs(conv, {data});
+}
+
+void GroupService::TransferOwner(qint64 thread_id, int target)
+{
+    const QJsonObject frame{{"fromuid", UserMgr::GetInstance()->GetUid()},
+                            {"thread_id", thread_id}, {"action", "transfer_owner"}, {"target", target}};
+    emit TcpMgr::GetInstance()->sig_send_data(ReqId::ID_GROUP_MEMBER_OP_REQ,
+        QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }

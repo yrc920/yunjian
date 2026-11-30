@@ -3,6 +3,7 @@ add_library(yunjian_common STATIC
     cache/RedisMgr.h
     config/ConfigMgr.cpp
     config/ConfigMgr.h
+    database/MessageRevision.h
     database/MysqlGuard.cpp
     database/MysqlGuard.h
     database/MysqlPool.cpp

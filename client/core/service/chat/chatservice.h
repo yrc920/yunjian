@@ -21,17 +21,17 @@ public:
     //单聊与群聊共用同一条发送链路：会话上下文决定写哪张表、通知哪些人
     //type 默认 0；7 表示合并转发的聊天记录，content 直接放快照 JSON
     bool sendText(const ConversationRef &conv, const QString &text,
-        const QStringList &mentions = {}, int type = 0);
+        const QStringList &mentions = {}, int type = 0, const QString &retryId = {});
     //图片先发 4010 落库，收到回执后由 uploadPendingImage 启动 6001 断点上传；
     //thumbnail 是气泡用的缩略图，uploadPath 是输入区压缩好的上传文件
     bool sendImage(const ConversationRef &conv, const QString &thumbnail,
-        const QString &uploadPath, int width, int height);
+        const QString &uploadPath, int width, int height, const QString &retryId = {});
     //视频先落一条本地消息，异步取首帧并上传；缩略图就绪后再发 4013，资源随后上传
     bool sendVideo(const ConversationRef &conv, const QString &path, const QString &fileName,
-        qint64 fileSize);
+        qint64 fileSize, const QString &retryId = {});
     //文件不需要预览，直接落库并在回执后上传
     bool sendFile(const ConversationRef &conv, const QString &path, const QString &fileName,
-        qint64 fileSize);
+        qint64 fileSize, const QString &retryId = {});
     void uploadPendingImage(const QString &uniqueId, qint64 messageId, const ConversationRef &conv);
     void discardPendingImage(const QString &uniqueId); //服务端拒绝时丢掉待上传记录
     //把会话已读到最新：只在"正在看"的时候调用，同一位置不会重复上报
@@ -137,6 +137,7 @@ private:
         bool thumb = false; //视频首帧：只更新预览，不改变视频下载状态
         bool paused = false;
         qint64 expected_size = 0; //视频/文件用于识别上次中断留下的半截文件
+        QString key() const { return QString::number(sender) + QLatin1Char(':') + name; }
     };
     //登录会一次拉到很多历史图片，排队后最多同时下两个，避免占满资源连接、进度条一起乱跳
     static constexpr int MaxConcurrentImageDownloads = 2;
@@ -149,8 +150,8 @@ private:
     void startVideoMessage(const QString &uniqueId, const QImage &image);
     void sendVideoRequest(const QString &uniqueId, const QString &thumbName);
     void sendResourceRequest(const PendingResource &resource);
+    static QString localResourceName(int owner, const QString &name);
     void ensureVideoThumb(const QString &thumbName, int sender, qint64 messageId, qint64 threadId);
-    void applyImageDownloaded(const ChatDownload &task, const QString &localPath);
     //按本地文件是否齐全补全图片/视频/文件的显示状态，不改变消息本身的事实字段
     void hydrateLocal(const std::shared_ptr<TextChatData> &message);
 };

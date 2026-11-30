@@ -22,8 +22,9 @@ class StatusGrpcClient : public Singleton<StatusGrpcClient>
 {
 	friend class Singleton<StatusGrpcClient>; //允许Singleton类访问StatusGrpcClient的私有成员
 public:
+	void DisconnectClosedAccount(int uid);
 	~StatusGrpcClient() {} //允许Singleton类访问StatusGrpcClient的析构函数
-	GetChatServerRsp GetChatServer(int uid); //通过RPC调用Grpc服务器获取聊天服务器信息
+	GetChatServerRsp GetChatServer(int uid, const std::string& resume_token = {}); //通过RPC调用Grpc服务器获取聊天服务器信息
 
 private:
 	StatusGrpcClient();

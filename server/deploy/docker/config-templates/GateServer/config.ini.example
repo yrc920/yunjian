@@ -22,13 +22,13 @@ Host = 127.0.0.1
 Port = 3306
 # 单条查询的 deadline（毫秒），到点由 Asio 取消，连接仍可复用
 QueryTimeoutMs = 5000
-User = root
-Passwd = 123456
+User = yunjian_app
+Passwd = __MYSQL_APP_PASSWORD__
 Schema = yunjian
 [Redis]
 Host = 127.0.0.1
 Port = 6380
-Passwd = 123456
+Passwd = __REDIS_PASSWORD__
 
 # 日志：控制台 + 轮转文件 logs/<服务名>.log
 [Log]

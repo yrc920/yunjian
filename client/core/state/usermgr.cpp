@@ -3,6 +3,8 @@
 #include "log.h"
 #include "global.h"
 #include <QDir>
+#include <QDateTime>
+#include <QJsonDocument>
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -30,10 +32,21 @@ QString avatarSource(const QByteArray &png)
 //草稿是带格式的 HTML，会话列表只显示一行纯文本。空段落与换行都压成空格，
 //并截断到 120 字，避免一条很长的草稿把整行布局撑坏。
 //空文档的 toHtml() 也会返回完整 HTML 骨架，不能只看"html 非空"就当成草稿
-QString draftPreview(const QString &html)
+QVariantMap decodeDraft(const QString &stored)
 {
-    if (html.isEmpty())
+    if (stored.isEmpty())
         return {};
+    if (stored.startsWith(QLatin1Char('{'))) {
+        const auto document = QJsonDocument::fromJson(stored.toUtf8());
+        if (document.isObject())
+            return document.object().toVariantMap();
+    }
+    return {{QStringLiteral("html"), stored}};
+}
+
+QString draftPreview(const QVariantMap &draft)
+{
+    const QString html = draft.value("html").toString();
     QTextDocument doc;
     doc.setHtml(html);
     const QString raw = doc.toPlainText();
@@ -44,9 +57,16 @@ QString draftPreview(const QString &html)
     text.replace(QChar::ParagraphSeparator, QLatin1Char(' '));
     text.replace(QLatin1Char('\n'), QLatin1Char(' '));
     text = text.simplified();
-    if (text.isEmpty())
-        return has_object ? QStringLiteral("草稿") : QString();
-    return text.left(120);
+    if (!text.isEmpty())
+        return text.left(120);
+    if (has_object)
+        return html.contains(QStringLiteral("qrc:/res/emoji/")) ? QStringLiteral("[表情]") : QStringLiteral("[图片]");
+    const auto attachments = draft.value("attachments").toList();
+    if (attachments.isEmpty())
+        return {};
+    const QString name = attachments.first().toMap().value("name").toString();
+    return attachments.size() == 1 ? name
+        : QObject::tr("%1 等 %2 个附件").arg(name).arg(attachments.size());
 }
 }
 
@@ -62,9 +82,11 @@ void UserMgr::SetUserInfo(std::shared_ptr<UserInfo> user_info)
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     const QString previousIcon = GetIcon();
+    const bool accountChanged = !_user_info || _user_info->_uid != user_info->_uid;
     _user_info = std::move(user_info);
     _localIcon.clear();
-    CleanPendingImages(); //新会话没有草稿，上次退出遗留的待上传图可以安全清掉
+    if (accountChanged)
+        CleanPendingImages();
     const QString path = LocalAvatarPath();
     if (!path.isEmpty()) {
         QFile file(path);
@@ -259,7 +281,9 @@ void UserMgr::RestoreFromCache()
         data->_muted = item.thread_type == static_cast<int>(ChatThreadKind::Group)
             ? false : item.muted;
         data->_hidden = item.hidden;
-        data->_draft_preview = draftPreview(item.draft);
+        const auto draft = decodeDraft(item.draft);
+        data->_draft_preview = draftPreview(draft);
+        data->_draft_activity = draft.value("edited_at").toLongLong();
         if (item.unread > 0)
             _unread[item.thread_id] = item.unread;
         if (item.at_me)
@@ -284,19 +308,33 @@ void UserMgr::RestoreFromCache()
     emit FriendTagsChanged();
 }
 
-QString UserMgr::ThreadDraft(qint64 thread_id) const
+QVariantMap UserMgr::ThreadDraft(qint64 thread_id) const
 {
-    return LocalStore::GetInstance()->LoadDraft(thread_id);
+    return decodeDraft(LocalStore::GetInstance()->LoadDraft(thread_id));
 }
 
-void UserMgr::SetThreadDraft(qint64 thread_id, const QString &html)
+void UserMgr::SetThreadDraft(qint64 thread_id, QVariantMap draft)
 {
     if (thread_id <= 0)
         return;
     std::lock_guard<std::recursive_mutex> lock(_mtx);
-    LocalStore::GetInstance()->SaveThreadDraft(thread_id, html);
-    if (auto data = findThreadData(thread_id)) {
-        data->_draft_preview = draftPreview(html);
+    auto previous = ThreadDraft(thread_id);
+    previous.remove("edited_at");
+    const QString preview = draftPreview(draft);
+    if (preview.isEmpty())
+        draft.clear();
+    auto data = findThreadData(thread_id);
+    if (draft == previous && (!data || data->_draft_preview == preview))
+        return;
+    const qint64 now = preview.isEmpty() ? 0 : QDateTime::currentMSecsSinceEpoch();
+    const QString value = draft.isEmpty() ? QString() : [&] {
+        draft.insert("edited_at", now);
+        return QString::fromUtf8(QJsonDocument::fromVariant(draft).toJson(QJsonDocument::Compact));
+    }();
+    LocalStore::GetInstance()->SaveThreadDraft(thread_id, value);
+    if (data) {
+        data->_draft_preview = preview;
+        data->_draft_activity = now;
         emit ThreadStateChanged(thread_id);
     }
 }

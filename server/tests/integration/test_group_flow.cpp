@@ -2,6 +2,7 @@
 #include "TestSupport.h"
 #include "protocol/const.h"
 #include "util/Defer.h"
+#include <algorithm>
 
 using namespace integration;
 
@@ -10,33 +11,40 @@ namespace {
 void GroupFlow()
 {
     const auto settings = Settings::Read();
-    ChatClient owner(Login(settings.gate, settings.user));
-    ChatClient member(Login(settings.gate, settings.peer));
+    const auto ownerAccount = Login(settings.gate, settings.user);
+    const auto memberAccount = Login(settings.gate, settings.peer);
+    ChatClient owner(ownerAccount);
+    ChatClient member(memberAccount);
     EnsureFriends(owner, member);
     const auto name = "ctest-" + RunId().substr(0, 10);
-    Json::Value members(Json::arrayValue);
-    members.append(member.Uid());
-    const auto created = owner.Request(ID_CREATE_GROUP_REQ, Object({
-        {"fromuid", owner.Uid()}, {"name", name}, {"members", members},
-    }));
+    const auto created = CreateGroup(owner, member.Uid(), name);
     const auto thread = created["thread_id"].asInt64();
     CHECK(thread > 0);
     auto dismiss = [&](ChatClient& user, int error = 0) {
-        user.Request(ID_GROUP_MEMBER_OP_REQ, Object({
-            {"fromuid", user.Uid()}, {"thread_id", thread}, {"action", "dismiss"},
-        }), error);
+        GroupAction(user, thread, "dismiss", error);
     };
     bool active = true;
+    auto *currentOwner = &owner;
     Defer cleanup([&] {
         if (active) {
             try {
-                dismiss(owner);
+                dismiss(*currentOwner);
             } catch (const std::exception& error) {
                 std::cerr << "Could not dismiss test group " << thread << ": " << error.what() << '\n';
             }
         }
     });
     CHECK_EQ(created["group"]["my_role"].asInt(), 2);
+    const auto closeRequest = Object({
+        {"uid", ownerAccount.uid}, {"token", ownerAccount.token}, {"passwd", settings.user.password},
+    });
+    if (settings.closeDisposableUser) {
+        const auto blocked = GateRequest(settings.gate, "/close_account", closeRequest);
+        CHECK_EQ(blocked["error"].asInt(), ErrorCodes::OwnsActiveGroups);
+        CHECK(std::any_of(blocked["groups"].begin(), blocked["groups"].end(), [&](const Json::Value& group) {
+            return group["thread_id"].asInt64() == thread;
+        }));
+    }
 
     dismiss(member, ErrorCodes::GroupDenied);
     owner.Request(ID_GROUP_MEMBER_OP_REQ, Object({
@@ -69,7 +77,25 @@ void GroupFlow()
     }));
     CHECK_EQ(history["text_array"][0]["message_id"].asInt64(), id);
 
-    dismiss(owner);
+    owner.Request(ID_GROUP_MEMBER_OP_REQ, Object({
+        {"fromuid", owner.Uid()}, {"thread_id", thread}, {"action", "transfer_owner"}, {"target", member.Uid()},
+    }));
+    currentOwner = &member;
+    CHECK_EQ(getInfo(member)["group"]["my_role"].asInt(), 2);
+    CHECK_EQ(getInfo(owner)["group"]["my_role"].asInt(), 0);
+    dismiss(owner, ErrorCodes::GroupDenied);
+    if (settings.closeDisposableUser) {
+        CHECK_EQ(GateRequest(settings.gate, "/close_account", closeRequest)["error"].asInt(), 0);
+        const auto resume = GateRequest(settings.gate, "/resume_chat", Object({
+            {"uid", ownerAccount.uid}, {"token", ownerAccount.token},
+        }));
+        CHECK_EQ(resume["error"].asInt(), ErrorCodes::TokenInvalid);
+        const auto login = GateRequest(settings.gate, "/user_login", Object({
+            {"email", settings.user.email}, {"passwd", settings.user.password},
+        }));
+        CHECK(login["error"].asInt() != 0);
+    }
+    dismiss(member);
     active = false;
     getInfo(member, ErrorCodes::GroupNotFound);
 }

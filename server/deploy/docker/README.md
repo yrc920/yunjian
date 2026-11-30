@@ -23,19 +23,19 @@ docker build --platform linux/amd64 -f deploy/docker/Dockerfile -t yunjian-serve
 # 2. 配置
 cd deploy/docker
 cp .env.example .env
-# 至少把 PUBLIC_HOST 改成客户端能访问的地址
+# 填写域名、三个数据库和缓存密码，再放入 TLS 证书
 
 # 3. 启动
 docker compose up -d
 docker compose logs -f
 ```
 
-首次启动依次完成：启动 Redis → 拉取代码 → 初始化 MySQL 并导入 `backup/yunjian.sql` → 编译 → 渲染配置 → 启动六个服务进程。
+首次启动会克隆代码、初始化 MySQL、编译服务并启动六个进程。默认创建空库。本地联调可在 `.env` 设置 `TLS_REQUIRED=0`、`GATE_PORT=8080` 和 `SEED_DEMO=1`，首次建库时会导入演示账号。
 
 健康检查：
 
 ```bash
-curl http://<PUBLIC_HOST>:8080/healthz
+curl https://<PUBLIC_HOST>:8443/healthz
 ```
 
 ## 数据与洗库
@@ -46,24 +46,24 @@ curl http://<PUBLIC_HOST>:8080/healthz
 | `workspace` | 拉取的代码与构建产物 |
 | `resource-data` | 头像与聊天资源 |
 
-按全新环境重来：
+以下命令仅用于可丢弃的测试环境，会删除 MySQL、资源和构建数据。
 
 ```bash
 docker compose down -v
 docker compose up -d
 ```
 
-只洗数据库、保留资源文件：
+本机联调可以用 `backup/yunjian.sql` 洗库，同时保留资源文件。执行前停止客户端写入并确认这是测试库。
 
 ```bash
-docker exec -i yunjian bash -c "
-  mysql -uroot -p123456 -e 'DROP DATABASE yunjian;
-    CREATE DATABASE yunjian DEFAULT CHARACTER SET utf8mb4;' &&
-  mysql -uroot -p123456 yunjian < /workspace/backup/yunjian.sql"
+docker exec yunjian bash -c '
+  export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
+  mysql -uroot -e "DROP DATABASE yunjian; CREATE DATABASE yunjian DEFAULT CHARACTER SET utf8mb4;" &&
+  mysql -uroot yunjian < /workspace/backup/yunjian.sql'
 docker compose restart
 ```
 
-`backup/yunjian.sql` 含演示数据；`backup/yunjian_clean.sql` 是干净库。两份结构一致。
+`backup/yunjian.sql` 与 `backup/yunjian_clean.sql` 都包含五个演示账号，好友、会话和消息均为空。两份结构一致。
 
 ## TLS
 
@@ -80,9 +80,12 @@ docker compose restart
 
 ```bash
 docker exec yunjian /opt/yunjian/scripts/update.sh
+docker compose restart yunjian
 ```
 
-脚本会拉取代码、编译、停旧服务、启动新服务；编译失败时旧服务不受影响。**修改了 `config-templates/` 或 `scripts/` 时必须重建镜像**，只更新代码不会更新镜像内的模板。
+更新脚本只进行快进拉取和编译。编译成功后再执行重启，重启会应用数据库迁移。镜像内的脚本、配置模板或依赖变化时，重新构建镜像并运行 `docker compose up -d --force-recreate yunjian`。持久卷会保留。
+
+默认以 `BUILD_JOBS=1` 编译，并以 `DOWNLOAD_KIBPS=220` 限制附件下载总速率，为 3 Mbps 的连接留出聊天带宽。
 
 ## 端口
 

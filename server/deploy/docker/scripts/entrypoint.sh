@@ -8,7 +8,7 @@
 #   YUNJIAN_BRANCH   代码分支（默认 main）
 #   AUTO_PULL     启动时是否拉取最新代码，1=拉，0=不拉
 #   SKIP_BUILD    是否跳过编译，1=跳过，直接用现有产物启动
-set -uo pipefail
+set -euo pipefail
 
 export PUBLIC_HOST="${PUBLIC_HOST:-127.0.0.1}"
 export EMAIL_HOST="${EMAIL_HOST:-smtp.qq.com}"
@@ -18,7 +18,7 @@ export EMAIL_PASS="${EMAIL_PASS:-}"
 export EMAIL_FROM="${EMAIL_FROM:-${EMAIL_USER}}"
 export YUNJIAN_REPO="${YUNJIAN_REPO:-https://gitee.com/shishangyiwugu/yunjian.git}"
 export YUNJIAN_BRANCH="${YUNJIAN_BRANCH:-main}"
-export AUTO_PULL="${AUTO_PULL:-1}"
+export AUTO_PULL="${AUTO_PULL:-0}"
 export SKIP_BUILD="${SKIP_BUILD:-0}"
 
 SCRIPT_DIR=/opt/yunjian/scripts
@@ -30,13 +30,11 @@ echo "   代码分支  : ${YUNJIAN_BRANCH}"
 echo "   自动拉代码: ${AUTO_PULL}"
 echo "============================================================"
 
-# Redis 端口与密码与项目配置保持一致（6380 / 123456）
-if ! redis-cli -p 6380 ping >/dev/null 2>&1; then
-    redis-server --port 6380 --requirepass 123456 --daemonize yes \
+: "${REDIS_PASSWORD:?配置 Redis 密码}"
+if ! REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -p 6380 ping >/dev/null 2>&1; then
+    redis-server --bind 127.0.0.1 --port 6380 --requirepass "$REDIS_PASSWORD" --daemonize yes \
                  --dir /var/lib/redis --appendonly no
 fi
-sleep 1
-echo "[entrypoint] redis ping: $(redis-cli -p 6380 -a 123456 ping 2>/dev/null)"
 
 echo "[entrypoint] 1/4 准备代码"
 bash "${SCRIPT_DIR}/prepare_code.sh"
@@ -44,7 +42,9 @@ bash "${SCRIPT_DIR}/prepare_code.sh"
 echo "[entrypoint] 2/4 初始化数据库"
 bash "${SCRIPT_DIR}/init_db.sh"
 
-if [ "${SKIP_BUILD}" = "1" ]; then
+source_version=$(git -C /workspace rev-parse HEAD)
+stamp=/workspace/server/build/linux-docker/.built-commit
+if [ "${SKIP_BUILD}" = "1" ] || { [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$source_version" ]; }; then
     echo "[entrypoint] 3/4 跳过编译（SKIP_BUILD=1）"
 else
     echo "[entrypoint] 3/4 编译"

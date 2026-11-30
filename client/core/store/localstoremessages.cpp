@@ -221,12 +221,23 @@ QVector<StoredThread> LocalStore::LoadThreads() const
     return threads;
 }
 
-qint64 LocalStore::SyncCursor(qint64 thread_id) const
+bool LocalStore::ContainsMessage(qint64 message_id) const
+{
+    if (!IsOpen() || message_id <= 0)
+        return false;
+    QSqlQuery query(_db);
+    query.prepare(QStringLiteral("SELECT 1 FROM message WHERE server_id = ?"));
+    query.addBindValue(message_id);
+    return query.exec() && query.next();
+}
+
+qint64 LocalStore::SyncCursor(qint64 thread_id, bool changes) const
 {
     if (!IsOpen() || thread_id <= 0)
         return 0;
     QSqlQuery query(_db);
-    query.prepare(QStringLiteral("SELECT sync_cursor FROM thread WHERE thread_id = ?"));
+    query.prepare(changes ? QStringLiteral("SELECT change_cursor FROM thread WHERE thread_id = ?")
+                          : QStringLiteral("SELECT sync_cursor FROM thread WHERE thread_id = ?"));
     query.addBindValue(thread_id);
     if (!query.exec() || !query.next())
         return 0;
@@ -234,15 +245,25 @@ qint64 LocalStore::SyncCursor(qint64 thread_id) const
 }
 
 //一页消息与游标同事务：要么整页可见，要么完全回到调用前，游标不会越过缺口
-void LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
-                              const QVector<StoredMessage> &batch, qint64 cursor)
+void LocalStore::AdvanceChangeCursor(qint64 thread_id, qint64 cursor)
+{
+    QSqlQuery query(_db);
+    query.prepare(QStringLiteral("UPDATE thread SET change_cursor=MAX(?, change_cursor) WHERE thread_id=?"));
+    query.addBindValue(cursor);
+    query.addBindValue(thread_id);
+    if (!query.exec())
+        logError(query);
+}
+
+bool LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
+                              const QVector<StoredMessage> &batch, qint64 cursor, bool changes)
 {
     if (!IsOpen() || thread_id <= 0 || batch.isEmpty())
-        return;
+        return false;
     EnsureThread(thread_id, thread_type, peer_uid);
     if (!_db.transaction()) {
         logError(QStringLiteral("BEGIN"));
-        return;
+        return false;
     }
 
     QSqlQuery query(_db);
@@ -256,19 +277,19 @@ void LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
         "client_msg_id = excluded.client_msg_id,"
         "sender_id = excluded.sender_id,"
         "recv_id = excluded.recv_id,"
-        "msg_type = excluded.msg_type,"
-        "content = excluded.content,"
-        "mentions = excluded.mentions,"
+        "msg_type = CASE WHEN message.recalled OR excluded.recalled THEN 0 ELSE excluded.msg_type END,"
+        "content = CASE WHEN message.recalled OR excluded.recalled THEN '' ELSE excluded.content END,"
+        "mentions = CASE WHEN message.recalled OR excluded.recalled THEN '' ELSE excluded.mentions END,"
         "created_at = excluded.created_at,"
         "status = CASE WHEN message.is_read THEN message.status ELSE excluded.status END,"
         "is_read = MAX(message.is_read, excluded.is_read),"
-        "recalled = excluded.recalled,"
+        "recalled = MAX(message.recalled, excluded.recalled),"
         "recalled_text = COALESCE(NULLIF(excluded.recalled_text, ''), message.recalled_text),"
-        "resource_name = excluded.resource_name,"
-        "resource_md5 = excluded.resource_md5,"
-        "file_name = excluded.file_name,"
-        "file_size = excluded.file_size,"
-        "thumb_name = excluded.thumb_name"));
+        "resource_name = CASE WHEN message.recalled OR excluded.recalled THEN '' ELSE excluded.resource_name END,"
+        "resource_md5 = CASE WHEN message.recalled OR excluded.recalled THEN '' ELSE excluded.resource_md5 END,"
+        "file_name = CASE WHEN message.recalled OR excluded.recalled THEN '' ELSE excluded.file_name END,"
+        "file_size = CASE WHEN message.recalled OR excluded.recalled THEN 0 ELSE excluded.file_size END,"
+        "thumb_name = CASE WHEN message.recalled OR excluded.recalled THEN '' ELSE excluded.thumb_name END"));
 
     bool ok = true;
     for (const StoredMessage &message : batch) {
@@ -301,10 +322,8 @@ void LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
     if (ok && cursor > 0) {
         const qint64 now = QDateTime::currentSecsSinceEpoch();
         QSqlQuery bump(_db);
-        bump.prepare(QStringLiteral(
-            "UPDATE thread SET sync_cursor = CASE WHEN ? > sync_cursor THEN ? ELSE sync_cursor END,"
-            " synced_at = ? WHERE thread_id = ?"));
-        bump.addBindValue(cursor);
+        const QString field = changes ? QStringLiteral("change_cursor") : QStringLiteral("sync_cursor");
+        bump.prepare(QStringLiteral("UPDATE thread SET %1=MAX(?, %1), synced_at=? WHERE thread_id=?").arg(field));
         bump.addBindValue(cursor);
         bump.addBindValue(now);
         bump.addBindValue(thread_id);
@@ -314,10 +333,12 @@ void LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
         }
     }
 
+    if (ok && _db.commit())
+        return true;
     if (ok)
-        _db.commit();
-    else
-        _db.rollback();
+        logError(QStringLiteral("COMMIT messages"));
+    _db.rollback();
+    return false;
 }
 
 void LocalStore::SaveMessage(qint64 thread_id, int thread_type, int peer_uid,
@@ -384,7 +405,7 @@ void LocalStore::MarkRecalled(qint64 server_id, const QString &recalled_text)
 
     QSqlQuery query(_db);
     query.prepare(QStringLiteral(
-        "UPDATE message SET recalled = 1, content = '', resource_name = '', "
+        "UPDATE message SET recalled = 1, msg_type = 0, content = '', mentions = '', resource_name = '', "
         "resource_md5 = '', file_name = '', file_size = 0, thumb_name = '', "
         "recalled_text = COALESCE(NULLIF(?, ''), recalled_text) WHERE server_id = ?"));
     query.addBindValue(textValue(recalled_text));

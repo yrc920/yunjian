@@ -36,6 +36,7 @@ service StatusService {
   rpc RenewSessions (RenewSessionsReq) returns (RenewSessionsRsp) {}
   // 断开连接时释放租约；epoch 不匹配表示已被新会话顶替，只记录不删除
   rpc ReleaseSession (ReleaseSessionReq) returns (ReleaseSessionRsp) {}
+  rpc DisconnectClosedAccount (LookupRouteReq) returns (LogoutSessionRsp) {}
   rpc LogoutSession (LogoutSessionReq) returns (LogoutSessionRsp) {}
   // 查询单个用户的在线位置
   rpc LookupRoute (LookupRouteReq) returns (LookupRouteRsp) {}
@@ -53,6 +54,7 @@ service StatusService {
 message GetChatServerReq {
   // 已通过密码校验的用户 ID，分配结果与它无关，仅用于日志和令牌绑定
   int32 uid = 1;
+  string resume_token = 2;
 }
 
 // 分配 ChatServer 的响应

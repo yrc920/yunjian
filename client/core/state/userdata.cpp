@@ -44,7 +44,17 @@ void ChatThreadData::AppendMsgs(const std::vector<std::shared_ptr<TextChatData>>
             (*existing)->_message_id = text->_message_id;
             (*existing)->_thread_id = text->_thread_id;
             (*existing)->_status = text->_status;
-            (*existing)->_msg_content = text->_msg_content;
+            if (text->_recalled) {
+                (*existing)->_recalled = true;
+                (*existing)->_msg_content.clear();
+                (*existing)->_imageSource.clear();
+                (*existing)->_local_path.clear();
+                (*existing)->_resource_name.clear();
+                (*existing)->_thumb_name.clear();
+            } else if (!(*existing)->_recalled) {
+                (*existing)->_msg_content = text->_msg_content;
+                (*existing)->_mentions = text->_mentions;
+            }
             //回执带服务端落库时间，覆盖发送时用的本地时间；为 0 时保留原值
             if (text->_time > 0)
                 (*existing)->_time = text->_time;

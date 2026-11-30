@@ -1,10 +1,10 @@
 #!/bin/bash
 # 准备源码：/workspace 为空则从 YUNJIAN_REPO 克隆，已有仓库则拉取 YUNJIAN_BRANCH 的最新代码
-set -uo pipefail
+set -euo pipefail
 
 REPO="${YUNJIAN_REPO:-https://gitee.com/shishangyiwugu/yunjian.git}"
 BRANCH="${YUNJIAN_BRANCH:-main}"
-AUTO_PULL="${AUTO_PULL:-1}"
+AUTO_PULL="${AUTO_PULL:-0}"
 WORK=/workspace
 
 if [ ! -d "${WORK}/.git" ]; then
@@ -17,9 +17,8 @@ if [ ! -d "${WORK}/.git" ]; then
     shopt -u dotglob
 elif [ "${AUTO_PULL}" = "1" ]; then
     echo "[code] 拉取最新代码"
-    git -C "${WORK}" fetch --depth 1 origin "${BRANCH}" >/dev/null \
-      && git -C "${WORK}" reset --hard "origin/${BRANCH}" >/dev/null \
-      || echo "[code] 拉取失败，沿用现有代码"
+    git -C "${WORK}" fetch --depth 1 origin "${BRANCH}"
+    git -C "${WORK}" merge --ff-only FETCH_HEAD
 fi
 
 if [ ! -f "${WORK}/server/CMakeLists.txt" ]; then

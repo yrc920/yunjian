@@ -49,8 +49,13 @@ bool StatusServiceImpl::IssueToken(int uid, std::string& token)
 {
 	token = GenerateToken();
 	//令牌带有效期，泄露后不会永久可用；每次登录刷新，长期不登录的会话自然失效
-	return RedisMgr::GetInstance()->SetEx(USERTOKENPREFIX + std::to_string(uid),
-		token, kTokenTtlSeconds);
+		auto* result = RedisMgr::GetInstance()->Eval(
+		"if redis.call('EXISTS', KEYS[1]) ~= 0 then return 0 end "
+		"redis.call('SET', KEYS[2], ARGV[1], 'EX', ARGV[2]); return 1",
+		{ClosedAccountKey(uid), UserTokenKey(uid)}, {token, std::to_string(kTokenTtlSeconds)});
+	const bool issued = result && result->type == REDIS_REPLY_INTEGER && result->integer == 1;
+	freeReplyObject(result);
+	return issued;
 }
 
 //登录选路：实例必须存活、未下线、地址完整，负载按 sessions/capacity 计算
@@ -62,6 +67,12 @@ Status StatusServiceImpl::GetChatServer(ServerContext* context,
 		return Status::OK;
 	}
 
+	std::string token = request->resume_token();
+	if (!token.empty() && !VerifyToken(request->uid(), token)) {
+		reply->set_error(ErrorCodes::TokenInvalid);
+		return Status::OK;
+	}
+
 	InstanceInfo instance;
 	if (!InstanceRegistry::Inst().Pick(instance)) {
 		LOG_WARN << "[session] route failed uid=" << request->uid() << " no_instance";
@@ -69,8 +80,7 @@ Status StatusServiceImpl::GetChatServer(ServerContext* context,
 		return Status::OK;
 	}
 
-	std::string token;
-	if (!IssueToken(request->uid(), token)) {
+	if (token.empty() && !IssueToken(request->uid(), token)) {
 		reply->set_error(ErrorCodes::ServiceUnavailable);
 		return Status::OK;
 	}
@@ -186,6 +196,26 @@ Status StatusServiceImpl::ReleaseSession(ServerContext* context,
 
 	//被顶替或已经过期都属于正常结果：连接已经关闭，租约本来就不归它了
 	reply->set_released(released);
+	reply->set_error(ErrorCodes::Success);
+	return Status::OK;
+}
+
+Status StatusServiceImpl::DisconnectClosedAccount(ServerContext*, const LookupRouteReq* request,
+	LogoutSessionRsp* reply)
+{
+	const int uid = request->uid();
+	std::string closed;
+	if (uid <= 0 || !RedisMgr::GetInstance()->Get(ClosedAccountKey(uid), closed)) {
+		reply->set_error(ErrorCodes::UidInvalid);
+		return Status::OK;
+	}
+	SessionLease lease;
+	InstanceInfo instance;
+	if (SessionRegistry::Inst().Lookup(uid, lease)
+		&& InstanceRegistry::Inst().Get(lease.instance, instance)) {
+		ChatControlClient::Inst().KickAsync(instance.rpc_host, instance.rpc_port,
+			uid, lease.epoch + 1, lease.session_id, 4);
+	}
 	reply->set_error(ErrorCodes::Success);
 	return Status::OK;
 }

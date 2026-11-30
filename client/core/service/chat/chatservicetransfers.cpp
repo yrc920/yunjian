@@ -75,12 +75,13 @@ void ChatService::HandleImageNotify(const QJsonObject &data)
     message->_transfer_state = ResourceTransferState::Downloading;
 
     QSize pixel;
-    const QString thumb = EnsureImageThumbnail(name, &pixel);
+    const QString localName = localResourceName(sender, name);
+    const QString thumb = EnsureImageThumbnail(localName, &pixel);
     if (!thumb.isEmpty()) {
         message->_imageSource = QUrl::fromLocalFile(thumb).toString();
         message->_imageWidth = pixel.width();
         message->_imageHeight = pixel.height();
-        message->_local_path = ImageCachePath(name);
+        message->_local_path = ImageCachePath(localName);
         message->_transferProgress = 100; //本机已有压缩图，不需要再下载
         message->_transfer_state = ResourceTransferState::Done;
     }
@@ -137,14 +138,21 @@ void ChatService::HandleResourceNotify(const QJsonObject &data)
 
 //把一次下载排进队列：同一资源只保留一个任务，实时通知插到队首。
 //真正的网络请求由 pumpDownloads 按并发上限放行
+QString ChatService::localResourceName(int owner, const QString &name)
+{
+    if (name.isEmpty() || owner == UserMgr::GetInstance()->GetUid())
+        return name;
+    return QString::number(owner) + QLatin1Char('-') + name;
+}
+
 void ChatService::enqueueDownload(const ChatDownload &task, bool urgent)
 {
     if (task.name.isEmpty())
         return;
-    if (_chat_downloads.contains(task.name))
+    if (_chat_downloads.contains(task.key()))
         return;
     for (const auto &queued : _download_queue) {
-        if (queued.name == task.name)
+        if (queued.key() == task.key())
             return;
     }
     //同一份资源可能被多条消息引用（同一张图发两次），后到的只补消息进度
@@ -175,9 +183,10 @@ void ChatService::pumpDownloads()
     while (!_download_queue.isEmpty()
            && activeDownloadCount() < MaxConcurrentImageDownloads) {
         ChatDownload task = _download_queue.takeFirst();
+        const QString localName = localResourceName(task.sender, task.name);
         if (task.path.isEmpty()) {
-            task.path = task.thumb ? VideoThumbPath(task.name)
-                                   : ResourcePath(task.type, task.name);
+            task.path = task.thumb ? VideoThumbPath(localName)
+                                   : ResourcePath(task.type, localName);
         }
         if (task.path.isEmpty())
             continue;
@@ -186,41 +195,43 @@ void ChatService::pumpDownloads()
         if (task.thumb) {
             if (QFileInfo::exists(task.path)) {
                 UserMgr::GetInstance()->SetVideoThumb(task.name, task.path,
-                    QImageReader(task.path).size());
+                    QImageReader(task.path).size(), task.sender);
                 continue;
             }
         }
         else if (task.type == ChatMsgType::Image) {
             QSize pixel;
-            const QString thumb = EnsureImageThumbnail(task.name, &pixel);
+            const QString thumb = EnsureImageThumbnail(localName, &pixel);
             if (!thumb.isEmpty()) {
                 UserMgr::GetInstance()->FinishResourceDownload(task.name,
-                    ImageCachePath(task.name), thumb, pixel);
+                    ImageCachePath(localName), thumb, pixel, task.sender);
                 continue;
             }
         }
         else if (QFileInfo::exists(task.path)) {
             const qint64 size = QFileInfo(task.path).size();
             if (task.expected_size <= 0 || size == task.expected_size) {
-                UserMgr::GetInstance()->FinishResourceDownload(task.name, task.path, {}, {});
+                UserMgr::GetInstance()->FinishResourceDownload(task.name, task.path, {}, {}, task.sender);
                 continue;
             }
             QFile::remove(task.path); //上次中断留下的半截文件，重新下载
         }
 
-        if (UserMgr::GetInstance()->GetDownloadFile(task.name))
+        if (UserMgr::GetInstance()->GetDownloadFile(task.key()))
             continue; //同名头像仍在下，放弃本次任务，重连/重新登录时会再排队
 
         QDir().mkpath(QFileInfo(task.path).absolutePath());
         auto info = std::make_shared<DownloadFileInfo>();
         info->_name = task.name;
+        info->_request_key = task.key();
+        info->_message_id = task.message_id;
         info->_client_path = task.path;
         info->_owner_uid = task.sender; //资源在发送方的目录下
         info->_seq = 1;
         UserMgr::GetInstance()->AddDownloadFile(info);
 
-        _chat_downloads.insert(task.name, task);
-        FileTcpMgr::GetInstance()->StartDownload(task.name);
+        _chat_downloads.insert(task.key(), task);
+        FileTcpMgr::GetInstance()->StartDownload(task.key());
     }
 }
 
@@ -238,27 +249,6 @@ void ChatService::ensureVideoThumb(const QString &thumbName, int sender, qint64 
     task.type = ChatMsgType::Video;
     task.thumb = true;
     enqueueDownload(task, false);
-}
-
-//下载完成后的统一发布：图片换成缩略图，视频首帧只换预览，其余记录本地路径
-void ChatService::applyImageDownloaded(const ChatDownload &task, const QString &localPath)
-{
-    if (task.thumb) {
-        UserMgr::GetInstance()->SetVideoThumb(task.name, localPath,
-            QImageReader(localPath).size());
-        return;
-    }
-    if (task.type == ChatMsgType::Image) {
-        QSize pixel;
-        const QString thumb = EnsureImageThumbnail(task.name, &pixel);
-        if (thumb.isEmpty())
-            UserMgr::GetInstance()->FailResourceDownload(task.name);
-        else
-            UserMgr::GetInstance()->FinishResourceDownload(task.name,
-                ImageCachePath(task.name), thumb, pixel);
-        return;
-    }
-    UserMgr::GetInstance()->FinishResourceDownload(task.name, localPath, {}, {});
 }
 
 //历史消息或通知里的图片没有本地文件时排入下载队列
@@ -332,6 +322,7 @@ void ChatService::ToggleResourceTransfer(qint64 messageId, const QString &unique
     messageId = message->_message_id; //4014 之前为 0，后面按 msgid 更新状态
     const bool isSelf = message->_from_uid == mgr->GetUid();
     const QString name = message->_resource_name;
+    const QString requestKey = QString::number(message->_from_uid) + QLatin1Char(':') + name;
     const auto state = message->_transfer_state;
 
     if (state == ResourceTransferState::Uploading && isSelf) {
@@ -347,8 +338,8 @@ void ChatService::ToggleResourceTransfer(qint64 messageId, const QString &unique
         return;
     }
     if (state == ResourceTransferState::Downloading) {
-        if (FileService::GetInstance()->PauseDownload(name)) {
-            auto it = _chat_downloads.find(name);
+        if (FileService::GetInstance()->PauseDownload(requestKey)) {
+            auto it = _chat_downloads.find(requestKey);
             if (it != _chat_downloads.end())
                 it->paused = true;
             mgr->SetResourceState(messageId, ResourceTransferState::DownloadPaused,
@@ -358,8 +349,8 @@ void ChatService::ToggleResourceTransfer(qint64 messageId, const QString &unique
         return;
     }
     if (state == ResourceTransferState::DownloadPaused) {
-        if (FileService::GetInstance()->ResumeDownload(name)) {
-            auto it = _chat_downloads.find(name);
+        if (FileService::GetInstance()->ResumeDownload(requestKey)) {
+            auto it = _chat_downloads.find(requestKey);
             if (it != _chat_downloads.end())
                 it->paused = false;
             mgr->SetResourceState(messageId, ResourceTransferState::Downloading,
@@ -492,12 +483,12 @@ void ChatService::hydrateLocal(const std::shared_ptr<TextChatData> &message)
         if (message->_resource_name.isEmpty())
             break;
         QSize pixel;
-        const QString thumb = EnsureImageThumbnail(message->_resource_name, &pixel);
+        const QString thumb = EnsureImageThumbnail(localResourceName(message->_from_uid, message->_resource_name), &pixel);
         if (!thumb.isEmpty()) {
             message->_imageSource = QUrl::fromLocalFile(thumb).toString();
             message->_imageWidth = pixel.width();
             message->_imageHeight = pixel.height();
-            message->_local_path = ImageCachePath(message->_resource_name);
+            message->_local_path = ImageCachePath(localResourceName(message->_from_uid, message->_resource_name));
             message->_transferProgress = 100;
             message->_transfer_state = ResourceTransferState::Done;
         } else if (message->_message_id > 0) {
@@ -510,7 +501,7 @@ void ChatService::hydrateLocal(const std::shared_ptr<TextChatData> &message)
         break;
     }
     case ChatMsgType::Video: {
-        const QString local = ResourcePath(ChatMsgType::Video, message->_resource_name);
+        const QString local = ResourcePath(ChatMsgType::Video, localResourceName(message->_from_uid, message->_resource_name));
         if (QFileInfo::exists(local)) {
             message->_local_path = local;
             message->_transferProgress = 100;
@@ -518,7 +509,7 @@ void ChatService::hydrateLocal(const std::shared_ptr<TextChatData> &message)
         }
         if (message->_thumb_name.isEmpty())
             break;
-        const QString thumb = VideoThumbPath(message->_thumb_name);
+        const QString thumb = VideoThumbPath(localResourceName(message->_from_uid, message->_thumb_name));
         if (QFileInfo::exists(thumb)) {
             message->_imageSource = QUrl::fromLocalFile(thumb).toString();
             const QSize pixel = QImageReader(thumb).size();
@@ -531,7 +522,7 @@ void ChatService::hydrateLocal(const std::shared_ptr<TextChatData> &message)
         break;
     }
     case ChatMsgType::File: {
-        const QString local = ResourcePath(ChatMsgType::File, message->_resource_name);
+        const QString local = ResourcePath(ChatMsgType::File, localResourceName(message->_from_uid, message->_resource_name));
         if (QFileInfo::exists(local)) {
             message->_local_path = local;
             message->_transferProgress = 100;
@@ -569,6 +560,6 @@ QString ChatService::LocalPathForMessage(qint64 messageId)
         return message->_local_path;
     if (message->_resource_name.isEmpty())
         return {};
-    const QString path = ResourcePath(message->_msg_type, message->_resource_name);
+    const QString path = ResourcePath(message->_msg_type, localResourceName(message->_from_uid, message->_resource_name));
     return QFileInfo::exists(path) ? path : QString();
 }

@@ -43,6 +43,7 @@ public:
 		RenewSessionsRsp* reply) override;
 	Status ReleaseSession(ServerContext* context, const ReleaseSessionReq* request,
 		ReleaseSessionRsp* reply) override;
+	Status DisconnectClosedAccount(ServerContext*, const LookupRouteReq*, LogoutSessionRsp*) override;
 	Status LogoutSession(ServerContext* context, const LogoutSessionReq* request,
 		LogoutSessionRsp* reply) override;
 	Status LookupRoute(ServerContext* context, const LookupRouteReq* request,

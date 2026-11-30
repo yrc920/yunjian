@@ -137,12 +137,14 @@ public:
     void SaveThreadFlags(qint64 thread_id, bool pinned, bool muted, bool hidden);
     QVector<StoredThread> LoadThreads() const;
     QString LoadDraft(qint64 thread_id) const;
-    qint64 SyncCursor(qint64 thread_id) const;
+    qint64 SyncCursor(qint64 thread_id, bool changes = false) const;
+    bool ContainsMessage(qint64 message_id) const;
+    void AdvanceChangeCursor(qint64 thread_id, qint64 cursor);
 
     // ---- 消息 ----
     //一页消息与游标在同一个事务里提交：崩溃后不会出现"游标前进了、消息缺了一页"
-    void SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
-                      const QVector<StoredMessage> &batch, qint64 cursor);
+    bool SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
+                      const QVector<StoredMessage> &batch, qint64 cursor, bool changes = false);
     void SaveMessage(qint64 thread_id, int thread_type, int peer_uid,
                      const StoredMessage &message);
     //回执：把本地占位行补上服务端消息号；冲突说明同步先落了库，删掉本地占位即可

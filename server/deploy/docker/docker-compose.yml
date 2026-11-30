@@ -8,7 +8,7 @@
 #   docker compose down       停止（数据卷保留）
 services:
   yunjian:
-    image: yunjian-server:amd64
+    image: ${YUNJIAN_IMAGE:-yunjian-server:amd64}
     container_name: yunjian
     ports:
       # 同一端口既作 HTTP 也作 HTTPS：是否加密取决于 ./certs 里有没有证书
@@ -20,8 +20,17 @@ services:
       #   ssh -N -L 3306:127.0.0.1:3306 ubuntu@<服务器IP>
       # 之后本机连 127.0.0.1:3306 即等同连到容器内的 MySQL
       - "127.0.0.1:3306:3306"     # MySQL 经典协议（服务与图形客户端都走这个）
-      - "127.0.0.1:6380:6380"     # Redis
     environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?set MySQL root password}"
+      MYSQL_APP_PASSWORD: "${MYSQL_APP_PASSWORD:?set MySQL app password}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?set Redis password}"
+      BUILD_JOBS: "${BUILD_JOBS:-1}"
+      DOWNLOAD_KIBPS: "${DOWNLOAD_KIBPS:-220}"
+      AUTO_PULL: "${AUTO_PULL:-0}"
+      YUNJIAN_REPO: "${YUNJIAN_REPO:-https://gitee.com/shishangyiwugu/yunjian.git}"
+      YUNJIAN_BRANCH: "${YUNJIAN_BRANCH:-main}"
+      TLS_REQUIRED: "${TLS_REQUIRED:-1}"
+      SEED_DEMO: "${SEED_DEMO:-0}"
       PUBLIC_HOST: "${PUBLIC_HOST:-127.0.0.1}"
       GATE_PORT: "${GATE_PORT:-8080}"
       EMAIL_HOST: "${EMAIL_HOST:-smtp.qq.com}"

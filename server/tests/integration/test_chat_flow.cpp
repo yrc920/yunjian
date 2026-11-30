@@ -8,9 +8,9 @@ using namespace integration;
 
 namespace {
 
-Json::Int64 SendText(ChatClient& user, int peer, Json::Int64 thread, const std::string& content)
+Json::Value SendText(ChatClient& user, int peer, Json::Int64 thread, const std::string& content,
+    const std::string& key = RunId())
 {
-    const auto key = RunId();
     Json::Value messages(Json::arrayValue);
     messages.append(Object({{"msgid", key}, {"content", content}}));
     const auto reply = user.Request(ID_TEXT_CHAT_MSG_REQ, Object({
@@ -20,20 +20,26 @@ Json::Int64 SendText(ChatClient& user, int peer, Json::Int64 thread, const std::
     const auto& sent = reply["text_array"][0];
     CHECK_EQ(sent["msgid"].asString(), key);
     CHECK(sent["message_id"].asInt64() > 0);
-    return sent["message_id"].asInt64();
+    return sent;
 }
 
-Json::Value History(ChatClient& user, Json::Int64 thread, Json::Int64 after)
+Json::Value History(ChatClient& user, Json::Int64 thread, Json::Int64 after, bool changes = false)
 {
     return user.Request(ID_LOAD_CHAT_MSG_REQ, Object({
-        {"fromuid", user.Uid()}, {"thread_id", thread}, {"message_id", after},
+        {"fromuid", user.Uid()}, {"thread_id", thread}, {"message_id", after}, {"changes", changes},
     }));
 }
 
 void ChatFlow()
 {
     const auto settings = Settings::Read();
-    ChatClient sender(Login(settings.gate, settings.user));
+    const auto account = Login(settings.gate, settings.user);
+    const auto resume = GateRequest(settings.gate, "/resume_chat", Object({
+        {"uid", account.uid}, {"token", account.token},
+    }));
+    CHECK_EQ(resume["error"].asInt(), 0);
+    CHECK(!resume["host"].asString().empty());
+    ChatClient sender(account);
     ChatClient reader(Login(settings.gate, settings.peer));
     EnsureFriends(sender, reader);
     const auto thread = sender.Request(ID_CREATE_PRIVATE_CHAT_REQ, Object({
@@ -42,10 +48,16 @@ void ChatFlow()
     CHECK(thread > 0);
     sender.Request(ID_HEART_BEAT_REQ, Object({{"fromuid", sender.Uid()}}));
 
-    const auto id = SendText(sender, reader.Uid(), thread, "CTest message");
+    const auto beforeChanges = History(sender, thread, 0, true)["text_array"];
+    const auto changesCursor = beforeChanges.empty() ? 0 : beforeChanges[beforeChanges.size() - 1]["change_seq"].asInt64();
+    const auto key = RunId();
+    const auto id = SendText(sender, reader.Uid(), thread, "CTest message", key)["message_id"].asInt64();
     const auto delivered = reader.Wait(ID_NOTIFY_TEXT_CHAT_MSG_REQ);
     CHECK_EQ(delivered["thread_id"].asInt64(), thread);
     CHECK_EQ(delivered["text_array"][0]["message_id"].asInt64(), id);
+    const auto duplicate = SendText(sender, reader.Uid(), thread, "different body", key);
+    CHECK_EQ(duplicate["message_id"].asInt64(), id);
+    CHECK_EQ(duplicate["content"].asString(), "CTest message");
 
     const auto cursor = Object({{"thread_id", thread}, {"message_id", id}});
     const auto ack = reader.Request(ID_MARK_READ_REQ, cursor);
@@ -61,11 +73,14 @@ void ChatFlow()
     const auto recalled = reader.Wait(ID_NOTIFY_MSG_RECALLED);
     CHECK_EQ(recalled["message_id"].asInt64(), id);
     CHECK(History(sender, thread, id - 1)["text_array"][0]["recalled"].asBool());
+    const auto changes = History(reader, thread, changesCursor, true)["text_array"];
+    CHECK_EQ(changes[0]["message_id"].asInt64(), id);
+    CHECK(changes[0]["recalled"].asBool());
 
     // 长消息跨越响应帧上限后，客户端用最后一条消息号继续取页。
     std::vector<Json::Int64> sent;
     for (int n = 0; n < 12; ++n)
-        sent.push_back(SendText(sender, reader.Uid(), thread, std::string(6500, 'x')));
+        sent.push_back(SendText(sender, reader.Uid(), thread, std::string(6500, 'x'))["message_id"].asInt64());
     const auto firstPage = History(sender, thread, id);
     CHECK(firstPage["load_more"].asBool());
     const auto& firstItems = firstPage["text_array"];

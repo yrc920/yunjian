@@ -446,7 +446,8 @@ void LogicSystem::GroupMemberOp(std::shared_ptr<CSession> session,
 		return;
 	}
 
-	if (action == "remove" || action == "set_admin" || action == "unset_admin") {
+	if (action == "remove" || action == "set_admin" || action == "unset_admin"
+		|| action == "transfer_owner") {
 		const int target = root["target"].asInt();
 		if (target <= 0 || target == uid) {
 			response["error"] = ErrorCodes::UidInvalid;
@@ -459,6 +460,10 @@ void LogicSystem::GroupMemberOp(std::shared_ptr<CSession> session,
 		if (action == "remove") {
 			code = MysqlDao::GetInstance()->RemoveGroupMember(thread_id, uid, target, member_count);
 			text = userName(uid) + " 将 " + userName(target) + " 移出群聊";
+		}
+		else if (action == "transfer_owner") {
+			code = MysqlDao::GetInstance()->TransferGroupOwner(thread_id, uid, target);
+			text = userName(uid) + " 将群主转让给 " + userName(target);
 		}
 		else {
 			const bool admin = action == "set_admin";
@@ -488,8 +493,11 @@ void LogicSystem::GroupMemberOp(std::shared_ptr<CSession> session,
 		else {
 			Json::Value detail;
 			detail["target"] = target;
-			detail["role"] = action == "set_admin" ? static_cast<int>(GroupRole::Admin)
-				: static_cast<int>(GroupRole::Member);
+			if (action == "transfer_owner")
+				detail["owner"] = target;
+			else
+				detail["role"] = action == "set_admin" ? static_cast<int>(GroupRole::Admin)
+					: static_cast<int>(GroupRole::Member);
 			PushGroupChanged(thread_id, members, uid, "members", detail);
 		}
 		ChatMessageInfo message;
@@ -509,7 +517,7 @@ void LogicSystem::GroupMemberOp(std::shared_ptr<CSession> session,
 		const int code = MysqlDao::GetInstance()->LeaveGroup(thread_id, uid);
 		if (code != ErrorCodes::Success) {
 			response["error"] = code;
-			response["message"] = code == ErrorCodes::GroupDenied ? "群主请先解散群聊" : "退群失败";
+			response["message"] = code == ErrorCodes::GroupDenied ? "群主请先解散或转让群聊" : "退群失败";
 			return;
 		}
 		std::vector<int> members;

@@ -121,12 +121,15 @@ void LogicSystem::DealChatTextMsg(std::shared_ptr<CSession> session,
 		item["status"] = 1;
 		item["time"] = Json::Int64(message.created_at); //发送方按服务端时间显示
 		item["mentions"] = message.mentions;
+		item["recalled"] = message.recalled;
 		rtvalue["text_array"].append(item);
+		if (!message.recalled) {
+			item["status"] = 3;
+			notify["text_array"].append(item);
+		}
 	}
-	notify["text_array"] = rtvalue["text_array"];
-	//同一批消息发给接收方时状态改成未读, 与发送方看到的已发送区分
-	for (auto &item : notify["text_array"])
-		item["status"] = 3;
+	if (notify["text_array"].empty())
+		return;
 
 	//群聊：除自己外全部成员都要收到，本实例直投、其他实例聚合后转发
 	if (thread_type == static_cast<int>(ThreadType::Group)) {
@@ -144,6 +147,8 @@ void LogicSystem::DealChatTextMsg(std::shared_ptr<CSession> session,
 	text_msg_req.set_touid(touid);
 	text_msg_req.set_thread_id(thread_id);
 	for (const auto& message : saved) {
+		if (message.recalled)
+			continue;
 		auto* text_msg = text_msg_req.add_textmsgs();
 		text_msg->set_msgid(message.client_msg_id);
 		text_msg->set_msgcontent(message.content);
@@ -354,19 +359,23 @@ void LogicSystem::LoadChatMessages(std::shared_ptr<CSession> session,
 	const long long last_message_id = root["message_id"].asInt64();
 	std::vector<ChatMessageInfo> messages;
 	bool has_more = false;
+	const bool changes = root.isMember("changes") && root["changes"].isBool() && root["changes"].asBool();
 	const bool success = MysqlDao::GetInstance()->GetChatMessages(
-		uid, thread_id, last_message_id, 100, messages, has_more);
+		uid, thread_id, last_message_id, 100, messages, has_more, changes);
 	const int thread_type = ThreadTypeOf(thread_id);
 	Json::Value response;
 	response["error"] = success ? ErrorCodes::Success : ErrorCodes::RPCFailed;
 	response["thread_id"] = Json::Int64(thread_id);
 	response["thread_type"] = thread_type;
+	response["changes"] = changes;
 	response["load_more"] = has_more;
 	response["text_array"] = Json::arrayValue;
 	std::size_t response_size = JsonToCompact(response).size();
 	for (const auto& message : messages) {
 		Json::Value item;
 		item["message_id"] = Json::Int64(message.message_id);
+		item["change_seq"] = Json::Int64(message.change_seq);
+		item["resource_ready"] = message.status == 1;
 		item["thread_id"] = Json::Int64(message.thread_id);
 		item["fromuid"] = message.sender_id;
 		item["touid"] = message.recv_id;

@@ -43,49 +43,10 @@ QString resourceSuffix(const QString &path)
     return suffix;
 }
 
-//视频/文件按上传者的原文件名保存：去掉路径分隔符与系统保留字符，
-//并把 UTF-8 长度压到 80 字节以内，给重名后缀和扩展名留空间
-QString safeBaseName(const QString &original)
+//资源名始终含上传者与内容标识，界面原文件名独立保存。
+QString resourceName(int uid, const QString &digest, const QString &suffix)
 {
-    QString base = QFileInfo(original).completeBaseName().trimmed();
-    if (base.isEmpty())
-        base = QStringLiteral("文件");
-
-    QString cleaned;
-    cleaned.reserve(base.size());
-    for (const QChar ch : base) {
-        if (ch.unicode() < 0x20 || QStringLiteral("/\\:*?\"<>|").contains(ch))
-            cleaned += QLatin1Char('_');
-        else
-            cleaned += ch;
-    }
-    while (cleaned.startsWith(QLatin1Char('.')))
-        cleaned.remove(0, 1);
-    while (!cleaned.isEmpty() && cleaned.toUtf8().size() > 80)
-        cleaned.chop(1);
-    return cleaned.isEmpty() ? QStringLiteral("文件") : cleaned;
-}
-
-QString fileMd5(const QString &path);
-
-//重名时追加 (2)、(3)：内容 md5 相同的同名文件视为同一份，重复发送不再堆副本
-QString uniqueResourceName(ChatMsgType type, const QString &sourcePath,
-                           const QString &original, qint64 sourceSize,
-                           const QString &contentMd5)
-{
-    const QString base = safeBaseName(original);
-    const QString suffix = resourceSuffix(sourcePath);
-    for (int index = 1; index < 1000; ++index) {
-        const QString name = index == 1
-            ? base + QLatin1Char('.') + suffix
-            : QStringLiteral("%1 (%2).%3").arg(base).arg(index).arg(suffix);
-        const QString target = ChatService::ResourcePath(type, name);
-        if (target.isEmpty() || !QFileInfo::exists(target))
-            return name;
-        if (QFileInfo(target).size() == sourceSize && fileMd5(target) == contentMd5)
-            return name; //同一份内容沿用已有资源名
-    }
-    return base + QLatin1Char('.') + suffix;
+    return QString::number(uid) + QLatin1Char('-') + digest + QLatin1Char('.') + suffix;
 }
 
 //大视频不能整体读进内存，按流计算 md5
@@ -161,7 +122,7 @@ void ChatService::ensurePrivateChat(int uid)
 // 发送文本：先落一条本地待确认消息，再按服务端帧上限拆分发送。
 // 返回 true 只代表已交给网络层，不代表对方收到
 bool ChatService::sendText(const ConversationRef &conv, const QString &text,
-                           const QStringList &mentions, int type)
+                           const QStringList &mentions, int type, const QString &retryId)
 {
     auto *mgr = UserMgr::GetInstance().get();
     if (!ensureConversation(conv))
@@ -172,7 +133,7 @@ bool ChatService::sendText(const ConversationRef &conv, const QString &text,
     const int from = mgr->GetUid();
     qsizetype offset = 0;
     while (offset < text.size()) {
-        const QString msgId = QUuid::createUuid().toString();
+        const QString msgId = retryId.isEmpty() ? QUuid::createUuid().toString() : retryId;
         QJsonObject frame;
         fillConversationFrame(frame, conv);
         //@ 名单只对群聊有意义；长文本拆成多帧时每帧都带，服务端按消息各存一份
@@ -185,28 +146,37 @@ bool ChatService::sendText(const ConversationRef &conv, const QString &text,
         }
         if (!mention_array.isEmpty())
             frame["mentions"] = mention_array;
-        QByteArray payload;
-        QString content;
-
-        // 服务端单帧请求上限 8KB。按 JSON 编码后的字节数分帧，
-        // 留出 1KB 余量给转发字段与格式化；UTF-16 代理对不可拆开。
-        // content 为空时强制接收第一个字符，否则单字符加头部就超限会让 offset 不前进
-        while (offset < text.size()) {
-            const qsizetype count = text.at(offset).isHighSurrogate()
-                && offset + 1 < text.size() && text.at(offset + 1).isLowSurrogate() ? 2 : 1;
-            const QString next = content + text.mid(offset, count);
-            QJsonObject item{{"msgid", msgId}, {"content", next}};
-            //合并转发不拆帧：整包在发送前已经校验过 6KB
+        const auto encode = [&](const QString &content) {
+            QJsonObject item{{"msgid", msgId}, {"content", content}};
             if (type != 0)
                 item["type"] = type;
             frame["text_array"] = QJsonArray{item};
-            const QByteArray encoded = QJsonDocument(frame).toJson(QJsonDocument::Compact);
-            if (encoded.size() > 7000 && !content.isEmpty())
-                break;
-            content = next;
-            payload = encoded;
-            offset += count;
+            return QJsonDocument(frame).toJson(QJsonDocument::Compact);
+        };
+        const qsizetype remaining = text.size() - offset;
+        qsizetype length = qMin<qsizetype>(remaining, 7000);
+        QByteArray payload = encode(text.mid(offset, length));
+        if (payload.size() > 7000 || length < remaining) {
+            qsizetype low = 0;
+            qsizetype high = length;
+            while (low < high) {
+                const auto middle = low + (high - low + 1) / 2;
+                if (encode(text.mid(offset, middle)).size() <= 7000)
+                    low = middle;
+                else
+                    high = middle - 1;
+            }
+            length = low;
+            if (length > 0 && length < remaining
+                && text.at(offset + length - 1).isHighSurrogate()
+                && text.at(offset + length).isLowSurrogate())
+                --length;
+            if (length == 0 || (length < remaining && (!retryId.isEmpty() || type != 0)))
+                return false;
+            payload = encode(text.mid(offset, length));
         }
+        const QString content = text.mid(offset, length);
+        offset += length;
 
         emit TcpMgr::GetInstance()->sig_send_data(ReqId::ID_TEXT_CHAT_MSG_REQ, payload);
         auto pending = std::make_shared<TextChatData>(msgId, content, from, conv._peer_uid, 0,
@@ -214,6 +184,7 @@ bool ChatService::sendText(const ConversationRef &conv, const QString &text,
         if (type == static_cast<int>(ChatMsgType::MergeRecord))
             pending->_msg_type = ChatMsgType::MergeRecord;
         //先按本机时间占位，回执带回服务端时间后原地覆盖，避免发送中这一行没有时间
+        pending->_mentions = mentions;
         pending->_time = QDateTime::currentSecsSinceEpoch();
         mgr->AppendChatMsgs(conv, {pending});
         StartSendTimeout(conv, msgId);
@@ -249,9 +220,8 @@ bool ChatService::RetryMessage(const ConversationRef &conv, const QString &msgId
     const int width = target->_imageWidth;
     const int height = target->_imageHeight;
 
-    if (type == ChatMsgType::Text) {
-        mgr->RemoveChatMessage(conv, msgId);
-        return sendText(conv, text);
+    if (type == ChatMsgType::Text || type == ChatMsgType::MergeRecord) {
+        return sendText(conv, text, target->_mentions, static_cast<int>(type), msgId);
     }
 
     if (type == ChatMsgType::Image) {
@@ -261,16 +231,14 @@ bool ChatService::RetryMessage(const ConversationRef &conv, const QString &msgId
         if (path.startsWith(QStringLiteral("data:")) || !QFileInfo::exists(path)) {
             return false; //调用方据此提示"原文件已不在本机"
         }
-        mgr->RemoveChatMessage(conv, msgId);
-        return sendImage(conv, thumb, path, width, height);
+        return sendImage(conv, thumb, path, width, height, msgId);
     }
 
     if (local.isEmpty() || !QFileInfo::exists(local))
         return false;
-    mgr->RemoveChatMessage(conv, msgId);
     if (type == ChatMsgType::Video)
-        return sendVideo(conv, local, fileName, fileSize);
-    return sendFile(conv, local, fileName, fileSize);
+        return sendVideo(conv, local, fileName, fileSize, msgId);
+    return sendFile(conv, local, fileName, fileSize, msgId);
 }
 
 QString ChatService::EnsureImageThumbnail(const QString &name, QSize *pixelSize)
@@ -319,7 +287,7 @@ QString ChatService::EnsureImageThumbnail(const QString &name, QSize *pixelSize)
 // 图片消息：先插入本地消息并发 4010，服务端落库后回执，再上传资源。
 // 返回 true 只代表消息已交给网络层
 bool ChatService::sendImage(const ConversationRef &conv, const QString &thumbnail,
-    const QString &uploadPath, int width, int height)
+    const QString &uploadPath, int width, int height, const QString &retryId)
 {
     auto *mgr = UserMgr::GetInstance().get();
     if (!ensureConversation(conv))
@@ -344,8 +312,8 @@ bool ChatService::sendImage(const ConversationRef &conv, const QString &thumbnai
         suffix = QStringLiteral("jpg");
     if (suffix != "jpg" && suffix != "png")
         suffix = QStringLiteral("png");
-    const QString name = md5 + QLatin1Char('.') + suffix; //内容相同即同名，服务器只存一份
-    const QString uniqueId = QUuid::createUuid().toString();
+    const QString name = resourceName(mgr->GetUid(), md5, suffix);
+    const QString uniqueId = retryId.isEmpty() ? QUuid::createUuid().toString() : retryId;
 
     //先把压缩图复制到本机缓存：本地保留的是和服务器同一份高质量图，以后点开大图直接用；
     //缓存失败就不发消息，保留输入区让用户重试，避免本地只剩缩略图
@@ -415,7 +383,7 @@ void ChatService::discardPendingImage(const QString &uniqueId)
 }
 
 bool ChatService::sendVideo(const ConversationRef &conv, const QString &path,
-                            const QString &fileName, qint64 fileSize)
+                            const QString &fileName, qint64 fileSize, const QString &retryId)
 {
     Q_UNUSED(fileSize);
     auto *mgr = UserMgr::GetInstance().get();
@@ -434,7 +402,7 @@ bool ChatService::sendVideo(const ConversationRef &conv, const QString &path,
     }
     const QString original = fileName.trimmed().isEmpty() ? source.fileName() : fileName.trimmed();
     //视频按原文件名落盘，重名才追加序号；图片仍按内容 md5 命名
-    const QString name = uniqueResourceName(ChatMsgType::Video, path, original, source.size(), md5);
+    const QString name = resourceName(mgr->GetUid(), md5, resourceSuffix(path));
     const QString cache = ResourcePath(ChatMsgType::Video, name);
     if (cache.isEmpty()) {
         qCWarning(lcApp) << "[chat] video cache path unavailable";
@@ -453,7 +421,7 @@ bool ChatService::sendVideo(const ConversationRef &conv, const QString &path,
         }
     }
     const qint64 size = QFileInfo(cache).size();
-    const QString uniqueId = QUuid::createUuid().toString();
+    const QString uniqueId = retryId.isEmpty() ? QUuid::createUuid().toString() : retryId;
 
     auto message = std::make_shared<TextChatData>(uniqueId, QString(), mgr->GetUid(),
         conv._peer_uid, 0, conv._thread_id, ChatMessageStatus::Sending);
@@ -498,7 +466,7 @@ void ChatService::startVideoMessage(const QString &uniqueId, const QImage &image
         if (!bytes.isEmpty()) {
             const QString md5 = QString::fromLatin1(
                 QCryptographicHash::hash(bytes, QCryptographicHash::Md5).toHex());
-            thumbName = md5 + QStringLiteral(".jpg");
+            thumbName = resourceName(UserMgr::GetInstance()->GetUid(), md5, QStringLiteral("jpg"));
             const QString thumbPath = VideoThumbPath(thumbName);
             if (!thumbPath.isEmpty()) {
                 QDir().mkpath(QFileInfo(thumbPath).absolutePath());
@@ -552,7 +520,7 @@ void ChatService::sendVideoRequest(const QString &uniqueId, const QString &thumb
 }
 
 bool ChatService::sendFile(const ConversationRef &conv, const QString &path,
-                           const QString &fileName, qint64 fileSize)
+                           const QString &fileName, qint64 fileSize, const QString &retryId)
 {
     Q_UNUSED(fileSize);
     auto *mgr = UserMgr::GetInstance().get();
@@ -571,7 +539,7 @@ bool ChatService::sendFile(const ConversationRef &conv, const QString &path,
     }
     const QString original = fileName.trimmed().isEmpty() ? source.fileName() : fileName.trimmed();
     //文件同样按原文件名保存，下载后可以直接用这个名字打开或另存
-    const QString name = uniqueResourceName(ChatMsgType::File, path, original, source.size(), md5);
+    const QString name = resourceName(mgr->GetUid(), md5, resourceSuffix(path));
     const QString cache = ResourcePath(ChatMsgType::File, name);
     if (cache.isEmpty()) {
         qCWarning(lcApp) << "[chat] file cache path unavailable";
@@ -590,7 +558,7 @@ bool ChatService::sendFile(const ConversationRef &conv, const QString &path,
         }
     }
     const qint64 size = QFileInfo(cache).size();
-    const QString uniqueId = QUuid::createUuid().toString();
+    const QString uniqueId = retryId.isEmpty() ? QUuid::createUuid().toString() : retryId;
 
     auto message = std::make_shared<TextChatData>(uniqueId, QString(), mgr->GetUid(),
         conv._peer_uid, 0, conv._thread_id, ChatMessageStatus::Sending);

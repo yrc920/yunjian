@@ -388,7 +388,10 @@ void FileTcpMgr::sendDownloadRequest(const QString &name, int seq)
     frame["uid"] = UserMgr::GetInstance()->GetUid(); //当前登录者，用于token校验
     frame["token"] = UserMgr::GetInstance()->GetToken(); //首片绑定连接身份
     frame["owner_uid"] = info->_owner_uid; //文件归属者，服务器据此拼<uid>/<name>路径
-    frame["name"] = info->_name; //资源名，回包按它找回这条记录
+    frame["name"] = info->_name;
+    frame["message_id"] = info->_message_id;
+    if (!info->_request_key.isEmpty())
+        frame["download_key"] = info->_request_key;
     frame["seq"] = seq > 0 ? seq : info->_seq; //期望的分片序号，服务器按偏移读取
     SendData(ID_DOWN_LOAD_FILE_REQ, buildBody(frame)); //投递到网络线程
 }
@@ -530,7 +533,7 @@ void FileTcpMgr::initHandlers()
             return;
         }
 
-        const QString name = object.value("name").toString();
+        const QString name = object.value("download_key").toString(object.value("name").toString());
         auto info = UserMgr::GetInstance()->GetDownloadFile(name);
         if (!info)
             return;

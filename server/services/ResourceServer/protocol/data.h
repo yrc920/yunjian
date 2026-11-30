@@ -5,6 +5,8 @@
 #include <string>
 #include <memory>
 #include <mutex>
+#include <atomic>
+#include <chrono>
 
 struct UserInfo {
 	UserInfo() : name(""), pwd(""), uid(0), email(""), nick(""),
@@ -22,6 +24,8 @@ struct UserInfo {
 
 //一次上传的服务器端进度，内存与Redis保存同一份内容
 struct FileInfo {
+	std::mutex _mutex;
+	std::atomic<std::chrono::steady_clock::time_point> _last_progress{std::chrono::steady_clock::now()};
 	std::string _md5;
 	std::string _name;
 	std::string _file_path;

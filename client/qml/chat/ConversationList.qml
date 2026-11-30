@@ -73,11 +73,10 @@ ListView {
 
         function activate() {
             conversationList.currentIndex = index
-            // 已经停在这个会话的聊天页：再点一次收起，回到「选择一个会话」的空态；
-            // 停在群资料/好友资料时仍然先回到聊天，不清空
+            // 当前会话继续撰写，保留阅读位置。
             if (conversationList.visiblePane === ChatBridge.ChatPage
                     && conversationList.controller.currentThreadId === model.threadId) {
-                conversationList.controller.clearConversation()
+                conversationList.composerFocusRequested()
                 return
             }
             if (group)
@@ -254,25 +253,33 @@ ListView {
                     }
                 }
             }
-            Text {
+            Row {
                 width: parent.width
-                text: {
-                    if (model.draft.length > 0)
-                        return "草稿 · " + model.draft
-                    const body = model.lastText.length > 0
-                        ? model.lastText : "还没有消息"
-                    const line = convRow.group && model.subtitle.length > 0
-                        ? model.subtitle + " · " + body : body
-                    return model.atMe ? "[有人@我] " + line : line
+                spacing: 6
+                Text {
+                    id: draftLabel
+                    visible: model.draft.length > 0
+                    text: "草稿"
+                    color: Theme.accent
+                    font.pixelSize: Theme.fontSmall
                 }
-                color: model.draft.length > 0 || model.atMe
-                    ? Theme.accent : Theme.textSecondary
-                font.pixelSize: Theme.fontSmall
-                elide: Text.ElideRight
-                maximumLineCount: 1
-                textFormat: Text.PlainText
-            }
-        }
+                Text {
+                    width: Math.max(0, parent.width - (draftLabel.visible ? draftLabel.width + parent.spacing : 0))
+                    text: {
+                        if (draftLabel.visible)
+                            return model.draft
+                        const body = model.lastText.length > 0 ? model.lastText : "还没有消息"
+                        const line = convRow.group && model.subtitle.length > 0
+                            ? model.subtitle + " · " + body : body
+                        return model.atMe ? "[有人@我] " + line : line
+                    }
+                    color: !draftLabel.visible && model.atMe ? Theme.accent : Theme.textSecondary
+                    font.pixelSize: Theme.fontSmall
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                    textFormat: Text.PlainText
+                }
+            }        }
 
         // 未读：免打扰的群只显示一个小圆点，不报数字（和微信一致）
         Rectangle {

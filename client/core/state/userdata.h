@@ -202,6 +202,8 @@ struct ChatThreadData {
         return _later_preview ? _later_preview : (_chat_msgs.empty() ? nullptr : _chat_msgs.back());
     }
     qint64 _peer_read_id = 0; //对端已读游标，处理先到的已读通知与后到的发送回执
+    qint64 _first_unread_id = 0;
+    qint64 _draft_activity = 0;
     QString _draft_preview; //草稿纯文本，会话列表用它替代最后一条消息
 };
 
@@ -387,6 +389,7 @@ struct TextChatMsg{
                     static_cast<int>(ChatMessageStatus::Sent))));
             //实时消息也带服务端落库时间，时间条与列表排序都靠它
             msg_ptr->_time = msg_obj["time"].toVariant().toLongLong();
+            msg_ptr->_recalled = msg_obj["recalled"].toBool();
             //实时帧也要带类型：图片/文件/系统消息不能当成普通文本弹通知或画气泡
             msg_ptr->_msg_type = static_cast<ChatMsgType>(msg_obj["msg_type"].toInt(
                 static_cast<int>(ChatMsgType::Text)));
@@ -430,6 +433,8 @@ struct UploadFileInfo {
 //一次断点下载：seq 从 1 开始，写完后由 FileTcpMgr 继续请求下一片
 struct DownloadFileInfo {
     QString _name;
+    QString _request_key;
+    qint64 _message_id = 0;
     QString _client_path;
     int _owner_uid = 0;
     int _seq = 1;

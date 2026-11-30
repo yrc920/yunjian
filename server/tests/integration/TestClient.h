@@ -25,6 +25,7 @@ struct Settings {
     Endpoint gate;
     Credentials user;
     Credentials peer;
+    bool closeDisposableUser = false;
 
     static Settings Read();
 };
@@ -38,6 +39,7 @@ struct Account {
 
 Json::Value Object(std::initializer_list<std::pair<const char*, Json::Value>> fields);
 std::string RunId();
+Json::Value GateRequest(const Endpoint& gate, std::string_view path, const Json::Value& body);
 Account Login(const Endpoint& gate, const Credentials& credentials);
 
 enum class Channel { chat, resource };
@@ -84,5 +86,10 @@ private:
 };
 
 void EnsureFriends(ChatClient& user, ChatClient& peer);
+Json::Value CreateGroup(ChatClient& owner, int member, const std::string& name);
+void GroupAction(ChatClient& user, Json::Int64 group, const std::string& action, int error = 0);
+Json::Value CreateFileMessage(ChatClient& sender, ChatClient& reader, const std::string& name,
+                              const std::string& digest, std::size_t bytes, Json::Int64 group = 0);
+void RecallMessage(ChatClient& sender, Json::Int64 message);
 
 } // namespace integration

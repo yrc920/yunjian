@@ -36,6 +36,24 @@ MessageListView {
         Qt.callLater(applyPosition)
     }
 
+    function openAtBookmark(row) {
+        if (row < 0) {
+            resetPosition()
+            return
+        }
+        positioning = true
+        forceLayout()
+        positionViewAtEnd()
+        forceLayout()
+        const bookmark = itemAtIndex(row)
+        const fits = bookmark && bookmark.y >= contentY
+        positioning = false
+        if (fits && !hasNewer)
+            resetPosition()
+        else
+            reveal(row)
+    }
+
     function applyPosition() {
         const position = requestedPosition
         requestedPosition = -1

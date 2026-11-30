@@ -220,18 +220,15 @@ void UserMgr::AppendFriendList(QJsonArray array) {
 
     //服务端的好友表是完整快照：本地有、这次没下发的说明关系已经不在（对方删了我，
     //或我在别处删了）。只把联系人项摘掉，对象与历史会话继续保留。
-    //回包为空时不做任何推断：那更可能是服务端异常，不是"好友全没了"
-    if (!array.isEmpty()) {
-        for (const auto &info : _friend_list) {
-            if (!info || !info->_is_friend || incoming.contains(info->_uid))
-                continue;
-            info->_is_friend = false;
-            stored.push_back(storedFromFriend(*info, ++order));
-        }
-        _friend_list.erase(std::remove_if(_friend_list.begin(), _friend_list.end(),
-            [](const auto &info) { return info && !info->_is_friend; }),
-            _friend_list.end());
+    for (const auto &info : _friend_list) {
+        if (!info || !info->_is_friend || incoming.contains(info->_uid))
+            continue;
+        info->_is_friend = false;
+        stored.push_back(storedFromFriend(*info, ++order));
     }
+    _friend_list.erase(std::remove_if(_friend_list.begin(), _friend_list.end(),
+        [](const auto &info) { return info && !info->_is_friend; }),
+        _friend_list.end());
 
     LocalStore::GetInstance()->SaveFriends(stored);
     emit FriendListChanged();
@@ -432,6 +429,7 @@ void UserMgr::AppendChatThreads(const QJsonArray &threads)
         //会话最后活动时间只用于首屏排序，拉回历史后会被真实消息时间覆盖
         info->_last_time = item.value("time").toVariant().toLongLong();
         //未读以服务端为准：登录时恢复，之后由本地收到消息与打开会话增减
+        info->_chat_thread->_first_unread_id = item.value("first_unread_id").toInteger();
         const int unread = item.value("unread").toInt(0);
         if (unread > 0)
             _unread[thread_id] = unread;

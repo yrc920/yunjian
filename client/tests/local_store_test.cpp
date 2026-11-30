@@ -17,6 +17,7 @@ private slots:
     void pagesAndSearchUseMessageIds();
     void liveDeliveryDoesNotMoveSyncCursor();
     void readReceiptSurvivesReplay();
+    void recalledAttachmentStaysHiddenDuringReplay();
     void clearingHistoryKeepsAccountCursor();
     void sendingAndAcknowledgedRowsMerge();
 
@@ -130,6 +131,31 @@ void LocalStoreTest::clearingHistoryKeepsAccountCursor()
     QCOMPARE(store->SyncCursor(1), 2);
     bool more = false;
     QVERIFY(store->LoadNewest(1, 10, &more).isEmpty());
+}
+
+void LocalStoreTest::recalledAttachmentStaysHiddenDuringReplay()
+{
+    auto original = message(8, 20, QStringLiteral("file metadata"));
+    original.msg_type = static_cast<int>(ChatMsgType::File);
+    original.resource_name = QStringLiteral("attachment.txt");
+    original.file_name = original.resource_name;
+    original.file_size = 25;
+    QVERIFY(store->SaveMessages(1, 1, 20, {original}, 8));
+
+    auto recalled = message(8, 20);
+    recalled.recalled = true;
+    QVERIFY(store->SaveMessages(1, 1, 20, {recalled}, 3, true));
+    store->SaveMessage(1, 1, 20, original);
+
+    QCOMPARE(store->SyncCursor(1), 8);
+    QCOMPARE(store->SyncCursor(1, true), 3);
+    bool more = false;
+    const auto loaded = store->LoadNewest(1, 10, &more);
+    QCOMPARE(loaded.size(), 1);
+    QVERIFY(loaded.first().recalled);
+    QVERIFY(loaded.first().content.isEmpty());
+    QVERIFY(loaded.first().resource_name.isEmpty());
+    QCOMPARE(loaded.first().file_size, 0);
 }
 
 void LocalStoreTest::sendingAndAcknowledgedRowsMerge()

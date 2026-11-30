@@ -52,9 +52,9 @@ YUNJIAN_TEST_STORAGE=/path/to/test-resource-storage ctest --preset macos-clang -
 
 | CTest 用例 | 覆盖 |
 | --- | --- |
-| `server.integration.chat_flow` | 双账号登录、单聊投递、实时已读、撤回、长消息分页与登出 |
-| `server.integration.group_flow` | 建群、群角色、改名、群消息历史和解散 |
-| `server.integration.resource_flow` | 同文件双账号交错上传、独立续传、下载校验和令牌验证 |
+| `server.integration.chat_flow` | 双账号登录、重新寻址、幂等重试、实时已读、撤回增量、长消息分页与登出 |
+| `server.integration.group_flow` | 建群、改名、消息历史、群主转让与解散。可用一次性账号覆盖注销流程 |
+| `server.integration.resource_flow` | 同文件双账号交错上传、独立续传、下载令牌，以及撤回或退群后的下载权限 |
 
 | 环境变量 | 默认值与用途 |
 | --- | --- |
@@ -62,6 +62,7 @@ YUNJIAN_TEST_STORAGE=/path/to/test-resource-storage ctest --preset macos-clang -
 | `YUNJIAN_TEST_EMAIL` / `YUNJIAN_TEST_PASSWD` | `456@456.com` / `745230` |
 | `YUNJIAN_TEST_PEER_EMAIL` / `YUNJIAN_TEST_PEER_PASSWD` | `123@123.com` / `745230` |
 | `YUNJIAN_TEST_STORAGE` | 本机运行时可填测试 ResourceServer 的资源根目录，用于清理用例生成的文件 |
+| `YUNJIAN_TEST_CLOSE_DISPOSABLE_USER` | 默认关闭。设置为 `1` 后，群聊用例会验证群主被拦截、转让后注销，以及旧令牌失效。仅对隔离测试库中的一次性 `YUNJIAN_TEST_EMAIL` 账号启用 |
 
 密码参数沿用客户端发送的 XOR 形式。启用集成测试后，连接或登录失败会记为失败。同一套 CTest 中共用账号的用例会串行运行。测试群结束时解散，测试消息等数据随专用库一起清理。
 

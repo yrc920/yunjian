@@ -73,8 +73,8 @@ class ChatBridge : public QObject
     Q_PROPERTY(bool clearConfirmDelete READ clearConfirmDelete NOTIFY clearConfirmChanged)
     Q_PROPERTY(bool logoutConfirmVisible READ logoutConfirmVisible NOTIFY logoutConfirmChanged)
     //进入会话时的未读数与第一条未读消息号：消息列表据此画"以下 N 条未读"
-    Q_PROPERTY(int entryUnread READ entryUnread NOTIFY currentChanged)
-    Q_PROPERTY(qint64 entryDividerId READ entryDividerId NOTIFY currentChanged)
+    Q_PROPERTY(qint64 entryDividerId READ entryDividerId NOTIFY entryDividerChanged)
+    Q_PROPERTY(bool historySyncing READ historySyncing NOTIFY historySyncingChanged)
     Q_PROPERTY(QString myIcon READ myIcon NOTIFY myProfileChanged)
     Q_PROPERTY(QVariantMap myProfile READ myProfile NOTIFY myProfileChanged)
     Q_PROPERTY(QString myName READ myName CONSTANT)
@@ -191,8 +191,8 @@ public:
     bool clearConfirmVisible() const { return _clearConfirmVisible; }
     QString clearConfirmTitle() const { return _clearConfirmTitle; }
     bool clearConfirmDelete() const { return _clearConfirmDelete; }
-    int entryUnread() const { return _entryUnread; }
     qint64 entryDividerId() const { return _entryDividerId; }
+    bool historySyncing() const;
     //窗口是否在前台、消息列表是否在底部：只有两者都成立才算"正在看"，
     //否则新消息要正常计未读，不能因为会话页还开着就当成已读
     Q_INVOKABLE void setWindowActive(bool active);
@@ -258,6 +258,7 @@ public:
     Q_INVOKABLE void openGroup(qint64 threadId);
     // 再次点击当前会话：收起聊天回到空态；草稿与历史仍在本机，重新点开可恢复
     Q_INVOKABLE void clearConversation();
+    Q_INVOKABLE void clearEntryDivider();
     //通知点击：按会话类型回到对应聊天；私聊优先用 peer uid，兼容还没有 thread_id 的老数据
     Q_INVOKABLE void openThread(qint64 threadId, int kind, int peerUid);
     //多选转发：keys 是 {msgId, messageId} 列表，返回实际发出的条数
@@ -326,10 +327,12 @@ public:
     Q_INVOKABLE void setGroupAdmin(int uid, bool admin);
     Q_INVOKABLE void leaveGroup();
     Q_INVOKABLE void dismissGroup();
+    Q_INVOKABLE void transferGroupOwner(int uid);
+    Q_INVOKABLE void closeAccount(const QString &password);
     Q_INVOKABLE void clearGroupMessage();
 
     // 业务动作
-    Q_INVOKABLE bool sendParts(const QVariantList &parts);
+    Q_INVOKABLE int sendParts(const QVariantList &parts);
     //视频/文件：下载、暂停/继续、本机路径、打开与另存为
     Q_INVOKABLE void downloadResource(qint64 messageId);
     Q_INVOKABLE void toggleResourceTransfer(qint64 messageId, const QString &msgId = {});
@@ -363,6 +366,9 @@ public:
     Q_INVOKABLE void authApply(int uid, const QString &remark, const QStringList &tags);
 
 signals:
+    void entryDividerChanged();
+    void historySyncingChanged();
+    void accountClosureFailed(int error, const QVariantList &groups);
     void historyChanged();
     void modeChanged();
     void paneChanged();
@@ -454,7 +460,6 @@ private:
     int _clearKind = 1;
     QString _clearConfirmTitle;
     //进入会话时的未读起点：只在这条会话里有效，切走后由下一次打开覆盖
-    int _entryUnread = 0;
     qint64 _entryDividerId = 0;
     bool _windowActive = true;
     bool _chatAtBottom = false;

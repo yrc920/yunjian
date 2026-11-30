@@ -81,7 +81,7 @@ bool MysqlDao::CheckEmail(const std::string& name, const std::string& email, boo
 		return false;
 	}
 	try {
-		auto res = con->sql("SELECT email FROM user WHERE name = ?")
+		auto res = con->sql("SELECT email FROM user WHERE name = ? AND deleted_at IS NULL")
 			.bind(name).execute();
 
 		auto row = res.fetchOne();
@@ -105,7 +105,7 @@ int MysqlDao::GetUidByName(const std::string& name)
 	if (!con)
 		return 0;
 	try {
-		auto row = con->sql("SELECT uid FROM user WHERE name = ?")
+		auto row = con->sql("SELECT uid FROM user WHERE name = ? AND deleted_at IS NULL")
 			.bind(name).execute().fetchOne();
 		if (row.isNull())
 			return 0;
@@ -127,7 +127,7 @@ bool MysqlDao::UpdatePwd(const std::string& name, const std::string& newpwd) {
 	if (!con)
 		return false;
 	try {
-		auto res = con->sql("UPDATE user SET pwd = ? WHERE name = ?")
+		auto res = con->sql("UPDATE user SET pwd = ? WHERE name = ? AND deleted_at IS NULL")
 			.bind(stored_pwd).bind(name).execute();
 
 		//用户名不存在时 affected rows 为 0，不能把"没人被更新"报成成功
@@ -153,7 +153,7 @@ bool MysqlDao::CheckPwd(const std::string& email, const std::string& pwd, UserIn
 			return false;
 		}
 		try {
-			auto res = con->sql("SELECT uid, name, pwd FROM user WHERE email = ?")
+			auto res = con->sql("SELECT uid, name, pwd FROM user WHERE email = ? AND deleted_at IS NULL")
 				.bind(email).execute();
 
 			auto row = res.fetchOne();
@@ -187,8 +187,8 @@ bool MysqlDao::CheckPwd(const std::string& email, const std::string& pwd, UserIn
 			auto con = pool_->Acquire();
 			if (con) {
 				try {
-					con->sql("UPDATE user SET pwd = ? WHERE uid = ?")
-						.bind(upgraded).bind(userInfo.uid).execute();
+					con->sql("UPDATE user SET pwd = ? WHERE uid = ? AND deleted_at IS NULL AND pwd = ?")
+						.bind(upgraded).bind(userInfo.uid).bind(stored_pwd).execute();
 				}
 				catch (MysqlError& e) {
 					LOG_ERROR << "password rehash update failed: " << e.what();
@@ -197,4 +197,71 @@ bool MysqlDao::CheckPwd(const std::string& email, const std::string& pwd, UserIn
 		}
 	}
 	return true;
+}
+
+int MysqlDao::CloseAccount(int uid, const std::string& password,
+	std::vector<std::pair<long long, std::string>>& owned_groups,
+	const std::function<bool(const std::string&)>& revoke)
+{
+	std::string hash;
+	try {
+		{
+			auto con = pool_->Acquire();
+			if (!con)
+				return ErrorCodes::ServiceUnavailable;
+			auto row = con->sql("SELECT pwd FROM user WHERE uid = ? AND deleted_at IS NULL")
+				.bind(uid).execute().fetchOne();
+			if (row.isNull())
+				return ErrorCodes::UidInvalid;
+			hash = row[0].get<std::string>();
+		}
+		if (!PasswordHash::Verify(password, hash))
+			return ErrorCodes::PasswdInvalid;
+
+		auto con = pool_->Acquire();
+		if (!con)
+			return ErrorCodes::ServiceUnavailable;
+		con->startTransaction();
+		bool committed = false;
+		Defer rollback([&] {
+			if (!committed) {
+				try { con->rollback(); }
+				catch (...) {}
+			}
+		});
+
+		//群创建和群主受让也锁这条账号行。
+		auto account = con->sql("SELECT name, pwd FROM user WHERE uid = ? AND deleted_at IS NULL FOR UPDATE")
+			.bind(uid).execute().fetchOne();
+		if (account.isNull() || account[1].get<std::string>() != hash)
+			return ErrorCodes::PasswdInvalid;
+
+		auto groups = con->sql("SELECT thread_id, name FROM conversation "
+			"WHERE owner_id = ? AND state = 0 AND thread_type = 2 ORDER BY thread_id LIMIT 50")
+			.bind(uid).execute();
+		for (auto group = groups.fetchOne(); !group.isNull(); group = groups.fetchOne())
+			owned_groups.emplace_back(group[0].get<int64_t>(), group[1].get<std::string>());
+		if (!owned_groups.empty())
+			return ErrorCodes::OwnsActiveGroups;
+
+		const std::string tombstone = "@deleted:" + std::to_string(uid);
+		con->sql("UPDATE user SET name=?, email=?, pwd='', nick='已注销用户', "
+			"`desc`='', sex=0, icon='', deleted_at=UTC_TIMESTAMP() WHERE uid=?")
+			.bind(tombstone).bind(tombstone).bind(uid).execute();
+		con->sql("DELETE FROM friend WHERE self_id=? OR friend_id=?")
+			.bind(uid).bind(uid).execute();
+		con->sql("DELETE FROM friend_apply WHERE from_uid=? OR to_uid=?")
+			.bind(uid).bind(uid).execute();
+		con->sql("DELETE cm FROM conversation_member cm JOIN conversation c ON c.thread_id=cm.thread_id "
+			"WHERE cm.uid=? AND c.thread_type=2 AND c.state=0").bind(uid).execute();
+		if (!revoke(account[0].get<std::string>()))
+			return ErrorCodes::ServiceUnavailable;
+		con->commit();
+		committed = true;
+		return ErrorCodes::Success;
+	}
+	catch (const MysqlError& error) {
+		LOG_ERROR << "mysql error closing account: " << error.what();
+		return ErrorCodes::RPCFailed;
+	}
 }

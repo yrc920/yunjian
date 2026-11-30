@@ -72,6 +72,7 @@ struct ChatThreadInfo {
 	bool at_me = false; //未读消息里是否有 @我
 	//会话最后活动时间(UNIX 秒), 客户端登录首屏排序用; 打开会话拉历史后以消息时间为准
 	long long updated_at = 0;
+	long long first_unread_id = 0;
 	int unread = 0; //该会话里发给自己的未读消息条数, 登录时一起下发
 };
 
@@ -111,6 +112,7 @@ struct GroupMemberInfo {
 
 //一条聊天消息: message_id 来自 chat_message 自增主键, 决定会话内的显示顺序
 struct ChatMessageInfo {
+	long long change_seq = 0;
 	long long message_id = 0; //全局自增的消息ID, 0 表示尚未落库
 	long long thread_id = 0; //所属会话ID
 	int sender_id = 0; //发送者用户ID

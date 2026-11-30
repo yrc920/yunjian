@@ -104,11 +104,11 @@ bool IsValidPasswordPayload(const std::string& pwd)
 //在单线程 io_context 上做会把所有 HTTP 请求一起卡住。
 //work 在池线程算完得到回包，再回投到连接所属的 IO 线程写响应；
 //队列排满时立刻回可重试错误，不让请求等到超时
-void PostPasswordWork(const std::shared_ptr<HttpConnection>& connection,
-	std::function<Json::Value()> work)
+void PostGatewayWork(const std::shared_ptr<HttpConnection>& connection,
+	std::function<Json::Value()> work, PasswordPool& pool = PasswordPool::Instance())
 {
 	connection->DeferResponse();
-	const bool queued = PasswordPool::Instance().Post(
+	const bool queued = pool.Post(
 		[connection, work = std::move(work)]() {
 			Json::Value response;
 			try {
@@ -253,13 +253,13 @@ LogicSystem::LogicSystem() {
 			return true;
 		}
 
-		//验证服务返回的就是统一错误码：0 成功 / 1002 依赖失败 / 1023 邮件投递失败
-		const GetVerifyRsp rsp = VerifyGrpcClient::GetInstance()->GetVerifyCode(email);
-		LOG_DEBUG << "verify code requested for " << MaskEmail(email);
-		Json::Value response;
-		response["error"] = rsp.error();
-		response["email"] = email;
-		WriteJson(connection, response);
+		PostGatewayWork(connection, [email] {
+			const auto reply = VerifyGrpcClient::GetInstance()->GetVerifyCode(email);
+			Json::Value response;
+			response["error"] = reply.error();
+			response["email"] = email;
+			return response;
+		}, PasswordPool::Mail());
 		return true;
 	});
 
@@ -294,7 +294,7 @@ LogicSystem::LogicSystem() {
 		}
 
 		//注册要写库并生成哈希，同样交给口令线程池
-		PostPasswordWork(connection, [name, email, pwd]() {
+		PostGatewayWork(connection, [name, email, pwd]() {
 			Json::Value result;
 			const int uid = MysqlDao::GetInstance()->RegUser(name, email, pwd);
 			if (uid == 0 || uid == -1) {
@@ -341,7 +341,7 @@ LogicSystem::LogicSystem() {
 			return true;
 		}
 
-		PostPasswordWork(connection, [name, email, pwd]() {
+		PostGatewayWork(connection, [name, email, pwd]() {
 			Json::Value result;
 			bool db_error = false;
 			const bool matched = MysqlDao::GetInstance()->CheckEmail(name, email, db_error);
@@ -369,6 +369,85 @@ LogicSystem::LogicSystem() {
 			result["email"] = email;
 			result["user"] = name;
 			return result;
+		});
+		return true;
+	});
+
+	RegPost("/resume_chat", [](std::shared_ptr<HttpConnection> connection) {
+		Json::Value root;
+		if (!ReadJson(connection, root, {"token"}) || !root["uid"].isInt()
+			|| root["uid"].asInt() <= 0 || root["token"].asString().empty()) {
+			Fail(connection, ErrorCodes::Error_Json);
+			return true;
+		}
+		PostGatewayWork(connection, [uid = root["uid"].asInt(), token = root["token"].asString()] {
+			const auto route = StatusGrpcClient::GetInstance()->GetChatServer(uid, token);
+			Json::Value result;
+			result["error"] = route.error();
+			if (route.error() == ErrorCodes::Success) {
+				result["uid"] = uid;
+				result["host"] = route.host();
+				result["port"] = route.port();
+				result["res_host"] = route.res_host();
+				result["res_port"] = route.res_port();
+			}
+			return result;
+		});
+		return true;
+	});
+
+	RegPost("/close_account", [](std::shared_ptr<HttpConnection> connection) {
+		Json::Value root;
+		if (!ReadJson(connection, root, {"token", "passwd"})
+			|| !root["uid"].isInt() || !root["token"].isString() || !root["passwd"].isString()
+			|| root["uid"].asInt() <= 0 || !IsValidPasswordPayload(root["passwd"].asString())) {
+			Fail(connection, ErrorCodes::Error_Json);
+			return true;
+		}
+		const int uid = root["uid"].asInt();
+		PostGatewayWork(connection, [uid, token = root["token"].asString(), pwd = root["passwd"].asString()] {
+			Json::Value response;
+			auto redis = RedisMgr::GetInstance();
+			const std::string token_key = UserTokenKey(uid);
+			std::string stored;
+			if (token.empty() || !redis->Get(token_key, stored) || token != stored) {
+				response["error"] = ErrorCodes::TokenInvalid;
+				return response;
+			}
+			const std::string failures = "close_account_attempt_" + std::to_string(uid);
+			const auto attempts = redis->IncrWithTtl(failures, 300);
+			if (attempts < 0 || attempts > 5) {
+				response["error"] = attempts < 0 ? ErrorCodes::ServiceUnavailable : ErrorCodes::TooManyRequests;
+				return response;
+			}
+
+			std::vector<std::pair<long long, std::string>> groups;
+			const int result = MysqlDao::GetInstance()->CloseAccount(uid, pwd, groups,
+				[&](const std::string& name) {
+					auto* reply = redis->Eval(
+						"if redis.call('GET',KEYS[1]) ~= ARGV[1] then return 0 end "
+						"redis.call('SET',KEYS[2],'1','EX',ARGV[2]); "
+						"redis.call('DEL',KEYS[1],KEYS[3],KEYS[4]); return 1",
+						{token_key, ClosedAccountKey(uid), "ubaseinfo_" + std::to_string(uid), "nameinfo_" + name},
+						{token, std::to_string(kTokenTtlSeconds)});
+					const bool ok = reply && reply->type == REDIS_REPLY_INTEGER && reply->integer == 1;
+					freeReplyObject(reply);
+					return ok;
+				});
+			response["error"] = result;
+			response["uid"] = uid;
+			if (result == ErrorCodes::Success) {
+				StatusGrpcClient::GetInstance()->DisconnectClosedAccount(uid);
+			} else if (result == ErrorCodes::OwnsActiveGroups) {
+				response["groups"] = Json::arrayValue;
+				for (const auto& [id, name] : groups) {
+					Json::Value group;
+					group["thread_id"] = Json::Int64(id);
+					group["name"] = name;
+					response["groups"].append(group);
+				}
+			}
+			return response;
 		});
 		return true;
 	});
@@ -403,7 +482,7 @@ LogicSystem::LogicSystem() {
 		}
 
 		//剩下的活都绕不开密码校验：交给口令线程池，IO 线程继续接别的连接
-		PostPasswordWork(connection, [email, pwd, account_key, ip_key]() {
+		PostGatewayWork(connection, [email, pwd, account_key, ip_key]() {
 			Json::Value result;
 			UserInfo user_info;
 			bool db_error = false;

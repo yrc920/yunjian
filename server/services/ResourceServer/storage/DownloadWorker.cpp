@@ -1,4 +1,5 @@
 #include "storage/DownloadWorker.h"
+#include "config/ConfigMgr.h"
 #include "protocol/const.h"
 #include <boost/filesystem.hpp>
 #include <json/json.h>
@@ -6,8 +7,34 @@
 #include <vector>
 #include <iostream>
 #include <algorithm>
+#include <charconv>
+#include <chrono>
 
 namespace {
+
+void PaceDownload(std::size_t bytes)
+{
+	static const int kibPerSecond = [] {
+		const auto configured = ConfigMgr::Inst().GetValue("Storage", "DownloadKiBps");
+		int rate = 0;
+		const auto stop = configured.data() + configured.size();
+		const auto parsed = std::from_chars(configured.data(), stop, rate);
+		return parsed.ec == std::errc() && parsed.ptr == stop ? rate : 0;
+	}();
+	if (kibPerSecond <= 0)
+		return;
+
+	using Clock = std::chrono::steady_clock;
+	static std::mutex mutex;
+	static auto next = Clock::now();
+	Clock::time_point sendAt;
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		sendAt = std::max(Clock::now(), next);
+		next = sendAt + std::chrono::microseconds(bytes * 1000000LL / (1024LL * kibPerSecond));
+	}
+	std::this_thread::sleep_until(sendAt);
+}
 
 //下载结果：头部字段放 Json，分片原始字节单独传，由逻辑层拼成二进制帧
 void FinishDownload(const std::shared_ptr<DownloadTask>& task, int error,
@@ -109,6 +136,7 @@ void DownloadWorker::TaskCallback(std::shared_ptr<DownloadTask> task)
 	}
 
 	const bool last = offset + static_cast<long long>(read_len) >= total_size; //是否读到文件尾
+	PaceDownload(read_len);
 	FinishDownload(task, ErrorCodes::Success, data,
 		offset + static_cast<long long>(read_len), total_size, last); //原始字节与偏移一起回给逻辑线程
 }

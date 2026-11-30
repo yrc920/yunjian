@@ -126,7 +126,7 @@ RUN chmod +x /opt/yunjian/scripts/*.sh \
 COPY . /opt/yunjian/src
 WORKDIR /opt/yunjian/src
 RUN cmake --preset linux-docker \
- && cmake --build --preset linux-docker --parallel 8 \
+ && cmake --build --preset linux-docker --parallel 1 \
  && rm -rf /opt/yunjian/src
 
 WORKDIR /workspace

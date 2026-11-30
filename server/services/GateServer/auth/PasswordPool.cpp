@@ -23,16 +23,20 @@ std::size_t ReadCount(const char* key, int fallback, int max_value)
 
 PasswordPool& PasswordPool::Instance()
 {
-	static PasswordPool pool; //首次调用时才建线程，配置已就绪
+	static PasswordPool pool(ReadCount("Threads", DEFAULT_PASSWORD_THREADS, 8),
+		ReadCount("QueueLimit", DEFAULT_PASSWORD_QUEUE, 256));
 	return pool;
 }
 
-PasswordPool::PasswordPool()
+PasswordPool& PasswordPool::Mail()
 {
-	//默认 2 个哈希线程：同时最多 128 MiB 的 Argon2 工作内存
-	const std::size_t threads = ReadCount("Threads", DEFAULT_PASSWORD_THREADS, 8);
-	_queue_limit = ReadCount("QueueLimit", DEFAULT_PASSWORD_QUEUE, 256);
+	static PasswordPool pool(2, 8);
+	return pool;
+}
 
+PasswordPool::PasswordPool(std::size_t threads, std::size_t queue_limit)
+	: _queue_limit(queue_limit)
+{
 	for (std::size_t i = 0; i < threads; ++i)
 		_threads.emplace_back(&PasswordPool::Loop, this);
 }

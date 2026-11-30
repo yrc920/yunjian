@@ -28,14 +28,14 @@ SslReloadSeconds = 60
 Host = 127.0.0.1
 # 经典协议端口（Boost.MySQL）
 Port = 3306
-User = root
-Passwd = 123456
+User = yunjian_app
+Passwd = __MYSQL_APP_PASSWORD__
 Schema = yunjian
 
 [Redis]
 Host = 127.0.0.1
 Port = 6380
-Passwd = 123456
+Passwd = __REDIS_PASSWORD__
 
 # 对端聊天实例走容器内部 RPC
 [PeerServer]
@@ -49,7 +49,7 @@ Port = 50055
 # 日志：控制台 + 轮转文件 logs/<服务名>.log
 # 历史消息归档：超过保留期的消息搬到 chat_message_archive
 [Archive]
-Enabled = 1
+Enabled = 0
 RetentionDays = 365
 IntervalHours = 24
 BatchSize = 2000

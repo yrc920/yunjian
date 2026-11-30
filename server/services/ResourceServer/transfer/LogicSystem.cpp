@@ -45,6 +45,13 @@ void LogicSystem::AddFileInfo(std::shared_ptr<FileInfo> info)
 	if (!info)
 		return;
 	std::lock_guard<std::mutex> lock(_file_mtx); //多个逻辑线程与文件线程共用
+	const auto now = std::chrono::steady_clock::now();
+	if (now >= _next_file_sweep) {
+		_next_file_sweep = now + std::chrono::minutes(1);
+		std::erase_if(_file_infos, [now](const auto& entry) {
+			return now - entry.second->_last_progress.load() >= std::chrono::seconds(FILE_INFO_EXPIRE);
+		});
+	}
 	_file_infos[UploadKey(info->_uid, info->_md5)] = std::move(info); //seq=1时覆盖旧记录
 }
 
@@ -54,6 +61,11 @@ std::shared_ptr<FileInfo> LogicSystem::GetFileInfo(int uid, const std::string& m
 	auto iter = _file_infos.find(UploadKey(uid, md5));
 	if (iter == _file_infos.end())
 		return nullptr; //内存里没有，调用方再走LoadFileInfo
+	if (std::chrono::steady_clock::now() - iter->second->_last_progress.load()
+		>= std::chrono::seconds(FILE_INFO_EXPIRE)) {
+		_file_infos.erase(iter);
+		return nullptr;
+	}
 	return iter->second;
 }
 
@@ -108,8 +120,8 @@ bool LogicSystem::LoadFileInfo(int uid, const std::string& md5, std::shared_ptr<
 		loaded->_accepted_seq = loaded->_seq;
 	}
 
-	AddFileInfo(loaded); //写回内存，后续分片不再查Redis
-	info = std::move(loaded);
+	std::lock_guard<std::mutex> lock(_file_mtx);
+	info = _file_infos.try_emplace(UploadKey(uid, md5), std::move(loaded)).first->second;
 	return true;
 }
 
@@ -130,16 +142,15 @@ void LogicSystem::SaveFileInfo(const std::shared_ptr<FileInfo>& info)
 		JsonToCompact(root), FILE_INFO_EXPIRE)) { //一小时过期
 		LOG_WARN << "save file progress to redis failed, md5: " << info->_md5;
 	}
-
-	AddFileInfo(info); //内存与Redis保持一致
 }
 
-void LogicSystem::RemoveFileInfo(int uid, const std::string& md5)
+void LogicSystem::RemoveFileInfo(const std::shared_ptr<FileInfo>& info)
 {
-	const auto key = UploadKey(uid, md5);
-	{
-		std::lock_guard<std::mutex> lock(_file_mtx);
-		_file_infos.erase(key);
-	}
+	const auto key = UploadKey(info->_uid, info->_md5);
+	std::lock_guard<std::mutex> lock(_file_mtx);
+	const auto task = _file_infos.find(key);
+	if (task == _file_infos.end() || task->second != info)
+		return;
 	RedisMgr::GetInstance()->Del(key);
+	_file_infos.erase(task);
 }

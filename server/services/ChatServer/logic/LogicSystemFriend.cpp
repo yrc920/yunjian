@@ -567,8 +567,43 @@ bool LogicSystem::GetFriendApplyInfo(int to_uid, std::vector<std::shared_ptr<App
 	return MysqlDao::GetInstance()->GetApplyList(to_uid, list, 0, 10);
 }
 
-bool LogicSystem::GetFriendList(int self_id, std::vector<std::shared_ptr<UserInfo>>& user_list)
+void LogicSystem::ListFriends(std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
-	//从mysql获取好友列表
-	return MysqlDao::GetInstance()->GetFriendList(self_id, user_list);
+	constexpr int limit = 35;
+	const int after = root["after_uid"].asInt();
+	std::vector<std::shared_ptr<UserInfo>> friends;
+	Json::Value response;
+	if (!MysqlDao::GetInstance()->GetFriendList(session->GetUserId(), friends, after, limit + 1)) {
+		response["error"] = ErrorCodes::RPCFailed;
+	} else {
+		response["error"] = ErrorCodes::Success;
+		response["friends"] = Json::arrayValue;
+		response["load_more"] = friends.size() > limit;
+		int next = after;
+		std::size_t bytes = 128;
+		for (const auto& user : friends) {
+			if (response["friends"].size() == limit)
+				break;
+			Json::Value item;
+			item["uid"] = user->uid;
+			item["name"] = user->name;
+			item["nick"] = user->nick;
+			item["desc"] = user->desc;
+			item["icon"] = user->icon;
+			item["sex"] = user->sex;
+			item["back"] = user->back;
+			item["tags"] = Json::arrayValue;
+			for (const auto& tag : user->tags)
+				item["tags"].append(tag);
+			bytes += JsonToCompact(item).size() + 1;
+			if (bytes >= MAX_RESPONSE_LEN) {
+				response["load_more"] = true;
+				break;
+			}
+			next = user->uid;
+			response["friends"].append(std::move(item));
+		}
+		response["next_uid"] = next;
+	}
+	session->Send(JsonToCompact(response), ID_LIST_FRIENDS_RSP);
 }

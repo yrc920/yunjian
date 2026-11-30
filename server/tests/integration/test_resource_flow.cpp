@@ -1,6 +1,7 @@
 #include "TestClient.h"
 #include "TestSupport.h"
 #include "protocol/const.h"
+#include "util/Defer.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -22,9 +23,9 @@ Json::Value UploadHeader(const std::string& key, const std::string& name, std::s
     });
 }
 
-Json::Value DownloadHeader(int uid, const std::string& name, int seq)
+Json::Value DownloadHeader(int uid, const std::string& name, int seq, Json::Int64 message_id)
 {
-    return Object({{"owner_uid", uid}, {"name", name}, {"seq", seq}});
+    return Object({{"owner_uid", uid}, {"name", name}, {"seq", seq}, {"message_id", message_id}});
 }
 
 class StoredFiles {
@@ -54,11 +55,11 @@ private:
 };
 
 void CheckDownload(ResourceClient& client, int owner, const std::string& name,
-                   std::string_view expected)
+                   std::string_view expected, Json::Int64 message_id)
 {
     for (std::size_t offset = 0; offset < expected.size(); offset += chunkSize) {
         const int sequence = static_cast<int>(offset / chunkSize + 1);
-        const auto reply = client.Request(ID_DOWN_LOAD_FILE_REQ, DownloadHeader(owner, name, sequence));
+        const auto reply = client.Request(ID_DOWN_LOAD_FILE_REQ, DownloadHeader(owner, name, sequence, message_id));
         const auto chunk = expected.substr(offset, chunkSize);
         CHECK(reply.payload == chunk);
         CHECK_EQ(reply.header["seq"].asInt(), sequence);
@@ -81,44 +82,82 @@ void ResourceFlow()
         bytes[i] = static_cast<char>((i * 31 + i / chunkSize * 113) % 256);
     const std::string_view payload(bytes);
 
+    ChatClient sender(first);
+    ChatClient reader(second);
+    EnsureFriends(sender, reader);
+    const auto firstMessage = CreateFileMessage(sender, reader, name, key, bytes.size());
+    const auto secondMessage = CreateFileMessage(reader, sender, name, key, bytes.size());
+    const auto firstId = firstMessage["message_id"].asInt64();
+    const auto secondId = secondMessage["message_id"].asInt64();
+    CHECK(firstId > 0 && secondId > 0);
+    auto header = [&](const Json::Value& message, std::size_t offset, std::size_t size) {
+        auto result = UploadHeader(key, name, bytes.size(), offset, size);
+        for (const auto& field : message.getMemberNames())
+            result[field] = message[field];
+        return result;
+    };
+
     StoredFiles files(name);
     files.Track(first.uid);
     files.Track(second.uid);
     {
         ResourceClient left(first);
         ResourceClient right(second);
-        left.Request(ID_UPLOAD_FILE_REQ, UploadHeader(key, name, bytes.size(), 0, chunkSize),
+        left.Request(ID_UPLOAD_FILE_REQ, header(firstMessage, 0, chunkSize),
                      payload.substr(0, chunkSize));
-        right.Request(ID_UPLOAD_FILE_REQ, UploadHeader(key, name, bytes.size(), 0, chunkSize),
+        right.Request(ID_UPLOAD_FILE_REQ, header(secondMessage, 0, chunkSize),
                       payload.substr(0, chunkSize));
-        left.Request(ID_UPLOAD_FILE_REQ, UploadHeader(key, name, bytes.size(), chunkSize, chunkSize),
+        left.Request(ID_UPLOAD_FILE_REQ, header(firstMessage, chunkSize, chunkSize),
                      payload.substr(chunkSize, chunkSize));
     }
 
     // 新连接先读取服务端已落盘位置，再继续原文件。
     ResourceClient left(first);
     ResourceClient right(second);
-    auto resume = [&](ResourceClient& client, std::size_t offset) {
+    auto resume = [&](ResourceClient& client, const Json::Value& message, std::size_t offset) {
         const auto state = client.Request(ID_SYNC_FILE_REQ, Object({{"md5", key}}));
         CHECK_EQ(state.header["name"].asString(), name);
         CHECK_EQ(state.header["trans_size"].asUInt64(), offset);
         for (; offset < bytes.size(); offset += chunkSize) {
             const auto chunk = payload.substr(offset, chunkSize);
-            client.Request(ID_UPLOAD_FILE_REQ, UploadHeader(key, name, bytes.size(), offset, chunk.size()),
+            client.Request(ID_UPLOAD_FILE_REQ, header(message, offset, chunk.size()),
                            chunk);
         }
     };
-    resume(left, chunkSize * 2);
-    resume(right, chunkSize);
-    CheckDownload(left, first.uid, name, payload);
-    CheckDownload(right, second.uid, name, payload);
+    resume(left, firstMessage, chunkSize * 2);
+    resume(right, secondMessage, chunkSize);
+    CheckDownload(left, first.uid, name, payload, firstId);
+    CheckDownload(right, second.uid, name, payload, secondId);
+    CheckDownload(right, first.uid, name, payload, firstId);
+    RecallMessage(sender, firstId);
+    right.Request(ID_DOWN_LOAD_FILE_REQ, DownloadHeader(first.uid, name, 1, firstId), {},
+                  ResourceError::FileNotExists);
     Account expired = first;
     expired.token = "expired-ctest-token";
     ResourceClient invalid(expired);
-    invalid.Request(ID_DOWN_LOAD_FILE_REQ, DownloadHeader(first.uid, name, 1), {},
+    invalid.Request(ID_DOWN_LOAD_FILE_REQ, DownloadHeader(first.uid, name, 1, firstId), {},
                     ErrorCodes::TokenInvalid);
-    left.Request(ID_DOWN_LOAD_FILE_REQ, DownloadHeader(first.uid, name, 4), {},
+    left.Request(ID_DOWN_LOAD_FILE_REQ, DownloadHeader(second.uid, name, 4, secondId), {},
                  ResourceError::FileOffsetInvalid);
+
+    const auto group = CreateGroup(sender, reader.Uid(), "ctest-resource-" + key.substr(0, 8))["thread_id"].asInt64();
+    Defer dismiss([&] {
+        try {
+            GroupAction(sender, group, "dismiss");
+        } catch (const std::exception& error) {
+            std::cerr << "Could not dismiss test group " << group << ": " << error.what() << '\n';
+        }
+    });
+    const auto groupMessage = CreateFileMessage(sender, reader, name, key, bytes.size(), group);
+    for (std::size_t offset = 0; offset < bytes.size(); offset += chunkSize) {
+        const auto chunk = payload.substr(offset, chunkSize);
+        left.Request(ID_UPLOAD_FILE_REQ, header(groupMessage, offset, chunk.size()), chunk);
+    }
+    const auto groupId = groupMessage["message_id"].asInt64();
+    CheckDownload(right, first.uid, name, payload, groupId);
+    GroupAction(reader, group, "leave");
+    right.Request(ID_DOWN_LOAD_FILE_REQ, DownloadHeader(first.uid, name, 1, groupId), {},
+                  ResourceError::FileNotExists);
 }
 
 } // namespace

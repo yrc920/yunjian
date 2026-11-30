@@ -10,7 +10,7 @@
 #include <QStandardPaths>
 
 namespace {
-constexpr int kSchemaVersion = 4;
+constexpr int kSchemaVersion = 5;
 const char *kConnectionName = "yunjian_local";
 
 //缓存里是完整聊天记录，同机其它账号不该读到：
@@ -207,6 +207,8 @@ bool LocalStore::migrate()
         case 2: ok = upgradeSchemaV2(); break;
         case 3: ok = upgradeSchemaV3(); break;
         case 4: ok = upgradeSchemaV4(); break;
+        case 5: ok = QSqlQuery(_db).exec(QStringLiteral(
+            "ALTER TABLE thread ADD COLUMN change_cursor INTEGER NOT NULL DEFAULT 0")); break;
         default: ok = false; break;
         }
         if (!ok)

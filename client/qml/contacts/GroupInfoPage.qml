@@ -20,6 +20,7 @@ Item {
     readonly property bool muted: info.muted === true
 
     property var cardMember: ({})
+    property var transferTarget: null
     property int pendingRemoveUid: 0
     property string pendingRemoveName: ""
 
@@ -410,17 +411,25 @@ Item {
                             onClicked: {
                                 if (root.canManage && !modelData.isSelf && modelData.role !== 2) {
                                     const point = mapToItem(root, 10, 10)
-                                    memberMenu.open(point.x, point.y, [
-                                        { text: modelData.role === 1 ? "取消管理员" : "设为管理员",
-                                          action: () => controller.setGroupAdmin(modelData.uid,
-                                              modelData.role !== 1) },
+                                    const member = modelData
+                                    const actions = [
+                                        { text: member.role === 1 ? "取消管理员" : "设为管理员",
+                                          action: () => controller.setGroupAdmin(member.uid,
+                                              member.role !== 1) },
                                         { text: "移出群聊",
                                           action: () => {
-                                              root.pendingRemoveUid = modelData.uid
-                                              root.pendingRemoveName = modelData.name
+                                              root.pendingRemoveUid = member.uid
+                                              root.pendingRemoveName = member.name
                                               removeConfirm.ask()
                                           } }
-                                    ])
+                                    ]
+                                    if (root.isOwner) {
+                                        actions.push({ text: "转让群主", action: () => {
+                                            root.transferTarget = member
+                                            transferConfirm.ask()
+                                        } })
+                                    }
+                                    memberMenu.open(point.x, point.y, actions)
                                 } else {
                                     root.cardMember = modelData
                                     memberCard.open()
@@ -465,7 +474,7 @@ Item {
                 Text {
                     width: parent.width
                     text: root.isOwner
-                        ? "群主不能直接退出，需要先解散群聊。解散后消息无法恢复。"
+                        ? "群主退出前可转让群主或解散群聊。"
                         : "退出后不再接收这个群的消息，本机聊天记录仍会保留。"
                     color: Theme.textHint
                     font.pixelSize: Theme.fontCaption
@@ -510,9 +519,20 @@ Item {
     }
 
     ConfirmDialog {
+        id: transferConfirm
+        title: "转让群主"
+        body: "将群主转让给「" + (root.transferTarget ? root.transferTarget.name : "") + "」？你将成为普通成员。"
+        confirmText: "确认转让"
+        danger: true
+        onConfirmed: if (root.transferTarget && root.controller)
+                         root.controller.transferGroupOwner(root.transferTarget.uid)
+        onClosed: root.transferTarget = null
+    }
+
+    ConfirmDialog {
         id: dismissConfirm
         title: "解散群聊"
-        body: "解散后所有成员都会失去这个群，消息无法恢复。"
+        body: "解散后成员无法继续发送消息或下载群附件，已保存在设备上的历史记录仍可查看。"
         confirmText: "解散群聊"
         danger: true
         onConfirmed: {

@@ -69,15 +69,18 @@ cp .env.example .env
 | --- | --- | --- |
 | `PUBLIC_HOST` | 是 | 客户端访问地址；聊天与资源地址由它下发 |
 | `GATE_PORT` | 是 | 8080 明文 / 8443 HTTPS |
+| `MYSQL_ROOT_PASSWORD`、`MYSQL_APP_PASSWORD`、`REDIS_PASSWORD` | 是 | 分别设置 MySQL 管理员、MySQL 应用账号和 Redis 密码 |
+| `TLS_REQUIRED` | 否 | 默认 `1`，需挂载证书。本机联调可设 `0` |
 | `EMAIL_*` | 注册需要 | SMTP 账号与授权码 |
 | `YUNJIAN_REPO` / `YUNJIAN_BRANCH` | 否 | 容器拉取的仓库与分支 |
-| `AUTO_PULL` | 否 | 启动时是否拉最新代码 |
-| `SKIP_BUILD` | 否 | 1 表示跳过编译 |
+| `AUTO_PULL` | 否 | 默认 `0`，平时重启复用本次构建 |
+| `SEED_DEMO` | 否 | 默认 `0` 建空库，`1` 首次建库导入演示数据 |
+| `BUILD_JOBS` / `DOWNLOAD_KIBPS` | 否 | 默认 `1` 个编译任务，附件下载总速率 `220` KiB/s |
 
 ```bash
 docker compose up -d
 docker compose logs -f
-curl http://<PUBLIC_HOST>:8080/healthz
+curl https://<PUBLIC_HOST>:8443/healthz
 ```
 
 首次启动顺序：
@@ -85,7 +88,7 @@ curl http://<PUBLIC_HOST>:8080/healthz
 ```mermaid
 flowchart LR
     A["启动 Redis"] --> B["准备代码<br/>克隆或拉取"]
-    B --> C["初始化 MySQL<br/>建库 + 导入 yunjian.sql"]
+    B --> C["初始化 MySQL<br/>建库并应用迁移"]
     C --> D["编译服务端"]
     D --> E["渲染配置模板"]
     E --> F["启动六个进程"]
@@ -161,32 +164,33 @@ tls=true
 
 | 文件 | 内容 |
 | --- | --- |
-| `backup/yunjian.sql` | 5 个演示账号、一条会话与若干消息 |
-| `backup/yunjian_clean.sql` | 账号、好友关系与一个空会话，适合正式环境 |
+| `backup/yunjian.sql` | 5 个演示账号，好友、会话和消息均为空 |
+| `backup/yunjian_clean.sql` | 5 个演示账号，好友、会话和消息均为空 |
 
 ### 全新环境
 
 ```bash
 docker compose down -v     # 清空 MySQL 与资源卷
-docker compose up -d       # 自动导入 yunjian.sql
+docker compose up -d       # 默认创建空库
 ```
 
 ### 只洗数据库
 
 ```bash
-docker exec -i yunjian bash -c "
-  mysql -uroot -p123456 -e 'DROP DATABASE yunjian;
-    CREATE DATABASE yunjian DEFAULT CHARACTER SET utf8mb4;' &&
-  mysql -uroot -p123456 yunjian < /workspace/backup/yunjian.sql"
+docker exec yunjian bash -c '
+  export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
+  mysql -uroot -e "DROP DATABASE yunjian; CREATE DATABASE yunjian DEFAULT CHARACTER SET utf8mb4;" &&
+  mysql -uroot yunjian < /workspace/backup/yunjian.sql'
 docker compose restart
 ```
 
-换 `yunjian_clean.sql` 即得到不含演示数据的库。
+`yunjian_clean.sql` 可用于保留示例账号并清空消息。正式环境首次建库保持 `SEED_DEMO=0`。
 
 ### 备份
 
 ```bash
-docker exec yunjian mysqldump -uroot -p123456 --single-transaction yunjian > yunjian-$(date +%F).sql
+docker exec yunjian bash -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --single-transaction yunjian' \
+  > "yunjian-$(date +%F).sql"
 # 卷名带 compose 项目前缀，先确认实际名称
 docker volume ls | grep resource-data
 docker run --rm -v docker_resource-data:/data -v $PWD:/backup alpine \
@@ -200,9 +204,10 @@ docker run --rm -v docker_resource-data:/data -v $PWD:/backup alpine \
 ```bash
 # 服务器上
 docker exec yunjian /opt/yunjian/scripts/update.sh
+docker compose restart yunjian
 ```
 
-脚本依次：拉取代码 → 编译 → 停旧服务 → 启动新服务。编译失败会中止，旧服务继续运行。
+先快进拉取代码并编译。成功后再重启，容器会应用数据库迁移并启动新服务。编译期间旧服务继续运行。
 
 如果镜像内的模板或脚本有变化（例如新增配置段），必须重新构建镜像；只跑 `update.sh` 不会更新 `/opt/yunjian` 下的模板。
 

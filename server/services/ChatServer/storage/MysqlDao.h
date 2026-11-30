@@ -46,7 +46,7 @@ public:
 	//获取我发出的好友申请, 按申请id升序分页; 与收到方向分开展示
 	bool GetSentApplyList(int from_uid,
 		std::vector<std::shared_ptr<ApplyInfo>>& applyList, int offset, int limit);
-	bool GetFriendList(int self_id, std::vector<std::shared_ptr<UserInfo> >& user_info);
+	bool GetFriendList(int self_id, std::vector<std::shared_ptr<UserInfo> >& user_info, int after_uid = 0, int limit = 2147483647);
 	//取某人的好友 uid 列表, 资料变更后按它决定推给谁
 	bool GetFriendIds(int uid, std::vector<int>& friend_ids);
 	//把该会话里"发给 uid"的消息标为已读；changed 表示是否真有更新，peer_uid 输出对方 uid
@@ -72,7 +72,7 @@ public:
 		std::vector<ChatThreadInfo>& threads, bool& has_more, long long last_time = 0);
 	//按消息ID升序分页取会话内消息, 只允许会话成员读取
 	bool GetChatMessages(int uid, long long thread_id, long long last_message_id, int limit,
-		std::vector<ChatMessageInfo>& messages, bool& has_more);
+		std::vector<ChatMessageInfo>& messages, bool& has_more, bool changes = false);
 	//批量写入消息; thread_id 为0时先找到或创建会话, 相同 (会话,发送者,client_msg_id) 视为重发
 	bool SaveChatMessages(int sender_id, int recv_id, long long thread_id,
 		const std::vector<ChatContentItem>& contents,
@@ -84,7 +84,7 @@ public:
 	//资源上传完成后按消息ID取类型与内容, 用于给接收方拼通知
 	bool GetChatMessage(long long message_id, ChatMessageInfo& message);
 	//资源服务器通知: 把指定消息的状态改成已上传; sender 用于确认消息归属
-	bool UpdateChatMessageStatus(long long message_id, int sender, int upload_state);
+	bool UpdateChatMessageStatus(long long message_id, int sender, const std::string& resource);
 	//会话类型: 1 单聊 / 2 群聊; 不存在返回 false
 	bool GetThreadType(long long thread_id, int& thread_type);
 	//会话类型缓存：业务线程与 gRPC 线程都会读；未命中查库，查询失败按单聊返回
@@ -116,6 +116,7 @@ public:
 	int LeaveGroup(long long thread_id, int uid);
 	//解散: 只有群主可以操作; 只把 conversation 标记为 state=1, 成员与消息保留
 	int DismissGroup(long long thread_id, int uid);
+	int TransferGroupOwner(long long thread_id, int owner_uid, int target_uid);
 	//写入一条群系统消息(msg_type=4), 用于建群、邀请、移除、退群、改名等提示
 	bool AddGroupSystemMessage(long long thread_id, int actor, const std::string& content,
 		ChatMessageInfo& message);

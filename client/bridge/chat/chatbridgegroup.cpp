@@ -318,3 +318,11 @@ void ChatBridge::setGroupState(bool busy, const QString &message)
         _groupMessage = message;
     emit groupStateChanged();
 }
+
+void ChatBridge::transferGroupOwner(int uid)
+{
+    if (!isGroupOwner() || _currentThreadId <= 0 || uid <= 0)
+        return;
+    setGroupState(true, QString());
+    GroupService::GetInstance()->TransferOwner(_currentThreadId, uid);
+}

@@ -1340,10 +1340,14 @@ Item {
                 onGroupInfoRequested: bridge.openGroupInfo()
                 onMediaViewRequested: (items, index) => viewer.openPlaylist(items, index)
                 onSendRequested: (parts) => {
-                    if (bridge.sendParts(parts)) {
+                    const sentCount = bridge.sendParts(parts)
+                    if (sentCount <= 0)
+                        return
+                    if (sentCount === parts.length)
                         chatPage.clearInput()
-                        chatPage.sent()
-                    }
+                    else
+                        chatPage.keepUnsent(parts, sentCount)
+                    chatPage.sent()
                 }
             }
             FriendInfoPage {

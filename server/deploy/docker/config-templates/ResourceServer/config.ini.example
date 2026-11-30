@@ -10,6 +10,7 @@ SslReloadSeconds = 60
 Path = /var/lib/yunjian/storage
 # 每用户存储上限（MB），0 表示不限制
 QuotaMB = 1024
+DownloadKiBps = __DOWNLOAD_KIBPS__
 # 中断上传的 .part 保留多久（小时）
 StaleUploadHours = 24
 # 清理线程巡检间隔（分钟）
@@ -19,14 +20,14 @@ SweepMinutes = 60
 Host = 127.0.0.1
 # 经典协议端口（Boost.MySQL）
 Port = 3306
-User = root
-Passwd = 123456
+User = yunjian_app
+Passwd = __MYSQL_APP_PASSWORD__
 Schema = yunjian
 
 [Redis]
 Host = 127.0.0.1
 Port = 6380
-Passwd = 123456
+Passwd = __REDIS_PASSWORD__
 
 # 在线位置只在状态服务里查，资源服务器不再直接读 Redis 的位置键
 [StatusServer]

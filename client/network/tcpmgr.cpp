@@ -247,8 +247,16 @@ void TcpMgr::initHandlers()
                 emit (this->*signal)(object);
         });
     };
-    emitJson(ID_LOAD_CHAT_THREAD_RSP, &TcpMgr::sig_chat_threads);
-    emitJson(ID_LOAD_CHAT_MSG_RSP, &TcpMgr::sig_chat_messages);
+    _handlers.insert(ID_LIST_FRIENDS_RSP, [this](ReqId, int, QByteArray bytes) {
+        emit sig_friend_page(QJsonDocument::fromJson(bytes).object());
+    });
+    _handlers.insert(ID_LOAD_CHAT_THREAD_RSP, [this](ReqId, int, QByteArray bytes) {
+        emit sig_chat_threads(QJsonDocument::fromJson(bytes).object());
+    });
+    _handlers.insert(ID_LOAD_CHAT_MSG_RSP, [this](ReqId, int, QByteArray bytes) {
+        const auto document = QJsonDocument::fromJson(bytes);
+        emit sig_chat_messages(document.object());
+    });
     //图片回执成功失败都要回传：成功后启动资源上传，失败要把消息标成发送失败
     _handlers.insert(ID_IMG_CHAT_MSG_RSP, [this](ReqId, int, QByteArray data) {
         const auto document = QJsonDocument::fromJson(data);
@@ -584,7 +592,7 @@ void TcpMgr::initHandlers()
 
         const auto message = std::make_shared<TextChatMsg>(jsonObj["fromuid"].toInt(),
             jsonObj["touid"].toInt(), jsonObj["text_array"].toArray(),
-            jsonObj["thread_id"].toVariant().toLongLong());
+            jsonObj["thread_id"].toVariant().toLongLong(), jsonObj.value("thread_type").toInt(1));
         emit sig_text_chat_msg(message);
     });
 

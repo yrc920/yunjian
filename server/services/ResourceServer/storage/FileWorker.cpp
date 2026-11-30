@@ -17,11 +17,8 @@ namespace {
 void FinishTask(const std::shared_ptr<FileTask>& task, int error)
 {
 	//写盘失败时把“已接收序号”退回落盘位置，客户端重传这一片不会因为窗口超前面被拒
-	if (error != ErrorCodes::Success) {
-		auto info = LogicSystem::GetInstance()->GetFileInfo(task->_uid, task->_md5);
-		if (info)
-			info->_accepted_seq = info->_seq;
-	}
+	if (error != ErrorCodes::Success)
+		task->_progress->_accepted_seq = task->_progress->_seq;
 	Json::Value result;
 	result["error"] = error;
 	if (task->_callback)
@@ -79,6 +76,16 @@ void FileWorker::Stop()
 
 void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 {
+	const auto& file_info = task->_progress;
+	std::lock_guard<std::mutex> progress_lock(file_info->_mutex);
+	if (LogicSystem::GetInstance()->GetFileInfo(task->_uid, task->_md5) != file_info
+		|| task->_seq != file_info->_seq + 1 || task->_seq > file_info->_accepted_seq) {
+		Json::Value result;
+		result["error"] = ResourceError::FileSeqInvalid;
+		task->_callback(result);
+		return;
+	}
+
 	//偏移必须与seq对应：分片为空、超长或与本片声明的 trans_size 对不上都拒收
 	const std::string& data = task->_data;
 	const long long expected_trans = static_cast<long long>(task->_seq - 1) * MAX_FILE_LEN
@@ -89,30 +96,48 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 		return;
 	}
 
+	const boost::filesystem::path file_path(task->_path);
+	const auto final_path = file_path.parent_path() / task->_name;
 	try {
-		//头像目录按uid分层，第一次上传时目录通常还不存在
-		boost::filesystem::path file_path(task->_path); //目标文件路径
-		auto dir_path = file_path.parent_path(); //父目录
-		if (!dir_path.empty() && !boost::filesystem::exists(dir_path)) {
-			boost::filesystem::create_directories(dir_path); //首次上传时补建目录
-		}
+		const bool final_exists = task->_last && task->_seq > 1 && !boost::filesystem::exists(file_path)
+			&& boost::filesystem::exists(final_path)
+			&& boost::filesystem::file_size(final_path) == static_cast<boost::uintmax_t>(task->_total_size);
+		if (!final_exists) {
+			//头像目录按uid分层，第一次上传时目录通常还不存在
+			auto dir_path = file_path.parent_path(); //父目录
+			if (!dir_path.empty() && !boost::filesystem::exists(dir_path)) {
+				boost::filesystem::create_directories(dir_path); //首次上传时补建目录
+			}
 
-		std::ios::openmode mode = std::ios::binary; //文件按二进制写，避免换行转换
-		mode |= (task->_seq == 1) ? std::ios::trunc : std::ios::app; //首片覆盖，其余追加
-		std::ofstream outfile(task->_path, mode); //打开目标文件
-		if (!outfile) { //目录权限或磁盘问题
-			LOG_ERROR << "无法打开文件进行写入: " << task->_path;
-			FinishTask(task, ResourceError::FileWritePermissionFailed);
-			return;
-		}
+			std::ios::openmode mode = std::ios::binary; //文件按二进制写，避免换行转换
+			mode |= (task->_seq == 1) ? std::ios::trunc : std::ios::app; //首片覆盖，其余追加
+			if (task->_seq > 1) {
+				const auto offset = static_cast<boost::uintmax_t>(file_info->_trans_size);
+				const auto bytes = boost::filesystem::file_size(file_path);
+				if (bytes < offset) {
+					FinishTask(task, ResourceError::FileOffsetInvalid);
+					return;
+				}
+				if (bytes > offset)
+					boost::filesystem::resize_file(file_path, offset);
+			}
+			std::ofstream outfile(task->_path, mode); //打开目标文件
+			if (!outfile) { //目录权限或磁盘问题
+				LOG_ERROR << "无法打开文件进行写入: " << task->_path;
+				FinishTask(task, ResourceError::FileWritePermissionFailed);
+				return;
+			}
 
-		outfile.write(data.data(), static_cast<std::streamsize>(data.size())); //写本片
-		if (!outfile) { //写满磁盘或IO错误
-			LOG_ERROR << "写入文件失败: " << task->_path;
-			FinishTask(task, ResourceError::FileWritePermissionFailed);
-			return;
+			outfile.write(data.data(), static_cast<std::streamsize>(data.size())); //写本片
+			outfile.close();
+			if (!outfile) { //写满磁盘或IO错误
+				LOG_ERROR << "写入文件失败: " << task->_path;
+				FinishTask(task, ResourceError::FileWritePermissionFailed);
+				return;
+			}
+			if (task->_last)
+				boost::filesystem::rename(file_path, final_path);
 		}
-		outfile.close(); //关闭后数据才真正落盘
 	}
 	catch (std::exception& e) { //文件系统异常不能逃出线程
 		LOG_ERROR << "FileWorker exception: " << e.what();
@@ -120,41 +145,11 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 		return;
 	}
 
-	//最后一片落盘后去掉 .part：正式资源名只会指向完整文件，
-	//中断的上传留在后缀里，由清理线程按时间回收
-	if (task->_last == 1) {
-		boost::system::error_code ec;
-		const boost::filesystem::path final_path =
-			boost::filesystem::path(task->_path).parent_path() / task->_name;
-		if (boost::filesystem::exists(final_path, ec))
-			boost::filesystem::remove(final_path, ec); //同名重传覆盖旧文件
-		boost::filesystem::rename(task->_path, final_path, ec);
-		if (ec) {
-			LOG_ERROR << "rename upload failed: " << task->_path << " -> "
-				<< final_path.string() << " (" << ec.message() << ")";
-			FinishTask(task, ResourceError::FileWritePermissionFailed);
+	if (task->_last && task->_avatar) {
+		if (!UpdateAvatarInfo(task->_uid, task->_name)) {
+			FinishTask(task, ErrorCodes::ServiceUnavailable);
 			return;
 		}
-	}
-
-	//写盘成功后再推进进度，同步接口返回的就是已经落盘的字节数；
-	//窗口发送可能让多个分片同时在途，进度只能向前，不能被较早的分片回退。
-	//Redis 只在每 16 片或每 1 MB 落一次，最后一片必落：2KB 分片下每片写一次 Redis
-	//会让 10MB 文件产生 5120 次 SET，远比文件本体传输贵
-	auto file_info = LogicSystem::GetInstance()->GetFileInfo(task->_uid, task->_md5);
-	if (file_info && task->_seq > file_info->_seq) {
-		const long long previous = file_info->_trans_size;
-		file_info->_seq = task->_seq; //最后落盘的分片序号
-		file_info->_trans_size = task->_trans_size; //已落盘字节数
-		const bool need_save = task->_last || (task->_seq % 16 == 0)
-			|| (file_info->_trans_size - previous >= 1024 * 1024);
-		if (need_save)
-			LogicSystem::GetInstance()->SaveFileInfo(file_info); //同步到Redis
-	}
-
-	if (task->_last && task->_avatar) { //最后一片且是头像
-		//只有头像需要写用户表；通用文件保持原样，等后续资源属性表接入
-		UpdateAvatarInfo(task->_uid, task->_name);
 	}
 	else if (task->_last && task->_chat_msg_id > 0) { //聊天图片全部落盘
 		//先尝试通知接收方所在的 ChatServer：它会回写消息状态并推送下载通知；
@@ -164,25 +159,36 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 			task->_unique_id, task->_total_size, task->_thread_type);
 		if (!notified) {
 			const bool updated = MysqlDao::GetInstance()->UpdateChatMessageStatus(
-				task->_chat_msg_id, task->_uid, 1);
-			if (!updated)
+				task->_chat_msg_id, task->_uid, task->_name);
+			if (!updated) {
 				LOG_ERROR << "update chat message status failed, id: " << task->_chat_msg_id;
+				FinishTask(task, ErrorCodes::ServiceUnavailable);
+				return;
+			}
 		}
 	}
+
+	file_info->_seq = task->_seq;
+	file_info->_trans_size = task->_trans_size;
+	file_info->_last_progress.store(std::chrono::steady_clock::now());
+	if (task->_last)
+		LogicSystem::GetInstance()->RemoveFileInfo(file_info);
+	else if (task->_seq == 1 || task->_seq % 16 == 0)
+		LogicSystem::GetInstance()->SaveFileInfo(file_info);
 
 	FinishTask(task, ErrorCodes::Success); //通知逻辑线程回包
 }
 
-void FileWorker::UpdateAvatarInfo(int uid, const std::string& name)
+bool FileWorker::UpdateAvatarInfo(int uid, const std::string& name)
 {
 	if (!MysqlDao::GetInstance()->UpdateUserIcon(uid, name)) { //先写user.icon
 		LOG_ERROR << "update user icon failed, uid: " << uid;
-		return;
+		return false;
 	}
 
 	auto user_info = MysqlDao::GetInstance()->GetUser(uid); //取完整资料刷新缓存
 	if (!user_info) {
-		return;
+		return true;
 	}
 
 	Json::Value base_root;
@@ -206,4 +212,5 @@ void FileWorker::UpdateAvatarInfo(int uid, const std::string& name)
 	if (!ChatGrpcClient::GetInstance()->BroadcastProfileChanged(uid)) {
 		LOG_WARN << "broadcast avatar change failed, uid: " << uid;
 	}
+	return true;
 }

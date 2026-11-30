@@ -28,6 +28,8 @@ enum ReqId{
     ID_REG_USER = 1002, //注册用户
     ID_RESET_PWD = 1003, //重置密码
     ID_LOGIN_USER = 1004, //用户登录
+    ID_CLOSE_ACCOUNT = 1005,
+    ID_RESUME_CHAT = 1006,
 
     //2xxx：连接、认证与保活
     ID_CHAT_LOGIN = 2001, //登陆聊天服务器
@@ -56,6 +58,8 @@ enum ReqId{
     ID_NOTIFY_PROFILE_CHANGED = 3015, //好友资料变更推送
     ID_UPDATE_PROFILE_REQ = 3016, //修改本人资料：昵称、性别、个性签名
     ID_UPDATE_PROFILE_RSP = 3017, //修改本人资料回包
+    ID_LIST_FRIENDS_REQ = 3018,
+    ID_LIST_FRIENDS_RSP = 3019,
 
     //4xxx：单聊会话、消息、已读与撤回
     ID_CREATE_PRIVATE_CHAT_REQ = 4001, //打开单聊会话

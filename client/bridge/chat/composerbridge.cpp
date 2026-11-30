@@ -75,8 +75,6 @@ QByteArray encodeImage(const QImage &image, QByteArray *format)
 
 ComposerBridge::ComposerBridge(QObject *parent) : QObject(parent)
 {
-    //待上传图按登录账号存放，登录时由 UserMgr::CleanPendingImages 清理上次退出留下的文件；
-    //这里构造时还没有账号信息，不能直接拼路径
     //草稿防抖：连续输入时只在停下后写一次库
     _draftTimer.setSingleShot(true);
     _draftTimer.setInterval(600);
@@ -87,7 +85,6 @@ ComposerBridge::ComposerBridge(QObject *parent) : QObject(parent)
             [this](qint64 threadId) {
                 if (threadId == 0) {
                     _drafts.clear();
-                    _attachment_drafts.clear();
                     if (!_attachments.isEmpty()) {
                         _attachments.clear();
                         emit attachmentsChanged();
@@ -99,7 +96,6 @@ ComposerBridge::ComposerBridge(QObject *parent) : QObject(parent)
                     return;
                 }
                 _drafts.remove(threadId);
-                _attachment_drafts.remove(threadId);
                 if (threadId == _draftKey) {
                     if (!_attachments.isEmpty()) {
                         _attachments.clear();
@@ -115,14 +111,31 @@ ComposerBridge::ComposerBridge(QObject *parent) : QObject(parent)
 
 void ComposerBridge::saveDraft()
 {
-    if (_draftKey <= 0 || !_document)
+    if (_draftKey == 0 || !_document)
         return;
-    //空文档的 toHtml() 也是完整 HTML，必须先判断有没有实际内容；
-    //否则会话列表会把"没有草稿"显示成"未寄出 · 草稿"
-    const QString raw = _document->toPlainText();
-    const bool empty = raw.trimmed().isEmpty()
-        && !raw.contains(QChar::ObjectReplacementCharacter);
-    UserMgr::GetInstance()->SetThreadDraft(_draftKey, empty ? QString() : _document->toHtml());
+    QVariantMap mentions;
+    for (auto it = _mentions.cbegin(); it != _mentions.cend(); ++it)
+        mentions.insert(it.key(), it.value());
+    QVariantMap images;
+    for (auto block = _document->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            if (!fragment.isValid() || !fragment.charFormat().isImageFormat())
+                continue;
+            const auto key = imageKey(fragment.charFormat().toImageFormat().name());
+            const auto image = _images.constFind(key);
+            if (image != _images.cend()) {
+                images.insert(key, QVariantMap{{"path", image->uploadPath},
+                    {"width", image->pixelSize.width()}, {"height", image->pixelSize.height()}});
+            }
+        }
+    }
+    const QVariantMap draft{{"html", _document->isEmpty() ? QString() : _document->toHtml()},
+                            {"attachments", _attachments}, {"mentions", mentions}, {"images", images}};
+    if (_draftKey < 0)
+        _drafts.insert(_draftKey, draft);
+    else
+        UserMgr::GetInstance()->SetThreadDraft(_draftKey, draft);
 }
 
 //发送成功：停掉防抖定时器并立即把草稿置空，列表预览马上回到最后一条消息
@@ -130,8 +143,10 @@ void ComposerBridge::clearDraft()
 {
     _draftTimer.stop();
     _drafts.remove(_draftKey);
+    _mentions.clear();
+    _images.clear();
     if (_draftKey > 0)
-        UserMgr::GetInstance()->SetThreadDraft(_draftKey, QString());
+        UserMgr::GetInstance()->SetThreadDraft(_draftKey, {});
 }
 
 void ComposerBridge::refreshInlineContent()
@@ -329,7 +344,7 @@ QVariantList ComposerBridge::parts(QQuickTextDocument *document) const
     if (!document || !document->textDocument())
         return result;
     QString text;
-    const auto flush = [&] {
+    const auto flush = [&](int end) {
         if (text.isEmpty())
             return;
         //@ 只在正文里还留着"@名字"时才算数：用户删掉名字后不该继续提醒对方
@@ -338,7 +353,7 @@ QVariantList ComposerBridge::parts(QQuickTextDocument *document) const
             if (text.contains(QLatin1Char('@') + it.key()))
                 mentions.append(QString::number(it.value()));
         }
-        result.append(QVariantMap{{"kind", "text"}, {"text", text}, {"mentions", mentions}});
+        result.append(QVariantMap{{"kind", "text"}, {"text", text}, {"mentions", mentions}, {"end", end}});
         text.clear();
     };
     for (QTextBlock block = document->textDocument()->begin(); block.isValid(); block = block.next()) {
@@ -358,7 +373,7 @@ QVariantList ComposerBridge::parts(QQuickTextDocument *document) const
                         text += emoji;
                     continue;
                 }
-                flush();
+                flush(fragment.position());
                 const auto inserted = _images.constFind(imageKey(source));
                 const QSize pixel = inserted != _images.constEnd()
                     ? inserted->pixelSize : QSize(qRound(format.width()), qRound(format.height()));
@@ -370,6 +385,7 @@ QVariantList ComposerBridge::parts(QQuickTextDocument *document) const
                         {"upload", inserted != _images.constEnd() ? inserted->uploadPath : QString()},
                         {"width", pixel.width()},
                         {"height", pixel.height()},
+                        {"end", fragment.position() + i + 1},
                     });
                 }
             } else {
@@ -377,11 +393,35 @@ QVariantList ComposerBridge::parts(QQuickTextDocument *document) const
             }
         }
     }
-    flush();
+    flush(document->textDocument()->characterCount() - 1);
     //附件排在文字/图片之后，按添加顺序逐个发送
     for (const QVariant &attachment : _attachments)
         result.append(attachment);
     return result;
+}
+
+void ComposerBridge::consumeSent(const QVariantList &parts, int count)
+{
+    int textEnd = 0;
+    int attachments = 0;
+    for (int i = 0; i < count && i < parts.size(); ++i) {
+        const auto item = parts.at(i).toMap();
+        if (item.contains("end"))
+            textEnd = item.value("end").toInt();
+        else
+            ++attachments;
+    }
+    if (_document && textEnd > 0) {
+        QTextCursor cursor(_document);
+        cursor.setPosition(qMin(textEnd, _document->characterCount() - 1), QTextCursor::KeepAnchor);
+        cursor.removeSelectedText();
+    }
+    if (attachments > 0) {
+        _attachments.remove(0, qMin(qsizetype(attachments), _attachments.size()));
+        emit attachmentsChanged();
+    }
+    _draftTimer.stop();
+    saveDraft();
 }
 
 //选择/拖入视频或文件后追加一条附件记录；同一路径只保留一次
@@ -417,6 +457,7 @@ bool ComposerBridge::addAttachment(const QUrl &url, const QString &kind)
         {"size", info.size()},
     });
     setError({});
+    _draftTimer.start();
     emit attachmentsChanged();
     return true;
 }
@@ -426,23 +467,17 @@ void ComposerBridge::removeAttachment(int index)
     if (index < 0 || index >= _attachments.size())
         return;
     _attachments.removeAt(index);
-    if (_draftKey != 0) {
-        if (_attachments.isEmpty())
-            _attachment_drafts.remove(_draftKey);
-        else
-            _attachment_drafts.insert(_draftKey, _attachments);
-    }
+    _draftTimer.start();
     emit attachmentsChanged();
 }
 
 void ComposerBridge::clearAttachments()
 {
     //发送成功或用户主动清空时，当前会话的暂存也一起删掉
-    if (_draftKey != 0)
-        _attachment_drafts.remove(_draftKey);
     if (_attachments.isEmpty())
         return;
     _attachments.clear();
+    _draftTimer.start();
     emit attachmentsChanged();
 }
 
@@ -452,43 +487,44 @@ void ComposerBridge::switchConversation(QQuickTextDocument *document, qint64 thr
     const qint64 key = threadId > 0 ? threadId : pendingKey;
     if (!document || !document->textDocument() || key == _draftKey)
         return;
-    //正在输入时收到建会话回包：保留原文档、光标和附件，只换落库的键。
+    //建会话回包到达时保留正在编辑的文档和光标。
     if (threadId > 0 && peerUid > 0 && _draftKey == pendingKey) {
         _draftKey = threadId;
         _drafts.remove(pendingKey);
-        _attachment_drafts.remove(pendingKey);
         saveDraft();
         return;
     }
+
     auto *doc = document->textDocument();
-    if (_draftKey != 0) {
-        const QString raw = doc->toPlainText();
-        const bool empty = raw.trimmed().isEmpty()
-            && !raw.contains(QChar::ObjectReplacementCharacter);
-        _drafts.insert(_draftKey, empty ? QString() : doc->toHtml());
-        saveDraft(); //防抖定时器可能还在等，切走前先立即落库
-        _draftTimer.stop(); //旧会话的定时器不能带到新会话上
-        //附件跟着会话走：用户选好文件临时去看另一条消息，回来时不能空
-        if (_attachments.isEmpty())
-            _attachment_drafts.remove(_draftKey);
-        else
-            _attachment_drafts.insert(_draftKey, _attachments);
+    if (_draftTimer.isActive()) {
+        saveDraft();
+        _draftTimer.stop();
     }
-    //回包也可能在看其他会话时到达；重新打开好友时带回此前暂存的草稿。
-    if (threadId > 0 && peerUid > 0 && _drafts.contains(pendingKey)) {
-        const QString draft = _drafts.take(pendingKey);
-        _drafts.insert(key, draft);
+    QVariantMap draft;
+    if (threadId > 0 && _drafts.contains(pendingKey)) {
+        draft = _drafts.take(pendingKey);
         UserMgr::GetInstance()->SetThreadDraft(threadId, draft);
-        _attachment_drafts.insert(key, _attachment_drafts.take(pendingKey));
+    } else if (threadId > 0) {
+        draft = UserMgr::GetInstance()->ThreadDraft(threadId);
+    } else {
+        draft = _drafts.value(key);
     }
     _draftKey = key;
-    _mentions.clear(); //草稿换人，上一条消息的 @ 名单不能带过来
+    _mentions.clear();
+    _images.clear();
+    const auto mentions = draft.value("mentions").toMap();
+    for (auto it = mentions.cbegin(); it != mentions.cend(); ++it)
+        _mentions.insert(it.key(), it.value().toInt());
+    const auto images = draft.value("images").toMap();
+    for (auto it = images.cbegin(); it != images.cend(); ++it) {
+        const auto image = it.value().toMap();
+        _images.insert(it.key(), InsertedImage{image.value("path").toString(),
+            QSize(image.value("width").toInt(), image.value("height").toInt())});
+    }
     {
-        //setHtml 也会触发 contentsChanged，别把刚读出来的内容又写回去
         const QSignalBlocker blocker(doc);
-        const QString fallback = key > 0 && !_drafts.contains(key)
-            ? UserMgr::GetInstance()->ThreadDraft(key) : QString();
-        doc->setHtml(_drafts.value(key, fallback));
+        const QString html = draft.value("html").toString();
+        doc->setHtml(html);
     }
     if (_document != doc) {
         if (_document)
@@ -502,7 +538,7 @@ void ComposerBridge::switchConversation(QQuickTextDocument *document, qint64 thr
     normalizeEmoji(document); //草稿里的连续同款表情要重新拆开
     refreshInlineContent();
     //把这个会话上次留下的附件换回来；没有就是空列表
-    _attachments = _attachment_drafts.value(key);
+    _attachments = draft.value("attachments").toList();
     emit attachmentsChanged();
     setError({});
 }

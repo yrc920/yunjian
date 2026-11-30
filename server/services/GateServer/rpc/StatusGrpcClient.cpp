@@ -11,14 +11,15 @@ StatusGrpcClient::StatusGrpcClient()
 	pool_.reset(new StatusConPool(5, host, port)); //初始化连接池对象
 }
 
-GetChatServerRsp StatusGrpcClient::GetChatServer(int uid)
+GetChatServerRsp StatusGrpcClient::GetChatServer(int uid, const std::string& resume_token)
 {
 	ClientContext context; //创建Grpc客户端上下文对象
 	//为同步RPC设置5秒截止时间，避免对端无响应时业务线程一直等待；连接池等待本身仍由池管理
 	context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds(5));
 	GetChatServerRsp reply; //RPC调用结果的响应对象
 	GetChatServerReq request; //RPC调用的请求对象
-	request.set_uid(uid); //设置请求对象的uid字段为传入的参数uid
+	request.set_uid(uid);
+	request.set_resume_token(resume_token); //设置请求对象的uid字段为传入的参数uid
 
 	auto stub = pool_->getConnection(); //从连接池中获取一个Grpc连接对象(Stub)
 	//使用Grpc连接对象发起RPC调用, 将请求对象和响应对象传入, 获取调用结果的状态
@@ -38,6 +39,20 @@ GetChatServerRsp StatusGrpcClient::GetChatServer(int uid)
 	}
 }
 
+
+void StatusGrpcClient::DisconnectClosedAccount(int uid)
+{
+	auto stub = pool_->getConnection();
+	if (!stub)
+		return;
+	ClientContext context;
+	context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds(2));
+	message::LookupRouteReq request;
+	message::LogoutSessionRsp reply;
+	request.set_uid(uid);
+	stub->DisconnectClosedAccount(&context, request, &reply);
+	pool_->returnConnection(std::move(stub));
+}
 
 StatusConPool::StatusConPool(size_t poolSize, std::string host, std::string port)
 	: poolSize_(poolSize), host_(host), port_(port), b_stop_(false)

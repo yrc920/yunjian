@@ -2,6 +2,7 @@
 #include "authservice.h"
 
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QUrl>
 #include <QDebug>
@@ -62,6 +63,19 @@ AuthService::AuthService()
     connect(http, &HttpMgr::sig_login_mod_finish, this, &AuthService::onLoginResponse);
     connect(http, &HttpMgr::sig_reg_mod_finish, this, &AuthService::onRegResponse);
     connect(http, &HttpMgr::sig_reset_mod_finish, this, &AuthService::onResetResponse);
+    connect(http, &HttpMgr::sig_http_finish, this,
+            [this](ReqId id, const QString &body, ErrorCodes transport, Modules) {
+        if (id != ID_CLOSE_ACCOUNT && id != ID_RESUME_CHAT)
+            return;
+        const auto response = QJsonDocument::fromJson(body.toUtf8()).object();
+        if (id == ID_RESUME_CHAT) {
+            emit routeResumed(response, transport == ErrorCodes::SUCCESS ? response.value("error").toInt(-1) : -1);
+            return;
+        }
+        emit accountClosureFinished(response.value("uid").toInt(),
+            transport == ErrorCodes::SUCCESS ? response.value("error").toInt(-1) : -1,
+            response.value("groups").toArray().toVariantList());
+    });
 }
 
 AuthService::~AuthService()
@@ -126,7 +140,8 @@ void AuthService::resetPassword(const QString &user, const QString &email,
 // 登录回包：错误码翻成文案，成功则把服务器信息交给会话层
 void AuthService::onLoginResponse(ReqId id, QString res, ErrorCodes err)
 {
-    Q_UNUSED(id)
+    if (id != ID_LOGIN_USER)
+        return;
 
     if (err != ErrorCodes::SUCCESS) {
         emit loginFailed(QStringLiteral("网络连接失败，请检查服务器地址"));
@@ -217,4 +232,17 @@ void AuthService::onResetResponse(ReqId id, QString res, ErrorCodes err)
         return;
     }
     emit passwordReset(obj["email"].toString());
+}
+
+void AuthService::closeAccount(int uid, const QString &token, const QString &password)
+{
+    HttpMgr::GetInstance()->PostHttpReq(QUrl(gate_url_prefix + "/close_account"),
+        QJsonObject{{"uid", uid}, {"token", token}, {"passwd", xorString(password)}},
+        ID_CLOSE_ACCOUNT, LOGINMOD);
+}
+
+void AuthService::resumeChat(const ServerInfo &info)
+{
+    HttpMgr::GetInstance()->PostHttpReq(QUrl(gate_url_prefix + "/resume_chat"),
+        QJsonObject{{"uid", info.Uid}, {"token", info.Token}}, ID_RESUME_CHAT, LOGINMOD);
 }

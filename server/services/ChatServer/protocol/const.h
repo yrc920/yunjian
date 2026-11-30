@@ -76,6 +76,8 @@ enum MSG_IDS {
 	ID_NOTIFY_PROFILE_CHANGED = 3015, //好友资料变更推送（推送）
 	ID_UPDATE_PROFILE_REQ = 3016, //修改本人资料：昵称、性别、个性签名
 	ID_UPDATE_PROFILE_RSP = 3017, //修改本人资料回包，带更新后的完整字段
+	ID_LIST_FRIENDS_REQ = 3018,
+	ID_LIST_FRIENDS_RSP = 3019,
 
 	//4xxx：单聊会话、消息、已读与撤回
 	ID_CREATE_PRIVATE_CHAT_REQ = 4001, //打开单聊会话，服务端按需创建 thread

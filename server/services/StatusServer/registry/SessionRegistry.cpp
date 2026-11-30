@@ -11,6 +11,7 @@ namespace {
 //申请租约：同一 session_id 重入直接返回原 epoch，避免客户端重试把 epoch 推高
 //epoch 取近期计数、当前租约与 Redis 时间的最大值；离线用户的计数自动过期
 const char* kAllocateScript = R"lua(
+if redis.call('EXISTS', KEYS[4]) ~= 0 then return {-2, 0, '', ''} end
 local cur_sid = redis.call('HGET', KEYS[1], 'sid')
 if cur_sid == ARGV[1] then
   redis.call('PEXPIRE', KEYS[1], ARGV[3])
@@ -35,6 +36,7 @@ return {1, epoch, prev_inst, prev_sid}
 //续租：租约不存在说明控制面中断期间过期了，此时按原 session_id 重新授予，
 //不能让一次状态服务故障把在线用户全部踢下线
 const char* kRenewScript = R"lua(
+if redis.call('EXISTS', KEYS[3]) ~= 0 then return {2, 0} end
 local cur_sid = redis.call('HGET', KEYS[1], 'sid')
 if cur_sid == ARGV[1] then
   redis.call('PEXPIRE', KEYS[1], ARGV[2])
@@ -153,7 +155,7 @@ bool SessionRegistry::Allocate(int uid, const std::string& session_id,
 
 	//同一 uid 的租约变更在这里串行；跨进程由 Lua 的原子性保证
 	std::lock_guard<std::mutex> guard(Shard(uid));
-	const std::vector<std::string> keys{ SessionKey(uid), EpochKey(uid), RateKey(uid) };
+	const std::vector<std::string> keys{ SessionKey(uid), EpochKey(uid), RateKey(uid), ClosedAccountKey(uid) };
 	const std::vector<std::string> args{
 		session_id, instance,
 		std::to_string(LEASE_TTL_SECONDS * 1000),
@@ -175,7 +177,7 @@ bool SessionRegistry::Allocate(int uid, const std::string& session_id,
 	freeReplyObject(reply);
 
 	if (code < 0) {
-		rate_limited = true;
+		rate_limited = code == -1;
 		LOG_WARN << "[session] allocate rate limited uid=" << uid;
 		return false;
 	}
@@ -190,7 +192,7 @@ int SessionRegistry::Renew(int uid, const std::string& session_id,
 		return 3;
 
 	std::lock_guard<std::mutex> guard(Shard(uid));
-	const std::vector<std::string> keys{ SessionKey(uid), EpochKey(uid) };
+	const std::vector<std::string> keys{ SessionKey(uid), EpochKey(uid), ClosedAccountKey(uid) };
 	const std::vector<std::string> args{
 		session_id, std::to_string(LEASE_TTL_SECONDS * 1000), instance
 	};

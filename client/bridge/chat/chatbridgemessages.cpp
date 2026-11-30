@@ -288,14 +288,17 @@ int ChatBridge::deleteMessages(const QVariantList &keys)
 
 // 把编辑器片段送出去：图片先挂本地消息再落库上传，文字直接进协议。
 // 任意一段失败就返回 false，QML 因此保留输入内容
-bool ChatBridge::sendParts(const QVariantList &parts)
+int ChatBridge::sendParts(const QVariantList &parts)
 {
     const ConversationRef conv = currentConversation();
     const bool ready = conv._kind == ChatThreadKind::Group
         ? UserMgr::GetInstance()->GetGroup(conv._thread_id) != nullptr
         : UserMgr::GetInstance()->GetFriendById(conv._peer_uid) != nullptr;
-    if (!SessionService::GetInstance()->isReady() || !ready)
-        return false;
+    if (!SessionService::GetInstance()->isReady() || !ready) {
+        _chatNotice = tr("连接恢复后再试，草稿已保留");
+        emit chatNoticeChanged();
+        return 0;
+    }
 
     //单聊关系已断：不再把消息塞进队列。顶部横条说明原因，这里补一条即时提示，
     //让"点发送没反应"变成"明确告诉我发不出去"
@@ -304,14 +307,14 @@ bool ChatBridge::sendParts(const QVariantList &parts)
         if (info && !info->_is_friend) {
             _chatNotice = tr("你已删除对方，发送朋友验证后才能继续聊天");
             emit chatNoticeChanged();
-            return false;
+            return 0;
         }
     } else {
         auto group = UserMgr::GetInstance()->GetGroup(conv._thread_id);
         if (group && group->_left_state != 0) {
             _chatNotice = tr("你已经不在这个群里，只能查看历史消息");
             emit chatNoticeChanged();
-            return false;
+            return 0;
         }
     }
 
@@ -323,7 +326,7 @@ bool ChatBridge::sendParts(const QVariantList &parts)
             || !item.value("text").toString().trimmed().isEmpty();
     }
     if (!hasContent)
-        return false;
+        return 0;
 
     //先检查整批附件都在本机，避免发到一半才失败、留下半批消息
     for (const QVariant &part : parts) {
@@ -333,13 +336,17 @@ bool ChatBridge::sendParts(const QVariantList &parts)
                                              : item.value("path").toString();
         if ((kind == "image" && path.isEmpty()) || kind == "text")
             continue;
-        if (!QFileInfo(path).isFile())
-            return false;
+        if (!QFileInfo(path).isFile()) {
+            _chatNotice = tr("找不到附件，请移除后重新添加");
+            emit chatNoticeChanged();
+            return 0;
+        }
     }
     //按编辑器顺序发送：文本分帧，图片先发 4010，视频/文件先发 4013；
     //回执到达后再把资源交给资源服务器。@ 名单只挂在文本段上
     loadLatestMessages();
-    QStringList sent_uploads; //整批成功后才删输入区的临时压缩图
+    int sent = 0;
+    QStringList sent_uploads;
     for (const QVariant &part : parts) {
         const QVariantMap item = part.toMap();
         const QString kind = item.value("kind").toString();
@@ -348,7 +355,7 @@ bool ChatBridge::sendParts(const QVariantList &parts)
             //source 是气泡缩略图，upload 是输入区预先压缩好的上传文件
             if (!ChatService::GetInstance()->sendImage(conv, item.value("source").toString(),
                     upload, item.value("width").toInt(), item.value("height").toInt()))
-                return false;
+                break;
             if (!upload.isEmpty())
                 sent_uploads.append(upload);
         }
@@ -356,28 +363,31 @@ bool ChatBridge::sendParts(const QVariantList &parts)
             if (!ChatService::GetInstance()->sendVideo(conv,
                     item.value("path").toString(), item.value("name").toString(),
                     item.value("size").toLongLong()))
-                return false;
+                break;
         }
         else if (kind == "file") {
             if (!ChatService::GetInstance()->sendFile(conv,
                     item.value("path").toString(), item.value("name").toString(),
                     item.value("size").toLongLong()))
-                return false;
+                break;
         }
-        else if (!ChatService::GetInstance()->sendText(conv,
+        else if (!item.value("text").toString().trimmed().isEmpty() && !ChatService::GetInstance()->sendText(conv,
                      item.value("text").toString(),
                      item.value("mentions").toStringList())) {
-            return false;
+            break;
         }
+        ++sent;
     }
     //整批成功后删除输入区临时压缩图；但 source 与 upload 指向同一文件时不能删，
     //否则气泡缩略图会立刻变成空白（调用方也可能把永久路径当 source 传入）
     QSet<QString> keep_paths;
-    for (const QVariant &part : parts) {
-        const QVariantMap item = part.toMap();
+    for (int i = 0; i < parts.size(); ++i) {
+        const QVariantMap item = parts.at(i).toMap();
         if (item.value("kind").toString() != "image")
             continue;
         const QString source = item.value("source").toString();
+        if (i >= sent)
+            keep_paths.insert(item.value("upload").toString());
         if (source.startsWith(QStringLiteral("file:")))
             keep_paths.insert(QUrl(source).toLocalFile());
         else if (!source.isEmpty() && QFileInfo(source).isFile())
@@ -387,5 +397,9 @@ bool ChatBridge::sendParts(const QVariantList &parts)
         if (!keep_paths.contains(path))
             QFile::remove(path);
     }
-    return true;
+    if (sent < parts.size()) {
+        _chatNotice = sent > 0 ? tr("部分内容未发出，已留在输入框") : tr("发送失败，内容已保留");
+        emit chatNoticeChanged();
+    }
+    return sent;
 }

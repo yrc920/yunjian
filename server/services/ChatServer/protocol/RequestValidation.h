@@ -35,6 +35,8 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
     }
     if (session_uid <= 0) return TokenInvalid; //除登录外，其余请求都需要已认证的会话
     //搜索内容既可以是数字uid，也可以是用户名，按字符串接收；被搜索的人不必是当前登录用户
+    if (id == ID_LIST_FRIENDS_REQ)
+        return root["after_uid"].isInt() && root["after_uid"].asInt() >= 0 ? Success : Error_Json;
     if (id == ID_SEARCH_USER_REQ) {
         return stringField("uid") && !root["uid"].asString().empty() ? Success : Error_Json;
     }
@@ -210,7 +212,7 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
             }
             return Success;
         }
-        if (action == "remove" || action == "set_admin" || action == "unset_admin") {
+        if (action == "remove" || action == "set_admin" || action == "unset_admin" || action == "transfer_owner") {
             return positiveId("target") ? Success : Error_Json;
         }
         if (action == "leave" || action == "dismiss") return Success;

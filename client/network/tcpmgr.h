@@ -79,6 +79,7 @@ signals:
     void sig_auth_friend_rsp(std::shared_ptr<AuthRsp>);
     void sig_text_chat_msg(std::shared_ptr<TextChatMsg>); //收到文本消息的信号
     void sig_chat_msg_failed(const QJsonObject &data); //4008 回执带错误，按 msgid 标失败
+    void sig_friend_page(const QJsonObject &data);
     void sig_chat_threads(const QJsonObject &data); //4004 会话列表，含 load_more
     void sig_chat_messages(const QJsonObject &data); //4006 历史消息，含 load_more
     void sig_chat_img_rsp(const QJsonObject &data); //4011 图片消息回执，成功后才上传资源

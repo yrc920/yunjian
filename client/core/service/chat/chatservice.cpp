@@ -60,7 +60,7 @@ ChatService::ChatService()
         const auto it = _chat_downloads.constFind(name);
         if (it == _chat_downloads.constEnd() || it->thumb)
             return; //头像与视频首帧不动消息进度
-        UserMgr::GetInstance()->UpdateResourceDownloadProgress(name, current, total);
+        UserMgr::GetInstance()->UpdateResourceDownloadProgress(it->name, current, total, it->sender);
     });
     QObject::connect(file_tcp, &FileTcpMgr::sig_download_finished, qApp,
             [this](const QString &name, const QString &path) {
@@ -69,19 +69,20 @@ ChatService::ChatService()
             const ChatDownload task = it.value();
             _chat_downloads.erase(it);
             if (task.thumb) {
-                UserMgr::GetInstance()->SetVideoThumb(name, path, QImageReader(path).size());
+                UserMgr::GetInstance()->SetVideoThumb(task.name, path, QImageReader(path).size(), task.sender);
             }
             else if (task.type == ChatMsgType::Image) {
                 QSize pixel;
-                const QString thumb = EnsureImageThumbnail(name, &pixel);
+                const auto localName = localResourceName(task.sender, task.name);
+                const QString thumb = EnsureImageThumbnail(localName, &pixel);
                 if (thumb.isEmpty())
-                    UserMgr::GetInstance()->FailResourceDownload(name);
+                    UserMgr::GetInstance()->FailResourceDownload(task.name, task.sender);
                 else
-                    UserMgr::GetInstance()->FinishResourceDownload(name,
-                        ImageCachePath(name), thumb, pixel);
+                    UserMgr::GetInstance()->FinishResourceDownload(task.name,
+                        ImageCachePath(localName), thumb, pixel, task.sender);
             }
             else {
-                UserMgr::GetInstance()->FinishResourceDownload(name, path, {}, {});
+                UserMgr::GetInstance()->FinishResourceDownload(task.name, path, {}, {}, task.sender);
             }
         }
         pumpDownloads(); //腾出一个并发位，继续下一张
@@ -95,7 +96,7 @@ ChatService::ChatService()
             if (!task.path.isEmpty())
                 QFile::remove(task.path); //半截文件不能留，重试时从第一片覆盖
             if (!task.thumb)
-                UserMgr::GetInstance()->FailResourceDownload(name);
+                UserMgr::GetInstance()->FailResourceDownload(task.name, task.sender);
         }
         pumpDownloads();
     });
@@ -106,7 +107,7 @@ ChatService::ChatService()
             if (!it.value().path.isEmpty())
                 QFile::remove(it.value().path);
             if (!it.value().thumb)
-                UserMgr::GetInstance()->FailResourceDownload(it.key());
+                UserMgr::GetInstance()->FailResourceDownload(it->name, it->sender);
         }
         _chat_downloads.clear();
         _download_queue.clear(); //重连后由 RetryImageDownloads 按消息重新排队
@@ -162,6 +163,13 @@ void ChatService::MarkSessionRead(qint64 threadId)
         || _read_pending.value(threadId) >= lastId)
         return;
     _read_pending[threadId] = lastId;
+    const int uid = mgr->GetUid();
+    QTimer::singleShot(5000, qApp, [this, uid, threadId, lastId] {
+        if (UserMgr::GetInstance()->GetUid() == uid && _read_pending.value(threadId) == lastId) {
+            _read_pending.remove(threadId);
+            MarkSessionRead(threadId);
+        }
+    });
 
     QJsonObject frame;
     frame["thread_id"] = threadId;

@@ -1,3 +1,5 @@
+#include "authservice.h"
+#include <QScopeGuard>
 #include "log.h"
 #include "sessionservice.h"
 
@@ -31,6 +33,25 @@ SessionService::SessionService() : _ready(false)
 
     //断线后不立刻猛连：按 1/2/4/8/15 秒退避，给服务端重启与网络恢复留时间
     _reconnect_timer.setSingleShot(true);
+    connect(AuthService::GetInstance().get(), &AuthService::routeResumed, this,
+            [this](const QJsonObject &route, int error) {
+        if (!_reconnecting || !_want_connection || _connecting)
+            return;
+        if (error == 1010) {
+            scheduleReconnect(tr("登录状态已失效"), true);
+            return;
+        }
+        if (error != 0 || route.value("uid").toInt() != _current.Uid) {
+            scheduleReconnect(tr("暂时无法获取聊天服务器"));
+            return;
+        }
+        _pending = _current;
+        _pending.Host = route.value("host").toString();
+        _pending.Port = route.value("port").toString();
+        _pending.ResHost = route.value("res_host").toString();
+        _pending.ResPort = route.value("res_port").toString();
+        connectPendingRoute();
+    });
     connect(&_reconnect_timer, &QTimer::timeout, this, &SessionService::startReconnectAttempt);
 
     //TCP 在 Wi-Fi 掉线/休眠后可能长时间不报 disconnected；心跳回包 35 秒没来就主动重连
@@ -101,14 +122,14 @@ SessionService::SessionService() : _ready(false)
                 int incoming = 0;
                 bool at_me = false;
                 for (const auto &chat : msg->_chat_msgs) {
-                    if (!chat || chat->_from_uid == self)
+                    if (!chat || chat->_from_uid == self
+                        || LocalStore::GetInstance()->ContainsMessage(chat->_message_id))
                         continue;
                     ++incoming;
+                    mgr->IncThreadUnread(conv._thread_id, chat->_message_id);
                     if (chat->_mentions.contains(QString::number(self)))
                         at_me = true;
                 }
-                for (int i = 0; i < incoming; ++i)
-                    mgr->IncThreadUnread(conv._thread_id);
                 if (at_me)
                     mgr->MarkThreadAtMe(conv._thread_id);
 
@@ -198,11 +219,13 @@ SessionService::SessionService() : _ready(false)
         const qint64 threadId = data.value("thread_id").toVariant().toLongLong();
         const int from = data.value("fromuid").toInt();
         const int self = mgr->GetUid();
-        if (from > 0 && from != self && threadId > 0 && threadId != mgr->ActiveThread())
-            mgr->IncThreadUnread(threadId);
+        const bool incoming = from > 0 && from != self && threadId > 0 && threadId != mgr->ActiveThread()
+            && !LocalStore::GetInstance()->ContainsMessage(data.value("message_id").toInteger());
+        if (incoming)
+            mgr->IncThreadUnread(threadId, data.value("message_id").toInteger());
         ChatService::GetInstance()->HandleImageNotify(data);
         const int kind = data.value("thread_type").toInt(1);
-        if (from > 0 && from != self && threadId > 0 && threadId != mgr->ActiveThread()) {
+        if (incoming) {
             QString title = mgr->ThreadTitle(threadId);
             if (title.isEmpty())
                 title = tr("新消息");
@@ -220,11 +243,13 @@ SessionService::SessionService() : _ready(false)
         const qint64 threadId = data.value("thread_id").toVariant().toLongLong();
         const int from = data.value("fromuid").toInt();
         const int self = mgr->GetUid();
-        if (from > 0 && from != self && threadId > 0 && threadId != mgr->ActiveThread())
-            mgr->IncThreadUnread(threadId);
+        const bool incoming = from > 0 && from != self && threadId > 0 && threadId != mgr->ActiveThread()
+            && !LocalStore::GetInstance()->ContainsMessage(data.value("message_id").toInteger());
+        if (incoming)
+            mgr->IncThreadUnread(threadId, data.value("message_id").toInteger());
         ChatService::GetInstance()->HandleResourceNotify(data);
         const int kind = data.value("thread_type").toInt(1);
-        if (from > 0 && from != self && threadId > 0 && threadId != mgr->ActiveThread()) {
+        if (incoming) {
             const int msgType = data.value("msg_type").toInt(
                 static_cast<int>(ChatMsgType::File));
             QString body = msgType == static_cast<int>(ChatMsgType::Video)
@@ -240,7 +265,25 @@ SessionService::SessionService() : _ready(false)
         }
         ChatService::GetInstance()->MarkSessionRead(threadId);
     });
+    connect(tcp, &TcpMgr::sig_friend_page, this, [this](const QJsonObject &data) {
+        if (data.value("error").toInt(-1) != 0) {
+            _friend_snapshot = {};
+            return;
+        }
+        for (const auto &item : data.value("friends").toArray())
+            _friend_snapshot.append(item);
+        const int next = data.value("next_uid").toInt();
+        if (data.value("load_more").toBool()) {
+            if (next > _friend_cursor)
+                loadFriendPage(next);
+            return;
+        }
+        UserMgr::GetInstance()->AppendFriendList(_friend_snapshot);
+        _friend_snapshot = {};
+    });
     connect(tcp, &TcpMgr::sig_chat_threads, this, [this](const QJsonObject &data) {
+        if (data.value("error").toInt(-1) != 0)
+            return;
         auto *mgr = UserMgr::GetInstance().get();
         const auto threads = data.value("thread_list").toArray();
         for (const auto &value : threads) {
@@ -255,9 +298,8 @@ SessionService::SessionService() : _ready(false)
         for (const auto &value : threads) {
             const auto item = value.toObject();
             const qint64 threadId = item.value("thread_id").toVariant().toLongLong();
-            requestMessages(threadId, LocalStore::GetInstance()->SyncCursor(threadId));
-            if (item.value("thread_type").toInt(1) == static_cast<int>(ChatThreadKind::Group))
-                GroupService::GetInstance()->RequestGroupInfo(threadId);
+            syncHistory(threadId);
+
         }
         if (data.value("load_more").toBool() && !threads.isEmpty()) {
             const auto last = threads.last().toObject();
@@ -267,10 +309,25 @@ SessionService::SessionService() : _ready(false)
         else
             finishThreadList();
     });
+    _history_timeout.setSingleShot(true);
+    connect(&_history_timeout, &QTimer::timeout, this, [] {
+        TcpMgr::GetInstance()->CloseConnectionAsync();
+    });
     connect(tcp, &TcpMgr::sig_chat_messages, this, [this](const QJsonObject &data) {
+        if (_history_active.thread == 0)
+            return;
+        const auto page = _history_active;
+        _history_active = {};
+        _history_timeout.stop();
+        const auto next = qScopeGuard([this] {
+            sendNextHistoryPage();
+            emit historySyncChanged();
+        });
+        if (data.value("error").toInt(-1) != 0)
+            return;
         auto *mgr = UserMgr::GetInstance().get();
         const qint64 threadId = data.value("thread_id").toVariant().toLongLong();
-        if (threadId <= 0)
+        if (threadId != page.thread || data.value("changes").toBool() != page.changes)
             return;
         ConversationRef conv;
         conv._thread_id = threadId;
@@ -287,6 +344,7 @@ SessionService::SessionService() : _ready(false)
                 return;
         }
 
+        auto store = LocalStore::GetInstance();
         std::vector<std::shared_ptr<TextChatData>> messages;
         const auto items = data.value("text_array").toArray();
         for (const auto &value : items) {
@@ -296,6 +354,8 @@ SessionService::SessionService() : _ready(false)
             StoredMessage row;
             row.client_msg_id = item.value("msgid").toString();
             row.server_id = item.value("message_id").toVariant().toLongLong();
+            if (page.changes && store->IsOpen() && !store->ContainsMessage(row.server_id))
+                continue; //本机已删除的记录不因状态回放重新出现
             row.thread_id = threadId;
             row.sender_id = item.value("fromuid").toInt();
             row.recv_id = item.value("touid").toInt();
@@ -310,22 +370,27 @@ SessionService::SessionService() : _ready(false)
             row.recalled = item.value("recalled").toBool();
             messages.push_back(ChatService::GetInstance()->MessageFromStored(row, mgr->GetUid()));
         }
-        const qint64 cursor = items.isEmpty() ? 0
-            : items.last().toObject().value("message_id").toInteger();
-        mgr->AppendChatMsgs(conv, std::move(messages), cursor);
-        //打开会话后历史一落地就上报已读；不在前台时不报，等用户真正进入会话再报
+        const qint64 cursor = items.isEmpty() ? 0 : items.last().toObject()
+            .value(page.changes ? "change_seq" : "message_id").toInteger();
+        const bool empty = messages.empty();
+        const bool saved = empty || mgr->AppendChatMsgs(conv, std::move(messages), cursor, page.changes);
+        if (!saved)
+            return;
+        if (empty && page.changes && store->IsOpen() && cursor > 0)
+            store->AdvanceChangeCursor(threadId, cursor); //整页都是已本地删除的数据时也需前进
         ChatService::GetInstance()->MarkSessionRead(threadId);
-        //历史按消息号升序分页，还有更新的就继续追；页数设上限，
-        //避免异常数据让登录阶段无限翻页（正常登录游标已经在头部，一页就结束）
-        if (data.value("load_more").toBool() && !items.isEmpty() && _history_pages < 2000) {
-            ++_history_pages;
-            requestMessages(threadId, cursor);
+        if (data.value("load_more").toBool() && cursor > page.cursor) {
+            const HistoryPage nextPage{threadId, cursor, page.changes};
+            if (mgr->ActiveThread() == threadId)
+                _history_queue.prepend(nextPage);
+            else
+                _history_queue.enqueue(nextPage);
         }
     });
     //中途被拉进新群：群资料到位后拉第一页历史，邀请前的消息也能看到
     connect(GroupService::GetInstance().get(), &GroupService::groupActivated, this,
             [this](qint64 threadId) {
-                requestMessages(threadId, LocalStore::GetInstance()->SyncCursor(threadId));
+                syncHistory(threadId);
             });
     connect(tcp, &TcpMgr::sig_private_chat_created, this, [](const QJsonObject &data) {
         if (data.value("error").toInt() != 0) {
@@ -367,7 +432,7 @@ SessionService::SessionService() : _ready(false)
         //默认招呼是为了让申请方知道"对方通过了"，对申请方就是一条普通未读消息
         for (const auto &message : rsp->_welcome_msgs) {
             if (message && message->_from_uid == rsp->_uid)
-                mgr->IncThreadUnread(rsp->_thread_id);
+                mgr->IncThreadUnread(rsp->_thread_id, message->_message_id);
         }
     };
     connect(tcp, &TcpMgr::sig_auth_rsp, this, [this, applyFriendAdded](std::shared_ptr<AuthRsp> rsp) {
@@ -403,6 +468,10 @@ SessionService::SessionService() : _ready(false)
         failAndReset(text);
     });
     connect(tcp, &TcpMgr::sig_connection_closed, this, [this] {
+        _history_timeout.stop();
+        _history_active = {};
+        _history_queue.clear();
+        emit historySyncChanged();
         if (!_want_connection) {
             //主动退出/被顶号：连接关闭是预期结果，不能触发重连
             _connecting = false;
@@ -470,7 +539,10 @@ void SessionService::connectToChat(const ServerInfo &info)
     _heartbeat_watchdog.stop();
     _ready = false;
     _current = {};
-    _history_pages = 0;
+    _history_timeout.stop();
+    _history_active = {};
+    _history_queue.clear();
+    emit historySyncChanged();
     _seen_threads.clear();
     _threads_complete = false;
     UserMgr::GetInstance()->ClearSession(); //内部会关闭上一个账号的本地库
@@ -527,6 +599,10 @@ void SessionService::finishLogout()
 // 主动结束会话：停心跳、停超时、断开连接
 void SessionService::closeSession()
 {
+    _history_timeout.stop();
+    _history_active = {};
+    _history_queue.clear();
+    emit historySyncChanged();
     _want_connection = false;
     _reconnecting = false;
     _reconnect_attempt = 0;
@@ -606,7 +682,10 @@ void SessionService::onChatLoggedIn(const QJsonObject &data)
     auto *mgr = UserMgr::GetInstance().get();
     //之后每行日志都带 uid，支持同学不必再按登录时间对账
     Log::SetUser(_pending.Uid);
-    _history_pages = 0;
+    _history_timeout.stop();
+    _history_active = {};
+    _history_queue.clear();
+    emit historySyncChanged();
     //重连时 2002 会重新下发完整快照：分页状态与"本次出现过的群"必须重新统计，
     //否则上一次登录的 _seen_threads 会把已解散的群误判成还在
     _seen_threads.clear();
@@ -617,7 +696,11 @@ void SessionService::onChatLoggedIn(const QJsonObject &data)
     self_info->_desc = data["desc"].toString(); //个性签名只在资料页展示，单独补上
     mgr->SetUserInfo(self_info);
     mgr->AppendApplyList(data["apply_list"].toArray());
-    mgr->AppendFriendList(data["friend_list"].toArray());
+    _friend_snapshot = {};
+    if (data.value("paged_friends").toBool())
+        loadFriendPage(0);
+    else if (data.contains("friend_list"))
+        mgr->AppendFriendList(data["friend_list"].toArray());
     mgr->SetChatThreads(data["thread_list"].toArray());
     //登录响应只带一页会话；先给每个会话拉第一页消息，会话更多时按游标继续
     const auto threads = data["thread_list"].toArray();
@@ -626,16 +709,15 @@ void SessionService::onChatLoggedIn(const QJsonObject &data)
         const qint64 threadId = item.value("thread_id").toVariant().toLongLong();
         if (threadId > 0)
             _seen_threads.insert(threadId);
-        requestMessages(threadId, LocalStore::GetInstance()->SyncCursor(threadId));
-        if (item.value("thread_type").toInt(1) == static_cast<int>(ChatThreadKind::Group))
-            GroupService::GetInstance()->RequestGroupInfo(threadId);
+        syncHistory(threadId);
+
     }
     if (data.value("thread_more").toBool() && !threads.isEmpty()) {
         const auto last = threads.last().toObject();
         loadMoreThreads(last.value("thread_id").toVariant().toLongLong(),
             last.value("time").toVariant().toLongLong());
     }
-    else
+    else if (data.value("threads_ok").toBool(data.contains("thread_list")))
         finishThreadList();
     _connecting = false;
     _timeout.stop();
@@ -650,18 +732,35 @@ void SessionService::onChatLoggedIn(const QJsonObject &data)
     if (was_reconnecting)
         emit reconnected();
     ChatService::GetInstance()->MarkSessionRead(mgr->ActiveThread());
+    sendNextHistoryPage();
     emit sessionReady();
 }
 
-// 统一构造消息拉取帧：thread_id 无效时直接丢弃，避免服务端按 0 查库
-void SessionService::requestMessages(qint64 threadId, qint64 lastMessageId)
+void SessionService::syncHistory(qint64 threadId)
 {
-    if (threadId <= 0)
+    if (threadId <= 0 || _history_active.thread == threadId
+        || std::any_of(_history_queue.cbegin(), _history_queue.cend(),
+                       [threadId](const HistoryPage &page) { return page.thread == threadId; }))
         return;
-    QJsonObject request{{"fromuid", UserMgr::GetInstance()->GetUid()},
-                        {"thread_id", threadId}, {"message_id", lastMessageId}};
+    auto store = LocalStore::GetInstance();
+    _history_queue.enqueue({threadId, store->SyncCursor(threadId), false});
+    if (store->IsOpen())
+        _history_queue.enqueue({threadId, store->SyncCursor(threadId, true), true});
+    sendNextHistoryPage();
+    emit historySyncChanged();
+}
+
+void SessionService::sendNextHistoryPage()
+{
+    if (!_ready || _history_active.thread > 0 || _history_queue.isEmpty())
+        return;
+    _history_active = _history_queue.dequeue();
+    const QJsonObject frame{{"fromuid", UserMgr::GetInstance()->GetUid()},
+        {"thread_id", _history_active.thread}, {"message_id", _history_active.cursor},
+        {"changes", _history_active.changes}};
+    _history_timeout.start(12000);
     emit TcpMgr::GetInstance()->sig_send_data(ReqId::ID_LOAD_CHAT_MSG_REQ,
-        QJsonDocument(request).toJson(QJsonDocument::Compact));
+        QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }
 
 // 会话列表翻页：服务端按 (活跃时间, thread_id) 倒序，旧服务的 thread_id 游标仍兼容
@@ -764,7 +863,11 @@ void SessionService::startReconnectAttempt()
         return;
     }
 
-    _pending = _current;
+    AuthService::GetInstance()->resumeChat(_current);
+}
+
+void SessionService::connectPendingRoute()
+{
     _connecting = true;
     _timeout.start();
     TcpMgr::GetInstance()->ConnectToServer(_pending);
@@ -776,4 +879,12 @@ void SessionService::failAndReset(const QString &msg, int code)
 {
     closeSession();
     emit connectFailed(msg, code);
+}
+
+void SessionService::loadFriendPage(int after)
+{
+    _friend_cursor = after;
+    const QJsonObject frame{{"after_uid", after}};
+    emit TcpMgr::GetInstance()->sig_send_data(ReqId::ID_LIST_FRIENDS_REQ,
+        QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }

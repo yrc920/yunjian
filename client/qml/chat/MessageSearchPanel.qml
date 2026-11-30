@@ -19,6 +19,7 @@ FocusScope {
     property bool currentOnly: true
     readonly property string query: input.text.trim()
     readonly property int resultCount: controller ? controller.messageSearchCount : 0
+    readonly property bool historySyncing: controller ? controller.historySyncing : false
     signal closeRequested()
 
     onOpenChanged: {
@@ -44,6 +45,8 @@ FocusScope {
         }
         controller.searchMessages(query, currentOnly)
     }
+
+    onHistorySyncingChanged: if (open && !historySyncing && query.length > 0) runSearch()
 
     function chooseScope(only) {
         if (currentOnly === only)
@@ -185,7 +188,8 @@ FocusScope {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: root.query.length > 0 ? root.resultCount + " 条结果" : "仅搜索本机已同步文本"
+                text: root.historySyncing ? "正在同步，结果可能不完整"
+                    : (root.query.length > 0 ? root.resultCount + " 条结果" : "搜索本机已同步的消息")
                 font.pixelSize: Theme.fontCaption
                 color: Theme.textHint
             }
@@ -213,7 +217,7 @@ FocusScope {
         Text {
             anchors.centerIn: resultList
             visible: root.query.length > 0 && root.resultCount === 0
-            text: "没有找到相关消息"
+            text: root.historySyncing ? "正在同步聊天记录…" : "本机记录中没有找到相关消息"
             font.pixelSize: Theme.fontSmall
             color: Theme.textHint
         }

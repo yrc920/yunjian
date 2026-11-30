@@ -6,6 +6,9 @@
 #include "util/Singleton.h"
 #include <thread>
 #include <memory>
+#include <functional>
+#include <utility>
+#include <vector>
 #include <queue>
 #include <mutex>
 #include <condition_variable>
@@ -31,6 +34,9 @@ public:
 	//db_error 区分"数据库不可用"与"密码错误"，前者不能计入登录失败次数
 	bool CheckPwd(const std::string& email, const std::string& pwd, UserInfo& userInfo,
 		bool& db_error);
+	int CloseAccount(int uid, const std::string& password,
+		std::vector<std::pair<long long, std::string>>& owned_groups,
+		const std::function<bool(const std::string&)>& revoke);
 	~MysqlDao();
 
 private:

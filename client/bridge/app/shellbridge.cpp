@@ -2,6 +2,8 @@
 
 #include <QCoreApplication>
 #include <QDebug>
+#include <QDir>
+#include "authservice.h"
 #include <QGuiApplication>
 #include <QSet>
 
@@ -65,7 +67,16 @@ ShellBridge::ShellBridge(QObject *parent) : QObject(parent)
             app->setBadgeNumber(0);
         emit unreadTotalChanged();
     });
+    connect(AuthService::GetInstance().get(), &AuthService::accountClosureFinished,
+            this, [this](int uid, int error, const QVariantList &) {
+        if (error == 0)
+            finishAccountClosure(uid);
+    });
     connect(tcp, &TcpMgr::sig_notify_offline, this, [this](int reason) {
+        if (reason == 4) {
+            finishAccountClosure(UserMgr::GetInstance()->GetUid());
+            return;
+        }
         // 被顶号时只提示、不自动重连：旧凭证再登录会把新会话顶回去，形成互踢
         setReconnecting(false);
         QString text;
@@ -154,6 +165,7 @@ void ShellBridge::logout()
 // 关提示、回登录页、结束会话
 void ShellBridge::dismissNotice()
 {
+    _accountClosedNotice = false;
     _notice.clear();
     emit noticeChanged();
     setReconnecting(false);
@@ -161,4 +173,22 @@ void ShellBridge::dismissNotice()
     // 先离开聊天页：关连接会再发一次 sig_connection_closed，此时已不在聊天页，不会重复提示
     go(kLogin);
     SessionService::GetInstance()->closeSession();
+}
+
+void ShellBridge::finishAccountClosure(int uid)
+{
+    auto *manager = UserMgr::GetInstance().get();
+    if (uid <= 0 || manager->GetUid() != uid)
+        return;
+
+    const QString accountDir = UserMgr::AccountRootPath();
+    AutoLoginStore::Clear();
+    go(kLogin);
+    SessionService::GetInstance()->closeSession();
+    manager->ClearSession();
+    if (!accountDir.isEmpty() && !QDir(accountDir).removeRecursively())
+        qWarning() << "Could not clear closed account data for uid" << uid;
+    _accountClosedNotice = true;
+    _notice = tr("此账号已退出，无法再次登录。\n其他成员仍可查看他们的聊天记录。");
+    emit noticeChanged();
 }

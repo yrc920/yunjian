@@ -1,3 +1,4 @@
+#include "database/MessageRevision.h"
 #include "storage/MysqlDao.h"
 #include <algorithm>
 #include <unordered_map>
@@ -78,10 +79,15 @@ int MysqlDao::RecallChatMessage(int uid, long long message_id, ChatMessageInfo& 
 		if (std::time(nullptr) - created_at > RECALL_WINDOW_SECONDS)
 			return ErrorCodes::RecallExpired;
 
-		con->sql(
-			"UPDATE chat_message SET state = 1, content = '', msg_type = 0 "
+		con->startTransaction();
+		const auto revision = message_revision::Advance(*con, row[0].get<int64_t>());
+		auto updated = con->sql(
+			"UPDATE chat_message SET state = 1, content = '', msg_type = 0, change_seq = ? "
 			"WHERE message_id = ? AND state = 0")
-			.bind(static_cast<int64_t>(message_id)).execute();
+			.bind(revision).bind(static_cast<int64_t>(message_id)).execute();
+		con->commit();
+		if (updated.getAffectedItemsCount() == 0)
+			return ErrorCodes::RecallDenied;
 
 		message.message_id = message_id;
 		message.thread_id = row[0].get<int64_t>();
@@ -96,6 +102,8 @@ int MysqlDao::RecallChatMessage(int uid, long long message_id, ChatMessageInfo& 
 		return ErrorCodes::Success;
 	}
 	catch (MysqlError& e) {
+		try { con->rollback(); }
+		catch (...) {}
 		LOG_ERROR << "mysql error recalling message: " << e.what();
 		return ErrorCodes::RPCFailed;
 	}
@@ -187,31 +195,44 @@ long long MysqlDao::ArchiveChatMessages(int retention_days, int batch_size)
 		return -1;
 	long long total = 0;
 	try {
-		for (;;) {
+		const auto date = con->sql("SELECT CAST(DATE_SUB(NOW(), INTERVAL ? DAY) AS CHAR)")
+			.bind(retention_days).execute().fetchOne()[0].get<std::string>();
+		for (int batch = 0; batch < 20; ++batch) {
 			con->startTransaction();
-
-			//先搬后删，两步用同一个截止时间与排序，批边界稳定；
-			//INSERT IGNORE 让重复归档（另一实例先搬过）变成无操作
-			con->sql(
-				"INSERT IGNORE INTO chat_message_archive "
+			auto records = con->sql("SELECT message_id FROM chat_message "
+				"WHERE created_at < ? ORDER BY message_id LIMIT ? FOR UPDATE")
+				.bind(date).bind(batch_size).execute();
+			std::vector<long long> ids;
+			std::string placeholders;
+			for (auto row = records.fetchOne(); !row.isNull(); row = records.fetchOne()) {
+				ids.push_back(row[0].get<int64_t>());
+				if (!placeholders.empty())
+					placeholders += ',';
+				placeholders += '?';
+			}
+			if (ids.empty()) {
+				con->commit();
+				break;
+			}
+			const auto filter = " WHERE message_id IN (" + placeholders + ")";
+			auto insert = con->sql(
+				"INSERT INTO chat_message_archive "
 				"(message_id, thread_id, sender_id, recv_id, client_msg_id, content, "
 				"msg_type, state, upload_state, mentions, created_at) "
 				"SELECT message_id, thread_id, sender_id, recv_id, client_msg_id, content, "
-				"msg_type, state, upload_state, mentions, created_at FROM chat_message "
-				"WHERE created_at < DATE_SUB(NOW(), INTERVAL ? DAY) "
-				"ORDER BY message_id LIMIT ?")
-				.bind(retention_days).bind(batch_size).execute();
-
-			auto removed = con->sql(
-				"DELETE FROM chat_message WHERE created_at < DATE_SUB(NOW(), INTERVAL ? DAY) "
-				"ORDER BY message_id LIMIT ?")
-				.bind(retention_days).bind(batch_size).execute()
-				.getAffectedItemsCount();
-
+				"msg_type, state, upload_state, mentions, created_at FROM chat_message" + filter
+				+ " ON DUPLICATE KEY UPDATE message_id = chat_message_archive.message_id");
+			auto remove = con->sql("DELETE FROM chat_message" + filter);
+			for (auto id : ids) {
+				insert.bind(id);
+				remove.bind(id);
+			}
+			insert.execute();
+			const auto removed = remove.execute().getAffectedItemsCount();
 			con->commit();
 			total += static_cast<long long>(removed);
-			if (static_cast<int>(removed) < batch_size)
-				break; //最后一批不满，说明已没有更早的消息
+			if (ids.size() < static_cast<std::size_t>(batch_size))
+				break;
 		}
 		return total;
 	}
@@ -249,7 +270,9 @@ bool MysqlDao::GetChatThreads(int uid, long long last_thread_id, int limit,
 			"(c.thread_type = 2 AND EXISTS (SELECT 1 FROM chat_message m2 "
 			"   WHERE m2.thread_id = c.thread_id AND m2.message_id > cm.last_read_message_id "
 			"   AND m2.sender_id <> ? AND FIND_IN_SET(?, m2.mentions))), c.icon, c.icon_owner, "
-			"peer.last_read_message_id "
+			"peer.last_read_message_id, (SELECT MIN(um.message_id) FROM chat_message um "
+			"WHERE um.thread_id = c.thread_id AND um.message_id > cm.last_read_message_id "
+			"AND um.sender_id <> cm.uid AND um.upload_state = 1) "
 			"FROM conversation c "
 			"JOIN conversation_member cm ON cm.thread_id = c.thread_id AND cm.uid = ? "
 			"LEFT JOIN conversation_member peer ON c.thread_type = 1 "
@@ -291,6 +314,7 @@ bool MysqlDao::GetChatThreads(int uid, long long last_thread_id, int limit,
 					info.group_icon = row[17].isNull() ? "" : row[17].get<std::string>();
 					info.group_icon_owner = row[18].isNull() ? 0 : row[18].get<int>();
 				}
+				info.first_unread_id = row[20].isNull() ? 0 : row[20].get<int64_t>();
 				info.unread = row[15].isNull() ? 0 : row[15].get<int>();
 				info.at_me = !row[16].isNull() && row[16].get<int>() != 0;
 				threads.push_back(std::move(info));
@@ -336,7 +360,7 @@ bool MysqlDao::GetChatThreads(int uid, long long last_thread_id, int limit,
 }
 
 bool MysqlDao::GetChatMessages(int uid, long long thread_id, long long last_message_id, int limit,
-	std::vector<ChatMessageInfo>& messages, bool& has_more)
+	std::vector<ChatMessageInfo>& messages, bool& has_more, bool changes)
 {
 	messages.clear();
 	has_more = false;
@@ -353,16 +377,18 @@ bool MysqlDao::GetChatMessages(int uid, long long thread_id, long long last_mess
 			return false;
 
 		//单聊带出对端的已读游标，客户端据此把单勾改成双勾；群聊不逐条回执
-		auto res = con->sql(
+		auto res = con->sql(std::string(
 			"SELECT m.message_id, m.sender_id, m.recv_id, m.client_msg_id, m.content, "
 			"UNIX_TIMESTAMP(m.created_at), m.msg_type, m.state, m.upload_state, m.mentions, "
-			"(peer.last_read_message_id >= m.message_id) "
+			"(peer.last_read_message_id >= m.message_id), m.change_seq "
 			"FROM chat_message m "
 			"JOIN conversation c ON c.thread_id = m.thread_id "
 			"LEFT JOIN conversation_member peer ON peer.thread_id = m.thread_id "
 			"  AND peer.uid <> ? AND c.thread_type = 1 "
-			"WHERE m.thread_id = ? AND m.message_id > ? "
-			"ORDER BY m.message_id ASC LIMIT ?")
+			"WHERE m.thread_id = ? AND m.created_at >= DATE_SUB(NOW(), INTERVAL 365 DAY) "
+			) +
+			(changes ? "AND m.change_seq > ? ORDER BY m.change_seq ASC LIMIT ?"
+			         : "AND m.message_id > ? ORDER BY m.message_id ASC LIMIT ?"))
 			.bind(uid).bind(thread_id).bind(static_cast<int64_t>(last_message_id))
 			.bind(limit + 1).execute();
 		auto row = res.fetchOne();
@@ -384,6 +410,7 @@ bool MysqlDao::GetChatMessages(int uid, long long thread_id, long long last_mess
 			info.status = row[8].get<int>();
 			info.mentions = row[9].get<std::string>();
 			info.is_read = row[10].get<int>() != 0;
+			info.change_seq = row[11].get<int64_t>();
 			messages.push_back(std::move(info));
 			row = res.fetchOne();
 		}
@@ -421,6 +448,7 @@ bool MysqlDao::SaveChatMessages(int sender_id, int recv_id, long long thread_id,
 	if (!con)
 		return false;
 	try {
+		con->startTransaction();
 		//一次查询同时确认两件事：会话属于这两个人、双向好友关系都还在。
 		//原实现先查好友、再查归属，要借两次连接、多两次往返
 		const int low = std::min(sender_id, recv_id);
@@ -430,15 +458,16 @@ bool MysqlDao::SaveChatMessages(int sender_id, int recv_id, long long thread_id,
 			"JOIN conversation c ON c.thread_id = cm.thread_id "
 			"WHERE cm.thread_id = ? AND cm.uid = ? AND c.thread_type = 1 "
 			"AND EXISTS (SELECT 1 FROM friend f1 WHERE f1.self_id = ? AND f1.friend_id = ?) "
-			"AND EXISTS (SELECT 1 FROM friend f2 WHERE f2.self_id = ? AND f2.friend_id = ?)")
+			"AND EXISTS (SELECT 1 FROM friend f2 WHERE f2.self_id = ? AND f2.friend_id = ?) FOR UPDATE OF c")
 			.bind(thread_id).bind(sender_id).bind(low).bind(high)
 			.bind(high).bind(low)
 			.execute().fetchOne();
-		if (member.isNull())
+		if (member.isNull()) {
+			con->rollback();
 			return false;
+		}
 
 		//整批消息一个事务：要么全部拿到 message_id, 要么一条都不落库
-		con->startTransaction();
 
 		//一条语句写入整批；同一条重发时保留库里原来的 message_id
 		std::string insert_sql =
@@ -458,7 +487,7 @@ bool MysqlDao::SaveChatMessages(int sender_id, int recv_id, long long thread_id,
 		//批量插入不能用 LAST_INSERT_ID 推断 id（自增只保证单条语句内连续），
 		//按客户端消息ID一次取回 message_id 与落库时间；重发时拿到的也是原值
 		std::string select_sql =
-			"SELECT client_msg_id, message_id, UNIX_TIMESTAMP(created_at) FROM chat_message "
+			"SELECT client_msg_id, message_id, UNIX_TIMESTAMP(created_at), content, msg_type, state FROM chat_message "
 			"WHERE thread_id = ? AND sender_id = ? AND client_msg_id IN (";
 		for (std::size_t i = 0; i < contents.size(); ++i) {
 			if (i > 0) select_sql += ',';
@@ -471,12 +500,20 @@ bool MysqlDao::SaveChatMessages(int sender_id, int recv_id, long long thread_id,
 			select.bind(item.client_msg_id);
 		auto res = select.execute();
 
-		std::unordered_map<std::string, std::pair<long long, long long>> saved;
+		std::unordered_map<std::string, ChatMessageInfo> saved;
 		auto row = res.fetchOne();
 		while (!row.isNull()) {
-			saved.emplace(row[0].get<std::string>(),
-				std::make_pair(row[1].get<int64_t>(),
-					row[2].isNull() ? 0 : row[2].get<int64_t>()));
+			const auto client_id = row[0].get<std::string>();
+			auto& info = saved[client_id];
+			info.thread_id = thread_id;
+			info.sender_id = sender_id;
+			info.recv_id = recv_id;
+			info.client_msg_id = client_id;
+			info.message_id = row[1].get<int64_t>();
+			info.created_at = row[2].isNull() ? 0 : row[2].get<int64_t>();
+			info.content = row[3].get<std::string>();
+			info.msg_type = row[4].get<int>();
+			info.recalled = row[5].get<int>() != 0;
 			row = res.fetchOne();
 		}
 		for (const auto& item : contents) {
@@ -485,23 +522,12 @@ bool MysqlDao::SaveChatMessages(int sender_id, int recv_id, long long thread_id,
 				con->rollback();
 				return false;
 			}
-			ChatMessageInfo info;
-			info.message_id = iter->second.first;
-			info.thread_id = thread_id;
-			info.sender_id = sender_id;
-			info.recv_id = recv_id;
-			info.client_msg_id = item.client_msg_id;
-			info.content = item.content;
-			info.msg_type = item.msg_type;
-			info.created_at = iter->second.second;
-			messages.push_back(std::move(info));
+			messages.push_back(iter->second);
 		}
 
 		con->commit();
 
-		//会话的最后消息只影响列表排序，放在事务外：不让同一会话的发送者在会话行上排队，
-		//也避免"插入消息 + 更新会话行"的锁顺序在并发发送时形成死锁。
-		//只有更新的消息才覆盖，乱序提交不会把游标退回去
+		//会话行锁保证同一会话按消息编号提交。提交后按最大编号更新列表排序。
 		long long newest_id = 0;
 		long long newest_time = 0;
 		for (const auto& message : messages) {
@@ -547,6 +573,7 @@ bool MysqlDao::SaveResourceMessage(int sender_id, int recv_id, long long thread_
 	if (!con)
 		return false;
 	try {
+		con->startTransaction();
 		//与文本消息一样，一次查询同时校验会话归属与双向好友关系
 		const int low = std::min(sender_id, recv_id);
 		const int high = std::max(sender_id, recv_id);
@@ -555,14 +582,15 @@ bool MysqlDao::SaveResourceMessage(int sender_id, int recv_id, long long thread_
 			"JOIN conversation c ON c.thread_id = cm.thread_id "
 			"WHERE cm.thread_id = ? AND cm.uid = ? AND c.thread_type = 1 "
 			"AND EXISTS (SELECT 1 FROM friend f1 WHERE f1.self_id = ? AND f1.friend_id = ?) "
-			"AND EXISTS (SELECT 1 FROM friend f2 WHERE f2.self_id = ? AND f2.friend_id = ?)")
+			"AND EXISTS (SELECT 1 FROM friend f2 WHERE f2.self_id = ? AND f2.friend_id = ?) FOR UPDATE OF c")
 			.bind(thread_id).bind(sender_id).bind(low).bind(high)
 			.bind(high).bind(low)
 			.execute().fetchOne();
-		if (member.isNull())
+		if (member.isNull()) {
+			con->rollback();
 			return false;
+		}
 
-		con->startTransaction();
 		//upload_state=0 表示资源还没上传完成, 由后续资源回调改成已就绪；
 		//content 对图片是资源名, 对视频/文件是文件名、大小、资源名与预览资源的 JSON
 		con->sql(
@@ -650,16 +678,13 @@ bool MysqlDao::GetChatMessage(long long message_id, ChatMessageInfo& message)
 }
 
 
-bool MysqlDao::UpdateChatMessageStatus(long long message_id, int sender, int upload_state)
+bool MysqlDao::UpdateChatMessageStatus(long long message_id, int sender, const std::string& resource)
 {
 	auto con = pool_->Acquire();
 	if (!con)
 		return false;
 	try {
-		//带上 sender 限定，避免拿别人的 message_id 改状态；重复回调affected rows为0仍按成功
-		con->sql("UPDATE chat_message SET upload_state = ? WHERE message_id = ? AND sender_id = ?")
-			.bind(upload_state).bind(static_cast<int64_t>(message_id)).bind(sender).execute();
-		return true;
+		return message_revision::MarkUploaded(*con, message_id, sender, resource);
 	}
 	catch (MysqlError& e) {
 		LOG_ERROR << "mysql error updating chat message status: " << e.what();

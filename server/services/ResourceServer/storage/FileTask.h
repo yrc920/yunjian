@@ -9,6 +9,7 @@
 #include <json/value.h>
 
 class CSession;
+struct FileInfo;
 
 //异步结果回调：std::function用类型擦除抹掉逻辑层lambda的具体类型，
 //文件线程只往result里填error和自己产出的字段，回包字段与业务状态由逻辑层补齐
@@ -27,6 +28,7 @@ struct FileTask {
 		_last(last), _data(std::move(data)), _avatar(avatar), _callback(std::move(callback)) {}
 
 	std::shared_ptr<CSession> _session; //回包时保持会话存活
+	std::shared_ptr<FileInfo> _progress;
 	int _uid;
 	std::string _path; //已拼好的绝对/相对存储路径
 	std::string _name;

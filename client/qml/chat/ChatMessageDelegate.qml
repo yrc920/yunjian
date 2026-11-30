@@ -5,7 +5,6 @@ Item {
     id: messageRow
     required property var model
     property double unreadDividerId: 0
-    property int unreadCount: 0
     property double highlightMessageId: 0
     property bool selecting: false
     property bool selected: false
@@ -66,8 +65,10 @@ Item {
         // 后续新消息不会把它推走
         Item {
             width: parent.width
-            height: messageRow.showDivider ? 34 : 0
-            visible: messageRow.showDivider
+            height: opacity * 34
+            opacity: messageRow.showDivider ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: 140 } }
 
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
@@ -82,12 +83,12 @@ Item {
                 radius: 10
                 color: Theme.panelBg
                 border.width: 1
-                border.color: Theme.accent
+                border.color: Theme.line
                 Text {
                     id: dividerLabel
                     anchors.centerIn: parent
-                    text: "以下 " + messageRow.unreadCount + " 条未读"
-                    color: Theme.accent
+                    text: "上次读到这里"
+                    color: Theme.textSecondary
                     font.pixelSize: Theme.fontCaption
                 }
             }

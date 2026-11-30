@@ -1,62 +1,85 @@
 #!/bin/bash
-# 初始化 MySQL：设置 root 口令、建库 yunjian，库为空时导入 backup/yunjian.sql
-set -uo pipefail
+set -euo pipefail
 
 MYSQL_DATA=/var/lib/mysql
-ROOT_PWD=123456
 SQL_FILE=/workspace/backup/yunjian.sql
+: "${MYSQL_ROOT_PASSWORD:?配置 MySQL 管理员密码}"
+: "${MYSQL_APP_PASSWORD:?配置 MySQL 应用密码}"
 
-wait_ready() {
-    for _ in $(seq 1 90); do
-        mysqladmin ping >/dev/null 2>&1 && return 0
-        sleep 1
-    done
-    return 1
+mysql_root() {
+    MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot "$@"
 }
 
-# 数据目录为空说明是第一次启动
-if [ -z "$(ls -A "${MYSQL_DATA}" 2>/dev/null)" ]; then
-    echo "[mysql] 首次启动，初始化数据目录"
-    chown -R mysql:mysql "${MYSQL_DATA}"
-    mysqld --initialize-insecure --user=mysql --datadir="${MYSQL_DATA}"
+sql_string() {
+    local value=$1
+    value=${value//\\/\\\\}
+    value=${value//\'/\'\'}
+    printf "'%s'" "$value"
+}
+
+if [ ! -d "$MYSQL_DATA/mysql" ]; then
+    chown -R mysql:mysql "$MYSQL_DATA"
+    mysqld --initialize-insecure --user=mysql --datadir="$MYSQL_DATA"
 fi
 
-mkdir -p /var/run/mysqld && chown mysql:mysql /var/run/mysqld
-mysqladmin ping >/dev/null 2>&1 \
-  || mysqld --user=mysql --datadir="${MYSQL_DATA}" --daemonize
+mkdir -p /var/run/mysqld
+chown mysql:mysql /var/run/mysqld
+mysqladmin ping >/dev/null 2>&1 || mysqld --user=mysql --datadir="$MYSQL_DATA" --daemonize
 
-if ! wait_ready; then
-    echo "[mysql] 错误：mysqld 未能启动"
-    tail -n 40 /var/log/mysql/error.log 2>/dev/null
+ready=0
+for _ in $(seq 1 90); do
+    if mysqladmin ping >/dev/null 2>&1; then ready=1; break; fi
+    sleep 1
+done
+if [ "$ready" = 0 ]; then
+    echo "[mysql] MySQL 未能启动" >&2
     exit 1
 fi
-echo "[mysql] mysqld 已就绪"
 
-# 首次启动时 root 尚无口令，先补上口令
 if mysql -uroot -e 'SELECT 1' >/dev/null 2>&1; then
-    mysql -uroot <<'SQL'
-ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '123456';
-SQL
+    mysql -uroot -e "ALTER USER 'root'@'localhost' IDENTIFIED BY $(sql_string "$MYSQL_ROOT_PASSWORD")"
 fi
 
-# 远程账号：经发布端口从容器外连进来时源地址不是 localhost，需要单独授权。
-# 每次启动都执行，幂等。
-mysql -uroot -p"${ROOT_PWD}" <<'SQL'
-CREATE USER IF NOT EXISTS 'root'@'%' IDENTIFIED WITH mysql_native_password BY '123456';
-GRANT ALL PRIVILEGES ON *.* TO 'root'@'%' WITH GRANT OPTION;
+app_password=$(sql_string "$MYSQL_APP_PASSWORD")
+mysql_root <<SQL
 CREATE DATABASE IF NOT EXISTS yunjian DEFAULT CHARACTER SET utf8mb4;
-FLUSH PRIVILEGES;
+CREATE USER IF NOT EXISTS 'yunjian_app'@'localhost' IDENTIFIED BY $app_password;
+ALTER USER 'yunjian_app'@'localhost' IDENTIFIED BY $app_password;
+GRANT SELECT, INSERT, UPDATE, DELETE ON yunjian.* TO 'yunjian_app'@'localhost';
+CREATE USER IF NOT EXISTS 'yunjian_app'@'127.0.0.1' IDENTIFIED BY $app_password;
+ALTER USER 'yunjian_app'@'127.0.0.1' IDENTIFIED BY $app_password;
+GRANT SELECT, INSERT, UPDATE, DELETE ON yunjian.* TO 'yunjian_app'@'127.0.0.1';
 SQL
-if ! mysql -uroot -p"${ROOT_PWD}" -e 'SELECT 1' >/dev/null 2>&1; then
-    echo "[mysql] 错误：root 账号不可用"
-    exit 1
+
+tables=$(mysql_root -NBe "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='yunjian'")
+if [ "$tables" = 0 ]; then
+    if [ "${SEED_DEMO:-0}" = 1 ]; then
+        mysql_root yunjian < "$SQL_FILE"
+    else
+        awk '/^INSERT INTO / { rows=1 } !rows { print } rows && /;[[:space:]]*$/ { rows=0 }' "$SQL_FILE" \
+            | mysql_root yunjian
+    fi
 fi
 
-TABLES=$(mysql -uroot -p"${ROOT_PWD}" -N -B \
-    -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='yunjian'")
-if [ "${TABLES:-0}" = "0" ] && [ -f "${SQL_FILE}" ]; then
-    echo "[mysql] 导入初始数据"
-    mysql -uroot -p"${ROOT_PWD}" yunjian < "${SQL_FILE}"
+column_exists() {
+    [ "$(mysql_root -NBe "SELECT COUNT(*) FROM information_schema.columns
+        WHERE table_schema='yunjian' AND table_name='$1' AND column_name='$2'")" = 1 ]
+}
+if ! column_exists user deleted_at; then
+    mysql_root yunjian -e 'ALTER TABLE user ADD COLUMN deleted_at DATETIME DEFAULT NULL'
 fi
-
-echo "[mysql] 库已就绪，经典协议端口 3306"
+if ! column_exists conversation change_revision; then
+    mysql_root yunjian -e 'ALTER TABLE conversation ADD COLUMN change_revision BIGINT UNSIGNED NOT NULL DEFAULT 0'
+fi
+if ! column_exists chat_message change_seq; then
+    mysql_root yunjian -e 'ALTER TABLE chat_message ADD COLUMN change_seq BIGINT UNSIGNED NOT NULL DEFAULT 0'
+fi
+for spec in 'conversation idx_conversation_owner owner_id,state' 'chat_message idx_chat_changes thread_id,change_seq'; do
+    read -r table index columns <<< "$spec"
+    found=$(mysql_root -NBe "SELECT COUNT(*) FROM information_schema.statistics
+        WHERE table_schema='yunjian' AND table_name='$table' AND index_name='$index'")
+    if [ "$found" = 0 ]; then
+        mysql_root yunjian -e "CREATE INDEX $index ON $table ($columns)"
+    fi
+done
+echo "[mysql] 库与迁移已就绪"

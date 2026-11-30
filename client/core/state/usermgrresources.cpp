@@ -5,6 +5,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QVariantMap>
 #include <QUrl>
 #include <algorithm>
 
@@ -87,18 +89,29 @@ QString UserMgr::PendingImageDir()
     return QDir(account).filePath(QStringLiteral("images/pending"));
 }
 
-//登录时本账号还没有任何草稿，遗留的 pending 文件都是上次退出/崩溃留下的，可以安全清掉
+//只回收没有草稿引用的临时图片。
 void UserMgr::CleanPendingImages()
 {
     const QString dir = PendingImageDir();
-    if (dir.isEmpty())
+    const auto store = LocalStore::GetInstance();
+    if (dir.isEmpty() || !store->IsOpen())
         return;
     QDir pending(dir);
     if (!pending.exists())
         return;
+    QSet<QString> retained;
+    for (const auto &thread : store->LoadThreads()) {
+        if (!thread.draft.startsWith(QLatin1Char('{')))
+            continue;
+        const auto draft = QJsonDocument::fromJson(thread.draft.toUtf8()).toVariant().toMap();
+        const auto images = draft.value("images").toMap();
+        for (const auto &value : images)
+            retained.insert(QDir::cleanPath(value.toMap().value("path").toString()));
+    }
     const auto files = pending.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
     for (const auto &info : files)
-        QFile::remove(info.absoluteFilePath());
+        if (!retained.contains(info.absoluteFilePath()))
+            QFile::remove(info.absoluteFilePath());
 }
 
 void UserMgr::AddUploadFile(std::shared_ptr<UploadFileInfo> info)
@@ -159,7 +172,7 @@ void UserMgr::AddDownloadFile(std::shared_ptr<DownloadFileInfo> info)
     if (!info || info->_name.isEmpty())
         return;
     std::lock_guard<std::recursive_mutex> lock(_mtx);
-    _downloads[info->_name] = std::move(info); //同名资源只下载一次
+    _downloads[info->_request_key.isEmpty() ? info->_name : info->_request_key] = std::move(info); //同名资源只下载一次
 }
 
 std::shared_ptr<DownloadFileInfo> UserMgr::GetDownloadFile(const QString &name)
@@ -340,7 +353,7 @@ void UserMgr::UpsertResourceMessage(const ConversationRef &conv,
 }
 
 //下载进度只更新还没有完成的资源消息，已经显示出来的图片不再回退
-void UserMgr::UpdateResourceDownloadProgress(const QString &resource_name, qint64 current, qint64 total)
+void UserMgr::UpdateResourceDownloadProgress(const QString &resource_name, qint64 current, qint64 total, int owner_uid)
 {
     if (resource_name.isEmpty())
         return;
@@ -350,7 +363,8 @@ void UserMgr::UpdateResourceDownloadProgress(const QString &resource_name, qint6
             return;
         bool changed = false;
         for (const auto &message : thread->_chat_msgs) {
-            if (!message || message->_resource_name != resource_name)
+            if (!message || message->_recalled || message->_resource_name != resource_name
+                || (owner_uid > 0 && message->_from_uid != owner_uid))
                 continue;
             if (message->_transfer_state == ResourceTransferState::Done)
                 continue;
@@ -371,7 +385,7 @@ void UserMgr::UpdateResourceDownloadProgress(const QString &resource_name, qint6
 
 //下载完成：图片把气泡换成缩略图；视频/文件只记录完整资源位置与完成状态
 void UserMgr::FinishResourceDownload(const QString &resource_name, const QString &local_path,
-                                     const QString &display_path, const QSize &pixel_size)
+                                     const QString &display_path, const QSize &pixel_size, int owner_uid)
 {
     if (resource_name.isEmpty())
         return;
@@ -383,7 +397,8 @@ void UserMgr::FinishResourceDownload(const QString &resource_name, const QString
             return;
         bool changed = false;
         for (const auto &message : thread->_chat_msgs) {
-            if (!message || message->_resource_name != resource_name)
+            if (!message || message->_recalled || message->_resource_name != resource_name
+                || (owner_uid > 0 && message->_from_uid != owner_uid))
                 continue;
             if (!local_path.isEmpty())
                 message->_local_path = local_path;
@@ -405,7 +420,7 @@ void UserMgr::FinishResourceDownload(const QString &resource_name, const QString
         if (group) update(group->_chat_thread, 0);
 }
 
-void UserMgr::FailResourceDownload(const QString &resource_name)
+void UserMgr::FailResourceDownload(const QString &resource_name, int owner_uid)
 {
     if (resource_name.isEmpty())
         return;
@@ -415,7 +430,8 @@ void UserMgr::FailResourceDownload(const QString &resource_name)
             return;
         bool changed = false;
         for (const auto &message : thread->_chat_msgs) {
-            if (!message || message->_resource_name != resource_name)
+            if (!message || message->_recalled || message->_resource_name != resource_name
+                || (owner_uid > 0 && message->_from_uid != owner_uid))
                 continue;
             if (message->_transfer_state == ResourceTransferState::Done)
                 continue;
@@ -434,7 +450,7 @@ void UserMgr::FailResourceDownload(const QString &resource_name)
 
 //视频首帧是独立资源：下载完成后只换预览，视频本体仍等用户点击下载
 void UserMgr::SetVideoThumb(const QString &thumb_name, const QString &local_path,
-                            const QSize &pixel_size)
+                            const QSize &pixel_size, int owner_uid)
 {
     if (thumb_name.isEmpty() || local_path.isEmpty())
         return;

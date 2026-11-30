@@ -51,6 +51,7 @@ private slots:
     void followsLatestUntilUserScrollsAway();
     void prependingHistoryKeepsVisibleAnchor();
     void searchResultCanContinueToNewerPages();
+    void unreadBookmarkKeepsHistoryVisible();
     void providePage(bool older);
 
 private:
@@ -188,6 +189,18 @@ void ChatTimelineTest::providePage(bool older)
     // 分页信号同步返回后，列表立即校正锚点。
     messages->insert(older ? 0 : messages->rowCount(), older ? 0 : 500, 20);
     timeline->setProperty(older ? "hasOlder" : "hasNewer", false);
+}
+
+void ChatTimelineTest::unreadBookmarkKeepsHistoryVisible()
+{
+    QVERIFY(QMetaObject::invokeMethod(timeline, "openAtBookmark", Q_ARG(QVariant, QVariant(35))));
+    QTRY_COMPARE(timeline->property("requestedPosition").toInt(), -1);
+    QTRY_VERIFY(rowAt(35));
+    QVERIFY(!timeline->property("readingLatest").toBool());
+
+    QVERIFY(QMetaObject::invokeMethod(timeline, "openAtBookmark", Q_ARG(QVariant, QVariant(79))));
+    QTRY_VERIFY(timeline->property("readingLatest").toBool());
+    QTRY_VERIFY(atHistoryEnd());
 }
 
 QTEST_MAIN(ChatTimelineTest)

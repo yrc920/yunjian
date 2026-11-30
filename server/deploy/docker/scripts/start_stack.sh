@@ -3,7 +3,7 @@
 # 服务按当前工作目录读取 config.ini，因此每个服务必须进入自己的目录启动。
 # config.ini 由 config-templates 下的模板渲染：模板里的 __XXX__ 占位符
 # 替换为同名环境变量（__PUBLIC_HOST__、__EMAIL_PASS__ 等）。
-set -uo pipefail
+set -euo pipefail
 
 export PUBLIC_HOST="${PUBLIC_HOST:-127.0.0.1}"
 export GATE_PORT="${GATE_PORT:-8080}"
@@ -12,12 +12,16 @@ export EMAIL_PORT="${EMAIL_PORT:-465}"
 export EMAIL_USER="${EMAIL_USER:-}"
 export EMAIL_PASS="${EMAIL_PASS:-}"
 export EMAIL_FROM="${EMAIL_FROM:-${EMAIL_USER}}"
+export DOWNLOAD_KIBPS="${DOWNLOAD_KIBPS:-220}"
 
 # 证书两个文件都挂进来才启用 HTTPS；只挂了一个就当没配，免得网关直接起不来
 CERT_DIR=/etc/yunjian/certs
 if [ -f "${CERT_DIR}/fullchain.pem" ] && [ -f "${CERT_DIR}/privkey.pem" ]; then
     export TLS_CERT="${CERT_DIR}/fullchain.pem"
     export TLS_KEY="${CERT_DIR}/privkey.pem"
+elif [ "${TLS_REQUIRED:-1}" = 1 ]; then
+    echo "[start] 缺少证书或私钥" >&2
+    exit 1
 else
     export TLS_CERT=""
     export TLS_KEY=""
@@ -29,9 +33,9 @@ LOG=/var/log/yunjian
 
 render() {
     local tpl="$1" out="$2" var val key
-    cp "$tpl" "$out"
-    for var in PUBLIC_HOST GATE_PORT TLS_CERT TLS_KEY \
-               EMAIL_HOST EMAIL_PORT EMAIL_USER EMAIL_PASS EMAIL_FROM; do
+    install -m 600 "$tpl" "$out"
+    for var in PUBLIC_HOST GATE_PORT TLS_CERT TLS_KEY DOWNLOAD_KIBPS \
+               EMAIL_HOST EMAIL_PORT EMAIL_USER EMAIL_PASS EMAIL_FROM MYSQL_APP_PASSWORD REDIS_PASSWORD; do
         key="__${var}__"
         val="${!var:-}"
         # 转义口令里的特殊字符，避免破坏 sed 的替换表达式
@@ -66,21 +70,27 @@ else
 fi
 
 echo "[start] 等待 Redis (6380)"
-wait_port 6380 || echo "[start] 警告：Redis 未就绪，服务可能连不上"
+wait_port 6380 || exit 1
 echo "[start] 等待 MySQL (3306)"
-wait_port 3306 || echo "[start] 警告：MySQL 未就绪，服务可能连不上"
+wait_port 3306 || exit 1
 
 start_service() {
     local dir="$1" exe="$2" tpl="$3"
     if [ ! -x "${BIN}/${dir}/${exe}" ]; then
-        echo "[start] 跳过 ${dir}：${BIN}/${dir}/${exe} 不存在"
-        return 0
+        echo "[start] 缺少程序 $dir/$exe" >&2
+        return 1
     fi
     render "${TPL}/${tpl}" "${BIN}/${dir}/config.ini"
     ( cd "${BIN}/${dir}" && exec "./${exe}" ) >> "${LOG}/${dir}.log" 2>&1 &
-    echo "[start] ${dir} 已启动（对外地址 ${PUBLIC_HOST}）"
+    local pid=$!
+    pids+=("$pid")
     sleep 1
+    kill -0 "$pid"
 }
+
+pids=()
+trap 'if (("${#pids[@]}")); then kill "${pids[@]}" 2>/dev/null || true; fi' EXIT
+trap 'exit 0' TERM INT
 
 start_service StatusServer  StatusServer  StatusServer/config.ini.example
 start_service VerifyServer  VerifyServer  VerifyServer/config.ini.example
@@ -93,4 +103,5 @@ echo "[start] 监听端口："
 ss -lntp 2>/dev/null | grep -E ":${GATE_PORT}|8090|8091|9090|50051|50052|50055|50056" || true
 echo "[start] 服务日志：${LOG}"
 
-wait
+wait -n
+exit 1

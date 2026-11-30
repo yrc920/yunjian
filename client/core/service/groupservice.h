@@ -26,6 +26,7 @@ public:
     void SetAdmin(qint64 thread_id, int target, bool admin);
     void LeaveGroup(qint64 thread_id);
     void DismissGroup(qint64 thread_id);
+    void TransferOwner(qint64 thread_id, int target);
 
 signals:
     void createFinished(bool ok, qint64 threadId, const QString &message);

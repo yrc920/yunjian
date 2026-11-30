@@ -380,7 +380,7 @@ bool MysqlDao::GetFriendIds(int uid, std::vector<int>& friend_ids)
 	}
 }
 
-bool MysqlDao::GetFriendList(int self_id, std::vector<std::shared_ptr<UserInfo> >& user_info_list)
+bool MysqlDao::GetFriendList(int self_id, std::vector<std::shared_ptr<UserInfo> >& user_info_list, int after_uid, int limit)
 {
 	auto con = pool_->Acquire();
 	if (!con)
@@ -393,8 +393,8 @@ bool MysqlDao::GetFriendList(int self_id, std::vector<std::shared_ptr<UserInfo> 
 		auto res = con->sql(
 			"SELECT f.friend_id, f.`back`, f.tags, u.name, u.nick, u.icon, u.sex, u.`desc` "
 			"FROM friend f JOIN user u ON u.uid = f.friend_id "
-			"WHERE f.self_id = ? ORDER BY f.friend_id")
-			.bind(self_id).execute();
+			"WHERE f.self_id = ? AND f.friend_id > ? AND u.deleted_at IS NULL ORDER BY f.friend_id LIMIT ?")
+			.bind(self_id).bind(after_uid).bind(limit).execute();
 
 		auto row = res.fetchOne();
 		//遍历结果集

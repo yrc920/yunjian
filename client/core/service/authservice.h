@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QVariantList>
 #include "global.h"
 #include "singleton.h"
 
@@ -30,7 +31,12 @@ public:
     void resetPassword(const QString &user, const QString &email, const QString &password,
                        const QString &code);
 
+    void resumeChat(const ServerInfo &info);
+    void closeAccount(int uid, const QString &token, const QString &password);
+
 signals:
+    void routeResumed(const QJsonObject &route, int error);
+    void accountClosureFinished(int uid, int error, const QVariantList &groups);
     void loginSucceeded(const ServerInfo &info, const QString &email);
     void loginFailed(const QString &message);
 

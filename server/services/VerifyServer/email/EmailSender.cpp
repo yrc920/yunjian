@@ -1,7 +1,7 @@
 #include "email/EmailSender.h"
 #include "config/ConfigMgr.h"
 
-#include <Poco/Net/AcceptCertificateHandler.h>
+#include <Poco/Net/RejectCertificateHandler.h>
 #include <Poco/Net/Context.h>
 #include <Poco/Net/MailMessage.h>
 #include <Poco/Net/MailRecipient.h>
@@ -48,11 +48,10 @@ void EmailSender::InitSSL()
 	//POCO 使用 OpenSSL 前必须先初始化 NetSSL 库
 	Poco::Net::initializeSSL();
 
-	//服务端证书校验失败时走 AcceptCertificateHandler（配合 VERIFY_RELAXED：
-	//会校验证书链与主机名，但允许出现校验问题时不中断，由 handler 决定是否接受）
+	//证书链校验失败时终止邮件发送。
 	Poco::Net::SSLManager::instance().initializeClient(
 		nullptr,
-		new Poco::Net::AcceptCertificateHandler(false),
+		new Poco::Net::RejectCertificateHandler(false),
 		nullptr);
 }
 
@@ -83,11 +82,12 @@ bool EmailSender::Send(const std::string& to, const std::string& subject, const 
 		Poco::Net::Context::Ptr pContext = new Poco::Net::Context(
 			Poco::Net::Context::TLS_CLIENT_USE,
 			ca_location,
-			Poco::Net::Context::VERIFY_RELAXED,
+			Poco::Net::Context::VERIFY_STRICT,
 			9,
 			ca_location.empty(),
 			"ALL:!ADH:!LOW:!EXP:!MD5:@STRENGTH");
 
+		pContext->enableExtendedCertificateVerification(true);
 		Poco::Net::SocketAddress addr(host, static_cast<Poco::UInt16>(atoi(port_str.c_str())));
 		//465 端口是"连接即 TLS"的隐式 SSL：构造连接时完成握手，hostName 用于证书主机名校验
 		Poco::Net::SecureStreamSocket socket(addr, host, pContext);

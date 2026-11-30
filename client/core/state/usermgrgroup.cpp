@@ -141,6 +141,7 @@ void UserMgr::UpsertGroupThread(const QJsonObject &item)
     group->_last_time = item.value("time").toVariant().toLongLong();
     group->_chat_thread->_thread_id = thread_id;
 
+    group->_chat_thread->_first_unread_id = item.value("first_unread_id").toInteger();
     const int unread = item.value("unread").toInt(0);
     if (unread > 0)
         _unread[thread_id] = unread;

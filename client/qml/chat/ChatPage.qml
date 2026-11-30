@@ -100,8 +100,29 @@ Item {
         closeMentionPicker()
         root.emojiOpen = false //换会话时收起面板，避免停在新会话上
         root.highlightMessageId = 0
-        messageList.resetPosition()
+        Qt.callLater(root.positionOnEntry)
     }
+    function positionOnEntry() {
+        if (!bridge || root.highlightMessageId > 0 || bridge.scrollToMessageId > 0 || !root.visible)
+            return
+        const row = bridge.entryDividerId > 0 ? bridge.messageRow(bridge.entryDividerId) : -1
+        waitingForBookmark = row < 0 && bridge.entryDividerId > 0 && bridge.historySyncing
+        if (waitingForBookmark) {
+            messageList.following = false
+            return
+        }
+        messageList.openAtBookmark(row)
+    }
+    property bool waitingForBookmark: false
+
+    Timer {
+        interval: 1000
+        running: root.visible && root.bridge && root.bridge.entryDividerId > 0
+            && messageList.readingLatest && !messageList.moving
+            && root.Window.window && root.Window.window.active
+        onTriggered: root.bridge.clearEntryDivider()
+    }
+
     function syncDraft() {
         if (bridge)
             composerBridge.switchConversation(input.textDocument, bridge.currentThreadId, bridge.currentUid)
@@ -168,8 +189,14 @@ Item {
         target: root.bridge
         function onScrollToMessageChanged() {
             const id = root.bridge ? root.bridge.scrollToMessageId : 0
-            if (id > 0)
+            if (id > 0) {
+                root.waitingForBookmark = false
                 root.scrollToMessage(id)
+            }
+        }
+        function onHistorySyncingChanged() {
+            if (root.waitingForBookmark && !root.bridge.historySyncing)
+                Qt.callLater(root.positionOnEntry)
         }
     }
     Timer {
@@ -552,6 +579,7 @@ Item {
         hasNewer: root.bridge ? root.bridge.hasNewerMessages : false
         onPageRequested: (older) => { if (root.bridge) root.bridge.loadHistoryPage(older) }
         onReadingLatestChanged: if (root.bridge) root.bridge.setChatAtBottom(readingLatest)
+        onCountChanged: if (root.waitingForBookmark) Qt.callLater(root.positionOnEntry)
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: root.blockedText.length > 0 ? blockedBar.bottom
@@ -571,7 +599,6 @@ Item {
         delegate: ChatMessageDelegate {
             id: messageRow
             unreadDividerId: root.bridge ? root.bridge.entryDividerId : 0
-            unreadCount: root.bridge ? root.bridge.entryUnread : 0
             highlightMessageId: root.highlightMessageId
             selecting: root.selecting
             selected: root.selecting && root.isSelected(model.msgId, model.messageId)
@@ -682,7 +709,7 @@ Item {
         height: 40
         radius: 20
         z: 20
-        visible: !messageList.following && messageList.count > 0
+        visible: !messageList.following && messageList.pendingNew === 0 && messageList.count > 0
             && !root.selecting && !root.inputLocked
         color: toLatestArea.containsMouse ? Theme.panelAlt : Theme.panelBg
         border.width: 1
@@ -1329,8 +1356,14 @@ Item {
         composerBridge.clearDraft()
     }
 
+    function keepUnsent(parts, sentCount) {
+        composerBridge.consumeSent(parts, sentCount)
+    }
+
     // 自己刚发出一条消息：无论之前翻到哪里都跟到底部
     function sent() {
+        if (root.bridge)
+            root.bridge.clearEntryDivider()
         root.goToLatest()
     }
 

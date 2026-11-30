@@ -1,4 +1,5 @@
 #include "chatbridge.h"
+#include "authservice.h"
 #include "chatservice.h"
 #include "fileservice.h"
 #include "friendservice.h"
@@ -13,6 +14,13 @@
 
 ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
 {
+    connect(SessionService::GetInstance().get(), &SessionService::historySyncChanged,
+            this, &ChatBridge::historySyncingChanged);
+    connect(AuthService::GetInstance().get(), &AuthService::accountClosureFinished,
+            this, [this](int, int error, const QVariantList &groups) {
+        if (error != 0)
+            emit accountClosureFailed(error, groups);
+    });
     _conversations = new ConversationModel(this);
     _filteredConversations = new ConversationFilterModel(this);
     _filteredConversations->setSource(_conversations);
@@ -467,4 +475,10 @@ void ChatBridge::navigate(int mode, int pane)
 void ChatBridge::setPane(int pane)
 {
     navigate(_mode, pane);
+}
+
+void ChatBridge::closeAccount(const QString &password)
+{
+    auto *manager = UserMgr::GetInstance().get();
+    AuthService::GetInstance()->closeAccount(manager->GetUid(), manager->GetToken(), password);
 }

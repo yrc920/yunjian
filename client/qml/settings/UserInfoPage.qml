@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 
 // 个人资料：信头（头像、名字、ID）在上，字段在下；内容列上限 680，宽窗只居中。
 // 每个字段可就地改，"编辑资料"保留批量入口，批量弹层里也能换头像。
@@ -251,12 +252,147 @@ Item {
                     width: parent.width - 96
                     x: 96
                     topPadding: 10
-                    text: "登录与搜索用，不可修改。"
+                    text: "用于登录与搜索。"
                     color: Theme.textHint
                     font.pixelSize: Theme.fontCaption
                     wrapMode: Text.WordWrap
                 }
+                Item { width: 1; height: 24 }
+
+                AppButton {
+                    width: 112
+                    height: 34
+                    text: "注销账号"
+                    variant: "danger"
+                    onClicked: closeAccountDialog.open()
+                }
+
             }
         }
     }
+    Popup {
+        id: closeAccountDialog
+        anchors.centerIn: parent
+        modal: true
+        focus: true
+        width: Math.min(440, root.width - 48)
+        height: panel.implicitHeight + 44
+        padding: 0
+        closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+        Overlay.modal: Rectangle { color: Theme.overlay }
+
+        property bool busy: false
+        property string errorText: ""
+        property var groups: []
+
+        onOpened: {
+            errorText = ""
+            groups = []
+            passwordInput.text = ""
+            passwordInput.forceInputFocus()
+        }
+        onClosed: passwordInput.text = ""
+
+        function submit() {
+            if (busy || !root.controller || passwordInput.text.length === 0)
+                return
+            busy = true
+            errorText = ""
+            groups = []
+            root.controller.closeAccount(passwordInput.text)
+            passwordInput.text = ""
+        }
+
+        Connections {
+            target: root.controller
+            function onAccountClosureFailed(error, ownedGroups) {
+                closeAccountDialog.busy = false
+                closeAccountDialog.groups = ownedGroups
+                closeAccountDialog.errorText = error === 1019
+                    ? "请先解散或转让以下群聊，再注销账号。"
+                    : error === 1009 ? "密码不正确，请重新输入。"
+                    : error === 1105 ? "尝试次数过多，请稍后再试。"
+                    : error === 1010 ? "登录已失效，请重新登录后再试。"
+                    : "暂时无法注销，请稍后重试。"
+            }
+        }
+
+        background: Rectangle {
+            radius: Theme.dialogRadius
+            color: Theme.surfaceFloating
+            border.width: 1
+            border.color: Theme.line
+        }
+
+        Column {
+            id: panel
+            x: 22
+            y: 22
+            width: parent.width - 44
+            spacing: 12
+
+            Text {
+                text: "注销账号"
+                color: Theme.textPrimary
+                font.pixelSize: Theme.fontTitle
+                font.weight: Font.DemiBold
+            }
+            Text {
+                width: parent.width
+                text: "注销后将退出登录并清除本机账号数据。你发送过的消息保留在其他成员的聊天记录中。"
+                color: Theme.textSecondary
+                font.pixelSize: Theme.fontBody
+                wrapMode: Text.Wrap
+            }
+            AppInput {
+                id: passwordInput
+                width: parent.width
+                placeholder: "输入当前密码"
+                password: true
+                enabled: !closeAccountDialog.busy
+                onAccepted: closeAccountDialog.submit()
+            }
+            Text {
+                width: parent.width
+                visible: text.length > 0
+                text: closeAccountDialog.errorText
+                color: Theme.danger
+                font.pixelSize: Theme.fontSmall
+                wrapMode: Text.Wrap
+            }
+            ListView {
+                width: parent.width
+                height: Math.min(count * 34, 136)
+                clip: true
+                model: closeAccountDialog.groups
+                delegate: AppButton {
+                    width: ListView.view.width
+                    height: 34
+                    text: modelData.name
+                    variant: "secondary"
+                    onClicked: {
+                        closeAccountDialog.close()
+                        root.controller.openGroupInfoFor(modelData.thread_id)
+                    }
+                }
+            }
+            Row {
+                anchors.right: parent.right
+                spacing: 8
+                AppButton {
+                    text: "取消"
+                    variant: "secondary"
+                    enabled: !closeAccountDialog.busy
+                    onClicked: closeAccountDialog.close()
+                }
+                AppButton {
+                    text: closeAccountDialog.busy ? "正在注销…" : "确认注销"
+                    variant: "danger"
+                    enabled: !closeAccountDialog.busy && passwordInput.text.length > 0
+                    onClicked: closeAccountDialog.submit()
+                }
+            }
+        }
+    }
+
 }

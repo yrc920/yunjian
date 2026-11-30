@@ -20,13 +20,14 @@ class PasswordPool
 {
 public:
 	static PasswordPool& Instance();
+	static PasswordPool& Mail();
 
 	//投递一个哈希任务；队列满返回 false，调用方应立刻回可重试错误
 	bool Post(std::function<void()> task);
 	void Stop(); //处理完队列中剩余任务后回收线程
 
 private:
-	PasswordPool();
+	PasswordPool(std::size_t threads, std::size_t queue_limit);
 	~PasswordPool();
 	PasswordPool(const PasswordPool&) = delete;
 	PasswordPool& operator=(const PasswordPool&) = delete;

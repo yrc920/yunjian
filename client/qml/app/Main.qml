@@ -330,7 +330,7 @@ Window {
                     color: Theme.stamp
                 }
                 Text {
-                    text: "连接断开了"
+                    text: shell.noticeTitle
                     font.pixelSize: Theme.fontDisplay
                     font.weight: Font.DemiBold
                     color: Theme.textPrimary
