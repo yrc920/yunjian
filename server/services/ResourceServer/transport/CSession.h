@@ -10,7 +10,7 @@
 #include <memory>
 #include "protocol/const.h"
 #include "protocol/MsgNode.h"
-#include "TlsSocket.h"
+#include "network/TlsSocket.h"
 
 namespace net = boost::asio;
 using tcp = boost::asio::ip::tcp;

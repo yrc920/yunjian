@@ -1,16 +1,16 @@
 #include "logic/LogicSystem.h"
 #include "storage/MysqlDao.h"
-#include "JsonUtil.h"
+#include "protocol/JsonUtil.h"
 #include "session/UserMgr.h"
 #include "session/SessionRouter.h"
 #include "rpc/StatusGrpcClient.h"
 #include "rpc/ChatGrpcClient.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include "transport/CServer.h"
 #include <charconv>
 #include <cstdint>
 #include <ctime>
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 //@ 名单在请求里是 uid 数组，落库与未读查询用逗号分隔串。

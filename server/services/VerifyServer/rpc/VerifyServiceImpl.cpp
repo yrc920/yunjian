@@ -1,10 +1,10 @@
 #include "rpc/VerifyServiceImpl.h"
 #include "email/EmailSender.h"
-#include "RedisMgr.h"
+#include "cache/RedisMgr.h"
 #include "rpc/const.h"
 
 #include <boost/uuid/uuid_io.hpp>
-#include "Log.h"
+#include "logging/Log.h"
 
 //context 由 gRPC 传入（本服务不使用），保留参数以符合基类签名
 grpc::Status VerifyServiceImpl::GetVerifyCode(grpc::ServerContext* /*context*/,

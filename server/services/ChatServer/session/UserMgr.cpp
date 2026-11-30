@@ -1,6 +1,6 @@
 #include "session/UserMgr.h"
 #include "transport/CSession.h"
-#include "RedisMgr.h"
+#include "cache/RedisMgr.h"
 
 UserMgr::UserMgr() {}
 

@@ -1,152 +1,72 @@
 # 14 · 测试
 
-测试分两层：单元测试验证纯函数与协议约束，集成测试直连本地服务栈验证真实链路。全部由 CTest 驱动，不使用第三方断言框架。
+前端和后端分别从自己的 CMake 工程运行 CTest。测试实现使用 C++，客户端用 QtTest，服务端用仓库内的小型断言辅助。新用例应覆盖可重复验证的行为，临时联调和压测放在临时目录，验证后清理。
 
-## 14.1 分层
+## 14.1 客户端
 
-```mermaid
-flowchart TB
-    A["ctest --preset macos-clang"] --> B["unit 层<br/>不连网络、不读配置"]
-    A --> C["integration 层<br/>连本地栈"]
-    B --> B1["request_validation"]
-    B --> B2["resource_frame"]
-    B --> B3["protocol_limits"]
-    C --> C1["chat_flow"]
-    C --> C2["group_flow"]
-    C --> C3["resource_flow"]
-```
-
-| 用例 | 覆盖 |
-| --- | --- |
-| `unit.request_validation` | `ValidateChatRequest` 的白名单、字段类型、越权校验 |
-| `unit.resource_frame` | 资源帧编解码边界、MD5 与文件名规则 |
-| `unit.protocol_limits` | 2 字节长度、网络序、UTF-8 字符数、unsigned/NULL 转换 |
-| `integration.chat_flow` | 双账号登录、会话分页、单聊消息、实时已读推送、撤回、心跳、登出 |
-| `integration.group_flow` | 建群、邀请、改群名、群消息、管理员、移除、退群、解散 |
-| `integration.resource_flow` | 上传、续传同步、下载、越权拒绝、头像 |
-
-## 14.2 运行
+在仓库根目录执行：
 
 ```bash
-cd server
+cd client
 cmake --preset macos-clang -DBUILD_TESTING=ON
 cmake --build --preset macos-clang
 ctest --preset macos-clang
 ```
 
-常用参数：
-
-| 参数 | 作用 |
+| CTest 用例 | 覆盖 |
 | --- | --- |
-| `-L unit` | 只跑单元测试，秒级，任何机器可跑 |
-| `-R resource` | 按名字过滤 |
-| `-j 4` | 并行；集成测试有 `RESOURCE_LOCK`，不会互相顶号 |
-| `--rerun-failed` | 只重跑失败项 |
-| `--output-on-failure` | 失败时打印完整输出 |
+| `client.unit.local_store` | SQLite 双向分页、搜索通配符、同步游标、已读回放、账号隔离和发送回执合并 |
+| `client.ui.chat_timeline` | 实际聊天列表的跟随最新、前插锚点、搜索定位后继续翻页 |
 
-## 14.3 集成测试的前提
+缓存用例使用 Qt 测试数据目录和随机应用名，结束时清理测试库。列表用例离屏运行，加载实际的 `ChatTimeline.qml`，用 C++ 构造消息模型和输入事件。Windows 使用 `windows-mingw` 预设，需要安装 Qt 的 Test 模块与 QSQLITE 驱动。
 
-集成测试需要一个已经启动的本地栈：
+## 14.2 服务端
 
-| 依赖 | 地址 |
-| --- | --- |
-| GateServer | `127.0.0.1:8080` |
-| ChatServer | `127.0.0.1:8090` |
-| ResourceServer | `127.0.0.1:9090` |
-| MySQL | `127.0.0.1:3306`，schema `yunjian` |
-| Redis | `127.0.0.1:6380` |
-
-端口不通时测试进程返回 **77**，CTest 记为 `Skipped`，不会把"忘记起服务"误报成失败。
-
-测试账号在 configure 时传入：
+在仓库根目录执行：
 
 ```bash
-cmake --preset macos-clang \
-  -DYUNJIAN_TEST_EMAIL=456@456.com \
-  -DYUNJIAN_TEST_PASSWD=745230 \
-  -DYUNJIAN_TEST_PEER_EMAIL=123@123.com \
-  -DYUNJIAN_TEST_PEER_PASSWD=745230 \
-  -DYUNJIAN_TEST_GATE=127.0.0.1:8080 \
-  -DYUNJIAN_TEST_RESOURCE=127.0.0.1:9090
+cd server
+cmake --preset macos-clang -DBUILD_TESTING=ON -DYUNJIAN_ENABLE_INTEGRATION_TESTS=OFF
+cmake --build --preset macos-clang
+ctest --preset macos-clang
 ```
 
-`passwd` 是 XOR 之后的形态（`123456` → `745230`），不是界面输入的明文。
+| CTest 用例 | 覆盖 |
+| --- | --- |
+| `server.unit.request_validation` | 请求字段、身份检查、群聊动作与资源元数据 |
+| `server.unit.protocol_limits` | 大端字节序、帧长、UTF-8 和 MySQL 有符号与无符号取值 |
+| `server.unit.resource_frame` | 资源帧往返、原始负载和文件名校验 |
 
-两份 SQL 快照只包含演示账号。在专用测试库导入快照后，为默认测试账号准备好友关系和一个单聊会话。
+服务端单元测试不依赖 MySQL、Redis 或运行中的服务。使用 `ctest -N` 查看注册的用例，使用 `ctest -L unit` 或 `ctest -R resource` 缩小范围。
 
-```sql
-INSERT INTO friend (self_id, friend_id) VALUES (1003, 1004), (1004, 1003);
-INSERT INTO conversation (dm_key) VALUES ('1003:1004');
-INSERT INTO conversation_member (thread_id, uid)
-VALUES (LAST_INSERT_ID(), 1003), (LAST_INSERT_ID(), 1004);
-```
+## 14.3 服务端集成测试
 
-聊天列表滚动回归用例可从仓库根目录运行。
+启动一套专用的本地网关、状态、聊天和资源服务，配置独立的 MySQL schema、Redis 和资源目录。将 `backup/yunjian.sql` 导入测试库。测试使用两个演示账号，必要时通过真实好友接口建立关系，并写入测试会话、消息和资源。
 
 ```bash
-QT_QPA_PLATFORM=offscreen qmltestrunner -input client/tests
+cd server
+cmake --preset macos-clang -DBUILD_TESTING=ON -DYUNJIAN_ENABLE_INTEGRATION_TESTS=ON
+cmake --build --preset macos-clang
+YUNJIAN_TEST_STORAGE=/path/to/test-resource-storage ctest --preset macos-clang -L integration
 ```
 
-## 14.4 断言与注册
-
-`server/tests/TestSupport.h` 提供：
-
-| 宏 | 作用 |
+| CTest 用例 | 覆盖 |
 | --- | --- |
-| `YUNJIAN_TEST(名字)` | 注册一个用例，名字可以含空格 |
-| `CHECK(expr)` / `CHECK_EQ(a,b)` | 失败后继续执行，汇总报告 |
-| `REQUIRE(expr)` | 失败立即结束当前用例 |
-| `YUNJIAN_TEST_SUMMARY()` | 打印汇总并返回退出码 |
+| `server.integration.chat_flow` | 双账号登录、单聊投递、实时已读、撤回、长消息分页与登出 |
+| `server.integration.group_flow` | 建群、群角色、改名、群消息历史和解散 |
+| `server.integration.resource_flow` | 同文件双账号交错上传、独立续传、下载校验和令牌验证 |
 
-集成测试用 `TestClient` 封装同步 socket：连接、发送帧、等待指定响应号、跳过无关通知。
-
-## 14.5 新增用例
-
-单元测试放进 `tests/unit/`，只依赖纯函数：
-
-```cpp
-#include "TestSupport.h"
-#include "RequestValidation.h"
-
-YUNJIAN_TEST(拒绝越权撤回)
-{
-    Json::Value root;
-    root["thread_id"] = Json::Int64(1);
-    root["message_id"] = Json::Int64(2);
-    CHECK_EQ(ValidateChatRequest(ID_RECALL_MSG_REQ, root, 1004), ErrorCodes::UidInvalid);
-}
-```
-
-集成测试放进 `tests/integration/`，在 `CMakeLists.txt` 里用 `yunjian_integration_test()` 注册；新用例会自动获得 `RESOURCE_LOCK`，避免并发登录互踢。
-
-## 14.6 手工回归清单
-
-自动化测试不覆盖客户端 UI 与真实网络环境，发版前按下面清单走一遍：
-
-| 场景 | 检查点 |
+| 环境变量 | 默认值与用途 |
 | --- | --- |
-| 注册 / 登录 | 验证码、错误密码、登录后进入聊天页 |
-| 自动登录 | 关闭客户端再打开，直接恢复会话；登出后不再自动进入 |
-| 好友 | 搜索、申请、同意、备注、删除；对方收到通知 |
-| 单聊 | 文本、图片、视频、文件、撤回、已读、转发、本地搜索 |
-| 群聊 | 建群、邀请、改群名/公告/头像、@、设管理员、移除、退群、解散 |
-| 群头像 | 管理员更换后，其他成员收到推送并下载 |
-| 资源 | 上传中断后继续；下载暂停后继续；超配额提示 |
-| 断线 | 停掉 ChatServer，客户端退避重连；恢复后消息补齐 |
-| 顶号 | 同一账号登录第二端，第一端收到 2007 并停止重连 |
-| TLS | 开启证书后三条通道都能连；换 IP 连接应失败 |
+| `YUNJIAN_TEST_GATE` | `127.0.0.1:8080`。聊天和资源地址由网关登录响应返回 |
+| `YUNJIAN_TEST_EMAIL` / `YUNJIAN_TEST_PASSWD` | `456@456.com` / `745230` |
+| `YUNJIAN_TEST_PEER_EMAIL` / `YUNJIAN_TEST_PEER_PASSWD` | `123@123.com` / `745230` |
+| `YUNJIAN_TEST_STORAGE` | 本机运行时可填测试 ResourceServer 的资源根目录，用于清理用例生成的文件 |
 
-## 14.7 CI 建议
+密码参数沿用客户端发送的 XOR 形式。启用集成测试后，连接或登录失败会记为失败。同一套 CTest 中共用账号的用例会串行运行。测试群结束时解散，测试消息等数据随专用库一起清理。
 
-```mermaid
-flowchart LR
-    A["push"] --> B["构建 server<br/>Debug + Release"]
-    B --> C["ctest -L unit"]
-    C --> D["起 MySQL/Redis/服务"]
-    D --> E["ctest -L integration"]
-    E --> F["构建 client<br/>Windows + macOS"]
-```
+## 14.4 维护用例
 
-- 单元层放在最前面，失败立即停止；
-- 集成层用 Docker Compose 起依赖，测试结束清理数据卷；
-- 客户端至少保证两个平台编译通过，QML 变更再跑一次启动冒烟。
+前端把回归写在 `client/tests/` 对应的 QtTest 类。后端纯逻辑放在 `server/tests/unit/`，真实协议流程放在 `server/tests/integration/`。服务端用 `CHECK` 或 `CHECK_EQ` 报出失败位置，每个套件在 `main` 中显式列出用例。集成测试复用 `TestClient` 收发请求和推送。
+
+正式构建可在新的构建目录中配置 `-DBUILD_TESTING=OFF`。发版前再用真实客户端检查自动登录、跨实例重连、邮件、证书和系统文件对话框。

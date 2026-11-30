@@ -1,6 +1,6 @@
 #include <chrono>
 #include "rpc/VerifyGrpcClient.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 
 VerifyGrpcClient::VerifyGrpcClient()
 {

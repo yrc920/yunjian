@@ -3,15 +3,15 @@
 #include <thread>
 #include <mutex>
 #include <csignal>
-#include "IOContextPool.h"
+#include "network/IOContextPool.h"
 #include "transport/CServer.h"
-#include "ConfigMgr.h"
-#include "RedisMgr.h"
+#include "config/ConfigMgr.h"
+#include "cache/RedisMgr.h"
 #include "storage/MysqlDao.h"
 #include "rpc/ChatServiceImpl.h"
 #include "rpc/StatusGrpcClient.h"
-#include "TlsContext.h"
-#include "Log.h"
+#include "network/TlsContext.h"
+#include "logging/Log.h"
 
 int main()
 {

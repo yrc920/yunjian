@@ -2,15 +2,15 @@
 #include "storage/UserCache.h"
 #include "rpc/StatusGrpcClient.h"
 #include "storage/MysqlDao.h"
-#include "JsonUtil.h"
-#include "Protocol.h"
-#include "RedisMgr.h"
+#include "protocol/JsonUtil.h"
+#include "protocol/Protocol.h"
+#include "cache/RedisMgr.h"
 #include "session/UserMgr.h"
 #include "session/SessionRouter.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include "transport/CServer.h"
 #include <ctime>
-#include "Log.h"
+#include "logging/Log.h"
 
 void LogicSystem::LoginHandler(std::shared_ptr<CSession> session,
 	const short&, const Json::Value& root)

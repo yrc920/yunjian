@@ -1,12 +1,12 @@
 #include "registry/InstanceRegistry.h"
-#include "ConfigMgr.h"
-#include "RedisMgr.h"
+#include "config/ConfigMgr.h"
+#include "cache/RedisMgr.h"
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
 #include <sstream>
 #include <iostream>
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 

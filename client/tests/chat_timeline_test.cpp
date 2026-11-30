@@ -1,0 +1,195 @@
+#include <QAbstractListModel>
+#include <QQmlComponent>
+#include <QQuickItem>
+#include <QQuickView>
+#include <QSignalSpy>
+#include <QtTest>
+#include <QWheelEvent>
+
+#include <memory>
+
+namespace {
+
+class Messages : public QAbstractListModel
+{
+public:
+    enum { Serial = Qt::UserRole + 1 };
+
+    int rowCount(const QModelIndex &parent = {}) const override
+    {
+        return parent.isValid() ? 0 : rows.size();
+    }
+
+    QVariant data(const QModelIndex &index, int role) const override
+    {
+        return index.isValid() && role == Serial ? QVariant(rows.at(index.row())) : QVariant();
+    }
+
+    QHash<int, QByteArray> roleNames() const override { return {{Serial, "serial"}}; }
+
+    void insert(int index, int first, int count)
+    {
+        beginInsertRows({}, index, index + count - 1);
+        for (int offset = 0; offset < count; ++offset)
+            rows.insert(index + offset, first + offset);
+        endInsertRows();
+    }
+
+private:
+    QVector<int> rows;
+};
+
+} // namespace
+
+class ChatTimelineTest : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void init();
+    void cleanup();
+    void followsLatestUntilUserScrollsAway();
+    void prependingHistoryKeepsVisibleAnchor();
+    void searchResultCanContinueToNewerPages();
+    void providePage(bool older);
+
+private:
+    std::unique_ptr<Messages> messages;
+    std::unique_ptr<QQuickView> view;
+    QQuickItem *timeline = nullptr;
+
+    bool atHistoryEnd() const;
+    QQuickItem *rowAt(int row) const;
+    void scroll(int delta);
+};
+
+void ChatTimelineTest::init()
+{
+    messages = std::make_unique<Messages>();
+    messages->insert(0, 100, 80);
+    view = std::make_unique<QQuickView>();
+    view->setResizeMode(QQuickView::SizeRootObjectToView);
+    view->resize(600, 420);
+    auto makeComponent = [this](const QByteArray &source) {
+        auto *component = new QQmlComponent(view->engine(), view.get());
+        component->setData(source, QUrl());
+        return component;
+    };
+    // 测试模型提供序号，轻量委托模拟不同高度的消息。
+    auto *delegate = makeComponent(
+        "import QtQuick\nItem { required property int serial; width: 600; height: 25 + serial % 7 * 11 }");
+    auto *header = makeComponent("import QtQuick\nItem { height: 24 }");
+    auto *footer = makeComponent("import QtQuick\nItem { height: 18 }");
+    QVERIFY2(delegate->isReady(), qPrintable(delegate->errorString()));
+    view->setInitialProperties({
+        {"width", 600}, {"height", 420}, {"spacing", 14},
+        {"delegate", QVariant::fromValue(delegate)}, {"header", QVariant::fromValue(header)},
+        {"footer", QVariant::fromValue(footer)}, {"model", QVariant::fromValue(messages.get())},
+    });
+    view->setSource(QUrl::fromLocalFile(QStringLiteral(YUNJIAN_TIMELINE_FILE)));
+    QVERIFY2(view->rootObject(), qPrintable(view->errors().value(0).toString()));
+    timeline = view->rootObject();
+    QCOMPARE(timeline->property("count").toInt(), 80);
+    QVERIFY(connect(timeline, SIGNAL(pageRequested(bool)), this, SLOT(providePage(bool))));
+    view->show();
+    QVERIFY(QTest::qWaitForWindowExposed(view.get()));
+    QVERIFY(QMetaObject::invokeMethod(timeline, "resetPosition"));
+    QTRY_VERIFY(timeline->property("following").toBool());
+    QTRY_VERIFY(atHistoryEnd());
+}
+
+void ChatTimelineTest::cleanup()
+{
+    timeline = nullptr;
+    view.reset();
+    messages.reset();
+}
+
+bool ChatTimelineTest::atHistoryEnd() const
+{
+    QVariant result;
+    return QMetaObject::invokeMethod(timeline, "atHistoryEnd", Q_RETURN_ARG(QVariant, result))
+        && result.toBool();
+}
+
+QQuickItem *ChatTimelineTest::rowAt(int row) const
+{
+    QQuickItem *item = nullptr;
+    QMetaObject::invokeMethod(timeline, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, item), Q_ARG(int, row));
+    return item;
+}
+
+void ChatTimelineTest::scroll(int delta)
+{
+    const QPointF position(300, 100);
+    QWheelEvent event(position, view->mapToGlobal(position.toPoint()), {}, QPoint(0, delta),
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(view.get(), &event);
+}
+
+void ChatTimelineTest::followsLatestUntilUserScrollsAway()
+{
+    messages->insert(80, 180, 1);
+    QTRY_VERIFY(atHistoryEnd());
+    scroll(120);
+    QTRY_VERIFY(!timeline->property("following").toBool());
+    const qreal oldY = timeline->property("contentY").toReal();
+
+    messages->insert(81, 181, 1);
+    QTRY_COMPARE(timeline->property("pendingNew").toInt(), 1);
+    QVERIFY(timeline->property("contentY").toReal() <= oldY + 2);
+
+    QVERIFY(QMetaObject::invokeMethod(timeline, "followLatest"));
+    QTRY_VERIFY(timeline->property("readingLatest").toBool());
+    QTRY_VERIFY(atHistoryEnd());
+    QCOMPARE(timeline->property("pendingNew").toInt(), 0);
+}
+
+void ChatTimelineTest::prependingHistoryKeepsVisibleAnchor()
+{
+    QVERIFY(QMetaObject::invokeMethod(timeline, "reveal", Q_ARG(QVariant, QVariant(4))));
+    QTRY_COMPARE(timeline->property("requestedPosition").toInt(), -1);
+    QTRY_VERIFY(rowAt(4));
+    const qreal offset = rowAt(4)->y() - timeline->property("contentY").toReal();
+    timeline->setProperty("hasOlder", true);
+    QSignalSpy pages(timeline, SIGNAL(pageRequested(bool)));
+    QVERIFY(pages.isValid());
+
+    QVERIFY(QMetaObject::invokeMethod(timeline, "requestPage", Q_ARG(QVariant, QVariant(true))));
+    QCOMPARE(pages.size(), 1);
+    QCOMPARE(pages.first().first().toBool(), true);
+    QTRY_VERIFY(rowAt(24));
+    QCOMPARE(rowAt(24)->property("serial").toInt(), 104);
+    QVERIFY(qAbs(rowAt(24)->y() - timeline->property("contentY").toReal() - offset) < 2);
+}
+
+void ChatTimelineTest::searchResultCanContinueToNewerPages()
+{
+    timeline->setProperty("hasNewer", true);
+    QVERIFY(QMetaObject::invokeMethod(timeline, "reveal", Q_ARG(QVariant, QVariant(70))));
+    QTRY_COMPARE(timeline->property("requestedPosition").toInt(), -1);
+    QTRY_VERIFY(rowAt(70));
+    QVERIFY(!atHistoryEnd());
+    QVERIFY(!timeline->property("readingLatest").toBool());
+    const qreal oldY = timeline->property("contentY").toReal();
+
+    QSignalSpy pages(timeline, SIGNAL(pageRequested(bool)));
+    QVERIFY(pages.isValid());
+    QVERIFY(QMetaObject::invokeMethod(timeline, "flick", Q_ARG(qreal, 0), Q_ARG(qreal, -2400)));
+    QTRY_COMPARE_WITH_TIMEOUT(pages.size(), 1, 3500);
+    QVERIFY(timeline->property("contentY").toReal() > oldY);
+    QCOMPARE(pages.first().first().toBool(), false);
+    QVERIFY(!timeline->property("hasNewer").toBool());
+    QCOMPARE(timeline->property("count").toInt(), 100);
+}
+
+void ChatTimelineTest::providePage(bool older)
+{
+    // 分页信号同步返回后，列表立即校正锚点。
+    messages->insert(older ? 0 : messages->rowCount(), older ? 0 : 500, 20);
+    timeline->setProperty(older ? "hasOlder" : "hasNewer", false);
+}
+
+QTEST_MAIN(ChatTimelineTest)
+
+#include "chat_timeline_test.moc"

@@ -1,5 +1,5 @@
 #include "rpc/ChatGrpcClient.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include "rpc/StatusGrpcClient.h"
 #include "protocol/const.h"
 #include <algorithm>
@@ -7,7 +7,7 @@
 #include <cctype>
 #include <iostream>
 #include <sstream>
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 std::string trim(std::string value)

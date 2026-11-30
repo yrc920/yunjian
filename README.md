@@ -228,7 +228,7 @@ ChatServer 是“一套代码、配置驱动多实例”：`services/ChatServer/
 - **标准**：服务端 C++20，客户端 C++17，禁用编译器扩展；源码 UTF-8 无 BOM。
 - **协议同步**：消息号在服务端 `ChatServer/protocol/const.h` 与客户端 `core/global.h` 各有一份，请求与响应必须相邻，两端都有编译期断言。
 - **配置即实例**：服务按工作目录读取 `config.ini`，一份配置对应一个运行实例。
-- **错误码单一来源**：跨服务错误码定义在 `server/common/include/Protocol.h`；资源通道使用独立的 12xx 段。
+- **错误码单一来源**：跨服务错误码定义在 `server/common/protocol/Protocol.h`；资源通道使用独立的 12xx 段。
 - **提交前验证**：`ctest --preset <preset>` 必须全绿；新增协议字段要同时修改两端的校验与测试。
 
 ---

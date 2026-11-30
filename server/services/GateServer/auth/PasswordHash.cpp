@@ -4,7 +4,7 @@
 #include <mutex>
 
 #include <sodium.h>
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 //Argon2id 的运算开销，取 libsodium 的"交互式"档：

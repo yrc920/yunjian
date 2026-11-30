@@ -3,7 +3,7 @@
 #include "protocol/const.h"
 #include <algorithm>
 #include <iostream>
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 

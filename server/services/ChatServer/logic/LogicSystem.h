@@ -2,7 +2,7 @@
 // 逻辑系统类, 负责处理业务逻辑
 //
 
-#include "Singleton.h"
+#include "util/Singleton.h"
 #include "transport/CSession.h"
 #include "protocol/data.h"
 #include "protocol/const.h"

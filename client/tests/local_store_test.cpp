@@ -1,0 +1,156 @@
+#include "localstore.h"
+#include "userdata.h"
+
+#include <QDir>
+#include <QStandardPaths>
+#include <QtTest>
+#include <QUuid>
+
+class LocalStoreTest : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+    void init();
+    void cleanupTestCase();
+    void pagesAndSearchUseMessageIds();
+    void liveDeliveryDoesNotMoveSyncCursor();
+    void readReceiptSurvivesReplay();
+    void clearingHistoryKeepsAccountCursor();
+    void sendingAndAcknowledgedRowsMerge();
+
+private:
+    QString testRoot;
+    int account = 0;
+    LocalStore *store = nullptr;
+
+    static StoredMessage message(qint64 id, int sender = 10, const QString &text = {});
+};
+
+StoredMessage LocalStoreTest::message(qint64 id, int sender, const QString &text)
+{
+    StoredMessage result;
+    result.server_id = id;
+    result.client_msg_id = QString::number(id);
+    result.sender_id = sender;
+    result.content = text;
+    result.created_at = id;
+    return result;
+}
+
+void LocalStoreTest::initTestCase()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("YunJianTests"));
+    QCoreApplication::setApplicationName(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    testRoot = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QVERIFY(!testRoot.isEmpty());
+    store = LocalStore::GetInstance().get();
+}
+
+void LocalStoreTest::init()
+{
+    QVERIFY(store->Open(++account));
+}
+
+void LocalStoreTest::cleanupTestCase()
+{
+    LocalStore::Destroy();
+    if (!testRoot.isEmpty())
+        QVERIFY(QDir(testRoot).removeRecursively());
+}
+
+void LocalStoreTest::pagesAndSearchUseMessageIds()
+{
+    store->SaveMessages(1, 1, 20, {message(1), message(2), message(3),
+                                  message(4, 10, QStringLiteral("rate 100%_")),
+                                  message(5, 10, QStringLiteral("rate 100AB")), message(6)}, 6);
+    store->SaveMessage(2, 1, 30, message(7, 30, QStringLiteral("rate 100%_")));
+
+    bool more = false;
+    const auto before = store->LoadPage(1, 5, 2, true, &more);
+    QCOMPARE(before.size(), 2);
+    QVERIFY(more);
+    QCOMPARE(before.first().server_id, 3);
+    QCOMPARE(before.last().server_id, 4);
+
+    const auto after = store->LoadPage(1, 4, 3, false, &more);
+    QCOMPARE(after.size(), 2);
+    QVERIFY(!more);
+    QCOMPARE(after.first().server_id, 5);
+    QCOMPARE(after.last().server_id, 6);
+
+    const auto hits = store->SearchMessages(QStringLiteral("100%_"), 1, 10);
+    QCOMPARE(hits.size(), 1);
+    QCOMPARE(hits.first().message.server_id, 4);
+    QCOMPARE(hits.first().peer_uid, 20);
+}
+
+void LocalStoreTest::liveDeliveryDoesNotMoveSyncCursor()
+{
+    store->SaveMessages(1, 1, 20, {message(1), message(2)}, 2);
+    store->SaveMessage(1, 1, 20, message(4));
+    QCOMPARE(store->SyncCursor(1), 2);
+
+    store->SaveMessages(1, 1, 20, {message(3), message(4)}, 4);
+    QCOMPARE(store->SyncCursor(1), 4);
+    bool more = false;
+    const auto loaded = store->LoadNewest(1, 10, &more);
+    QCOMPARE(loaded.size(), 4);
+    QCOMPARE(loaded.at(2).server_id, 3);
+}
+
+void LocalStoreTest::readReceiptSurvivesReplay()
+{
+    store->SaveMessages(1, 1, 20, {message(1), message(2, 20), message(3)}, 3);
+    store->MarkReadTo(1, 10, 2);
+    store->SaveMessage(1, 1, 20, message(1));
+
+    bool more = false;
+    const auto loaded = store->LoadNewest(1, 10, &more);
+    QCOMPARE(loaded.size(), 3);
+    QVERIFY(loaded.at(0).is_read);
+    QCOMPARE(loaded.at(0).status, static_cast<int>(ChatMessageStatus::Read));
+    QVERIFY(!loaded.at(1).is_read);
+    QVERIFY(!loaded.at(2).is_read);
+}
+
+void LocalStoreTest::clearingHistoryKeepsAccountCursor()
+{
+    store->SaveMessages(1, 1, 20, {message(1)}, 1);
+    store->SaveMessage(1, 1, 20, message(2));
+    store->ClearThreadMessages(1);
+    QCOMPARE(store->SyncCursor(1), 2);
+
+    const int originalAccount = store->OwnerUid();
+    QVERIFY(store->Open(originalAccount + 100));
+    QCOMPARE(store->SyncCursor(1), 0);
+    QVERIFY(store->Open(originalAccount));
+    QCOMPARE(store->SyncCursor(1), 2);
+    bool more = false;
+    QVERIFY(store->LoadNewest(1, 10, &more).isEmpty());
+}
+
+void LocalStoreTest::sendingAndAcknowledgedRowsMerge()
+{
+    ChatThreadData thread;
+    const auto pending = std::make_shared<TextChatData>(
+        QStringLiteral("pending"), QStringLiteral("body"), 10, 20, 0, 1,
+        ChatMessageStatus::Sending);
+    const auto other = std::make_shared<TextChatData>(
+        QStringLiteral("other"), QStringLiteral("other"), 20, 10, 9, 1,
+        ChatMessageStatus::Unread);
+    const auto ack = std::make_shared<TextChatData>(
+        QStringLiteral("pending"), QStringLiteral("body"), 10, 20, 8, 1,
+        ChatMessageStatus::Sent);
+    thread.AppendMsgs({pending, other});
+    QCOMPARE(thread._chat_msgs.back().get(), pending.get());
+    thread.AppendMsgs({ack});
+    QCOMPARE(thread._chat_msgs.size(), std::size_t{2});
+    QCOMPARE(thread._chat_msgs.front().get(), pending.get());
+    QCOMPARE(pending->_message_id, 8);
+}
+
+QTEST_GUILESS_MAIN(LocalStoreTest)
+#include "local_store_test.moc"

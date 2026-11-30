@@ -11,7 +11,7 @@
 #include <memory>
 #include <iostream>
 #include <string>
-#include "Singleton.h"
+#include "util/Singleton.h"
 #include <map>
 #include <unordered_map>
 #include <json/json.h>
@@ -31,8 +31,8 @@ namespace net = boost::asio;            //from <boost/asio.hpp>
 namespace ssl = boost::asio::ssl;       //from <boost/asio/ssl.hpp>
 using tcp = boost::asio::ip::tcp;       //from <boost/asio/ip/tcp.hpp>
 
-#include "Protocol.h"
-#include "Defer.h"
+#include "protocol/Protocol.h"
+#include "util/Defer.h"
 
 #define CODEPREFIX "code_"
 

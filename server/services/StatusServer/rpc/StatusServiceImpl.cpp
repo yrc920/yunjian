@@ -1,16 +1,16 @@
 #include "rpc/StatusServiceImpl.h"
 #include "rpc/ChatControlClient.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include "registry/InstanceRegistry.h"
-#include "Protocol.h"
-#include "RedisMgr.h"
+#include "protocol/Protocol.h"
+#include "cache/RedisMgr.h"
 #include "registry/SessionRegistry.h"
 #include "registry/const.h"
 #include <boost/uuid/uuid_io.hpp>
 #include <algorithm>
 #include <iostream>
 #include <set>
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 

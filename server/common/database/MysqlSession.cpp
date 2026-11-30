@@ -1,5 +1,5 @@
-#include "MysqlSession.h"
-#include "Log.h"
+#include "database/MysqlSession.h"
+#include "logging/Log.h"
 
 #include <chrono>
 #include <cstdlib>

@@ -1,9 +1,9 @@
 #include "http/CServer.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include "auth/PasswordPool.h"
-#include "RedisMgr.h"
-#include "TlsContext.h"
-#include "Log.h"
+#include "cache/RedisMgr.h"
+#include "network/TlsContext.h"
+#include "logging/Log.h"
 
 int main()
 {

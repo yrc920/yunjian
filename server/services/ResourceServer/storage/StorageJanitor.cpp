@@ -1,6 +1,6 @@
 #include "storage/StorageJanitor.h"
 
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include "protocol/const.h"
 
 #include <boost/filesystem.hpp>
@@ -8,7 +8,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <iostream>
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 

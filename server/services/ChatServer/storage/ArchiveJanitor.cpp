@@ -1,13 +1,13 @@
 #include "storage/ArchiveJanitor.h"
 
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include "storage/MysqlDao.h"
 #include "protocol/const.h"
 
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 

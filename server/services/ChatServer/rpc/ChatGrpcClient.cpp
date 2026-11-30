@@ -1,7 +1,7 @@
 #include <chrono>
 #include "rpc/ChatGrpcClient.h"
-#include "RedisMgr.h"
-#include "ConfigMgr.h"
+#include "cache/RedisMgr.h"
+#include "config/ConfigMgr.h"
 #include "session/UserMgr.h"
 
 #include "transport/CSession.h"

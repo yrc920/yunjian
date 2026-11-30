@@ -95,3 +95,8 @@ endif()
 
 include(cmake/Core.cmake)
 include(cmake/Desktop.cmake)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()

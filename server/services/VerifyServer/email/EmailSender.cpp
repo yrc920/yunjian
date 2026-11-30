@@ -1,5 +1,5 @@
 #include "email/EmailSender.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 
 #include <Poco/Net/AcceptCertificateHandler.h>
 #include <Poco/Net/Context.h>
@@ -12,7 +12,7 @@
 #include <Poco/File.h>
 #include <Poco/Exception.h>
 #include "rpc/const.h"
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 

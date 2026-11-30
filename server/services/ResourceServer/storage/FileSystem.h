@@ -2,7 +2,7 @@
 // 文件线程池：上传按文件名分派落盘，下载按文件名分派读取
 //
 
-#include "Singleton.h"
+#include "util/Singleton.h"
 #include "storage/FileTask.h"
 #include "storage/FileWorker.h"
 #include "storage/DownloadWorker.h"

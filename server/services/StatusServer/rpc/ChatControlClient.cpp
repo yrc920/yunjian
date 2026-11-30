@@ -1,7 +1,7 @@
 #include "rpc/ChatControlClient.h"
 #include <chrono>
 #include <iostream>
-#include "Log.h"
+#include "logging/Log.h"
 
 ChatControlClient& ChatControlClient::Inst()
 {

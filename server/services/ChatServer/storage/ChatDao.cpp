@@ -1,7 +1,7 @@
 #include "storage/MysqlDao.h"
 #include <algorithm>
 #include <unordered_map>
-#include "Log.h"
+#include "logging/Log.h"
 
 int MysqlDao::AdvanceReadCursor(int uid, long long thread_id, long long message_id,
 	int& notify_uid)

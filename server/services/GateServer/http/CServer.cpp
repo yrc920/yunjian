@@ -1,7 +1,7 @@
 #include "http/CServer.h"
 #include "http/HttpConnection.h"
-#include "IOContextPool.h"
-#include "Log.h"
+#include "network/IOContextPool.h"
+#include "logging/Log.h"
 
 CServer::CServer(net::io_context& ioc, unsigned short& port, std::shared_ptr<TlsContext> tls)
 	: _acceptor(ioc, tcp::endpoint(tcp::v4(), port)), _tls(std::move(tls)) {

@@ -2,7 +2,7 @@
 // 公共头文件与全局定义（错误码、Redis 键前缀）
 //
 
-#include "Singleton.h"
+#include "util/Singleton.h"
 
 #include <iostream>
 #include <string>
@@ -25,7 +25,7 @@
 #include <boost/uuid/uuid_generators.hpp>
 #include <boost/uuid/uuid_io.hpp>
 
-#include "Protocol.h"
+#include "protocol/Protocol.h"
 
 //Redis 中验证码键的前缀，完整键为 code_<email>
 #define CODE_PREFIX "code_"

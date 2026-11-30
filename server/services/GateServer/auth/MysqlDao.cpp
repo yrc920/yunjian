@@ -1,11 +1,11 @@
 #include "auth/MysqlDao.h"
-#include "MysqlPool.h"
-#include "ConfigMgr.h"
+#include "database/MysqlPool.h"
+#include "config/ConfigMgr.h"
 #include "auth/PasswordHash.h"
 #include <cstdlib>
 #include <chrono>
 #include <iostream>
-#include "Log.h"
+#include "logging/Log.h"
 
 MysqlDao::MysqlDao()
 {

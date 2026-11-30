@@ -1,11 +1,11 @@
 #include "transfer/LogicSystem.h"
-#include "JsonUtil.h"
+#include "protocol/JsonUtil.h"
 #include "transfer/LogicWorker.h"
-#include "RedisMgr.h"
+#include "cache/RedisMgr.h"
 #include <boost/filesystem.hpp>
 #include <json/json.h>
 #include <iostream>
-#include "Log.h"
+#include "logging/Log.h"
 
 LogicSystem::LogicSystem()
 {

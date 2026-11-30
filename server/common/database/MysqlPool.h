@@ -5,7 +5,7 @@
 // 归还时由池判断连接能否复用——deadline 取消过的会话标记为污染，直接丢弃并补建。
 // 取连接前先过健康熔断，数据库整体不响应时立即失败而不是排队等满一个 deadline。
 
-#include "MysqlSession.h"
+#include "database/MysqlSession.h"
 
 #include <condition_variable>
 #include <memory>

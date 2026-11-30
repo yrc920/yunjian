@@ -147,7 +147,7 @@ enum ErrorCodes{
     ERR_NETWORK = 2, //网络错误
 };
 
-//服务端业务错误码：与 server/common/include/Protocol.h 保持一致。
+//服务端业务错误码：与 server/common/protocol/Protocol.h 保持一致。
 //新增错误码时两端同步，界面文案只在这里做一次映射
 namespace server_error {
 constexpr int Json = 1001;

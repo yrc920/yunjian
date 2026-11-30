@@ -2,7 +2,7 @@
 #include "transfer/ResourceHandler.h"
 #include <iostream>
 #include "protocol/const.h"
-#include "Log.h"
+#include "logging/Log.h"
 
 LogicWorker::LogicWorker()
 {

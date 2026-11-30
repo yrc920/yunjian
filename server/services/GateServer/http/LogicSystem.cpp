@@ -1,8 +1,8 @@
 #include "http/LogicSystem.h"
-#include "JsonUtil.h"
+#include "protocol/JsonUtil.h"
 #include "http/HttpConnection.h"
 #include "rpc/VerifyGrpcClient.h"
-#include "RedisMgr.h"
+#include "cache/RedisMgr.h"
 #include "auth/MysqlDao.h"
 #include "rpc/StatusGrpcClient.h"
 #include "auth/PasswordPool.h"
@@ -11,7 +11,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <functional>
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 

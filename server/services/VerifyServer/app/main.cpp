@@ -1,10 +1,10 @@
 #include "rpc/const.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include "email/EmailSender.h"
 #include "rpc/VerifyServiceImpl.h"
 
 #include <boost/asio.hpp>
-#include "Log.h"
+#include "logging/Log.h"
 
 int main()
 {

@@ -1,7 +1,7 @@
-#include "MysqlPool.h"
-#include "ConfigMgr.h"
-#include "Log.h"
-#include "MysqlGuard.h"
+#include "database/MysqlPool.h"
+#include "config/ConfigMgr.h"
+#include "logging/Log.h"
+#include "database/MysqlGuard.h"
 
 #include <chrono>
 #include <cstdlib>

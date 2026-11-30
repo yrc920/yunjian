@@ -1,14 +1,14 @@
 #include "logic/LogicSystem.h"
 #include "storage/MysqlDao.h"
-#include "JsonUtil.h"
+#include "protocol/JsonUtil.h"
 #include "session/UserMgr.h"
 #include "session/SessionRouter.h"
 #include "rpc/ChatGrpcClient.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include <algorithm>
 #include <cctype>
 #include <ctime>
-#include "Log.h"
+#include "logging/Log.h"
 
 void LogicSystem::BroadcastGroupEvent(long long thread_id, const std::vector<int>& members,
 	int except_uid, const Json::Value& payload, int notify_id)

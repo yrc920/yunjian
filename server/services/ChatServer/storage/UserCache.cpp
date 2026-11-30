@@ -1,8 +1,8 @@
 #include "storage/UserCache.h"
 
-#include "JsonUtil.h"
+#include "protocol/JsonUtil.h"
 #include "storage/MysqlDao.h"
-#include "RedisMgr.h"
+#include "cache/RedisMgr.h"
 #include "protocol/const.h"
 #include "protocol/data.h"
 

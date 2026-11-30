@@ -3,7 +3,7 @@
 #include <atomic>
 #include <unordered_map>
 #include <unordered_set>
-#include "Log.h"
+#include "logging/Log.h"
 
 //群系统消息的 client_msg_id：同一秒内可能连续写多条（建群 + 邀请），
 //用进程内自增序号保证 (thread_id, sender_id, client_msg_id) 唯一键不会撞

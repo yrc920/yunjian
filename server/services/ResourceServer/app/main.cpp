@@ -1,16 +1,16 @@
 #include "transport/CServer.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include "storage/FileSystem.h"
-#include "IOContextPool.h"
+#include "network/IOContextPool.h"
 #include "transfer/LogicSystem.h"
-#include "RedisMgr.h"
+#include "cache/RedisMgr.h"
 #include "storage/StorageJanitor.h"
-#include "TlsContext.h"
+#include "network/TlsContext.h"
 #include <boost/asio.hpp>
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
-#include "Log.h"
+#include "logging/Log.h"
 
 int main()
 {

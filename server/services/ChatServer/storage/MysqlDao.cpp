@@ -1,7 +1,7 @@
 #include "storage/MysqlDao.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include <chrono>
-#include "Log.h"
+#include "logging/Log.h"
 
 MysqlDao::MysqlDao()
 {

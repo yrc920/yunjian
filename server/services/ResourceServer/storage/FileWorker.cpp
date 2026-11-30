@@ -2,14 +2,14 @@
 #include "rpc/ChatGrpcClient.h"
 #include "transfer/LogicSystem.h"
 #include "storage/MysqlDao.h"
-#include "RedisMgr.h"
+#include "cache/RedisMgr.h"
 #include "protocol/const.h"
-#include "JsonUtil.h"
+#include "protocol/JsonUtil.h"
 #include <boost/filesystem.hpp>
 #include <json/json.h>
 #include <fstream>
 #include <iostream>
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 

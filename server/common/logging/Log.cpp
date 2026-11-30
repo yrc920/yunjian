@@ -1,6 +1,6 @@
-#include "Log.h"
+#include "logging/Log.h"
 
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 
 #include <algorithm>
 #include <atomic>

@@ -1,5 +1,5 @@
 #include "transport/CSession.h"
-#include "JsonUtil.h"
+#include "protocol/JsonUtil.h"
 #include "transport/CServer.h"
 #include <iostream>
 #include <sstream>
@@ -7,13 +7,13 @@
 #include <json/value.h>
 #include <json/reader.h>
 #include "logic/LogicSystem.h"
-#include "RedisMgr.h"
+#include "cache/RedisMgr.h"
 #include "rpc/StatusGrpcClient.h"
 #include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <string>
-#include "Log.h"
+#include "logging/Log.h"
 
 CSession::CSession(boost::asio::io_context& io_context, CServer* server, std::shared_ptr<TlsContext> tls) :
 	_socket(io_context, std::move(tls)), _user_uid(0), _server(server), _b_close(false)

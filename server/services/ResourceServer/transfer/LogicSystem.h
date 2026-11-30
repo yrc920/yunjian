@@ -2,7 +2,7 @@
 // 逻辑系统：按会话分派到多个 LogicWorker，并保存上传进度
 //
 
-#include "Singleton.h"
+#include "util/Singleton.h"
 #include "transport/CSession.h"
 #include "protocol/data.h"
 #include "protocol/const.h"

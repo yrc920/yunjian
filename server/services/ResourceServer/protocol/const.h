@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-#include "Protocol.h"
+#include "protocol/Protocol.h"
 
 //连接池等待上限：数据库/缓存故障时快速失败，避免文件线程被永久挂住
 constexpr int MYSQL_POOL_WAIT_MS = 2000;
@@ -34,7 +34,7 @@ enum ResourceError {
 	FileQuotaExceeded = 1210, //用户已用空间加上本次上传会超过配额
 };
 
-#include "Defer.h"
+#include "util/Defer.h"
 
 #define HEAD_TOTAL_LEN 6 //2字节消息ID + 4字节包体长度
 #define HEAD_ID_LEN 2

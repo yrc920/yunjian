@@ -1,11 +1,11 @@
 #include "auth/PasswordPool.h"
 
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include "http/const.h"
 
 #include <cstdlib>
 #include <iostream>
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 

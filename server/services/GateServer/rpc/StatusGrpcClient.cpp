@@ -1,6 +1,6 @@
 #include <chrono>
 #include "rpc/StatusGrpcClient.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 
 StatusGrpcClient::StatusGrpcClient()
 {

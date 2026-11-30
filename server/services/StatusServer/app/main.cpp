@@ -1,8 +1,8 @@
 #include "registry/const.h"
 #include "rpc/ChatControlClient.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include "rpc/StatusServiceImpl.h"
-#include "Log.h"
+#include "logging/Log.h"
 
 int main(int argc, char** argv) {
 	Log::Init("StatusServer"); //日志最先初始化，后面所有启动信息都走这里

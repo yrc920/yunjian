@@ -1,15 +1,15 @@
 #include "logic/LogicSystem.h"
 #include "storage/UserCache.h"
 #include "storage/MysqlDao.h"
-#include "JsonUtil.h"
-#include "RedisMgr.h"
+#include "protocol/JsonUtil.h"
+#include "cache/RedisMgr.h"
 #include "session/UserMgr.h"
 #include "session/SessionRouter.h"
 #include "rpc/ChatGrpcClient.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include <cctype>
 #include <charconv>
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 //加好友双方各自的第一句：申请方留言为空时用默认值，同意方固定发通过语

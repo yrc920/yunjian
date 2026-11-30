@@ -10,7 +10,7 @@
 #include <string>
 #include <unordered_map>
 #include "message.grpc.pb.h"
-#include "Singleton.h"
+#include "util/Singleton.h"
 
 class ChatGrpcClient : public Singleton<ChatGrpcClient>
 {

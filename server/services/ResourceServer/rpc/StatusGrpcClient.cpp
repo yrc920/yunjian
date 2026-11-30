@@ -1,8 +1,8 @@
 #include "rpc/StatusGrpcClient.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include <chrono>
 #include <iostream>
-#include "Log.h"
+#include "logging/Log.h"
 
 StatusGrpcClient::StatusGrpcClient()
 {

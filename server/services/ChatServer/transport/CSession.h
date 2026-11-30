@@ -14,7 +14,7 @@
 #include <cstdint>
 #include "protocol/const.h"
 #include "protocol/MsgNode.h"
-#include "TlsSocket.h"
+#include "network/TlsSocket.h"
 
 namespace net = boost::asio;            //from <boost/asio.hpp>
 using tcp = boost::asio::ip::tcp;       //from <boost/asio/ip/tcp.hpp>

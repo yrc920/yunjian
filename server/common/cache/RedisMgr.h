@@ -18,7 +18,7 @@
 
 #include <hiredis/hiredis.h>
 
-#include "Singleton.h"
+#include "util/Singleton.h"
 
 //等待空闲连接的上限：Redis 卡住时业务线程必须在有限时间内失败
 constexpr int REDIS_POOL_WAIT_MS = 1000;

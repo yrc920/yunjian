@@ -3,19 +3,19 @@
 #include "rpc/StatusGrpcClient.h"
 #include "storage/MysqlDao.h"
 #include "protocol/const.h"
-#include "JsonUtil.h"
-#include "RedisMgr.h"
+#include "protocol/JsonUtil.h"
+#include "cache/RedisMgr.h"
 #include "session/UserMgr.h"
 #include "rpc/ChatGrpcClient.h"
 #include "session/SessionRouter.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include "transport/CServer.h"
 #include "protocol/RequestValidation.h"
 #include <charconv>
 #include <cstdint>
 #include <ctime>
 #include <map>
-#include "Log.h"
+#include "logging/Log.h"
 
 LogicSystem::LogicSystem() :_b_stop(false), _p_server(nullptr), _delivery_stop(false)
 {

@@ -128,7 +128,7 @@ sequenceDiagram
 | ResourceServer | `transport/` 连接、`protocol/` 帧、`transfer/` 传输请求与调度、`storage/` 文件和数据库操作、`rpc/` 服务间回调 |
 | VerifyServer | `rpc/` 验证码请求、`email/` 邮件发送 |
 
-共享基础设施与 RPC 定义分别在 `server/common/` 和 `server/proto/`。修改长连接协议时，核对 `ChatServer/protocol/const.h`、客户端 `core/global.h` 和协议测试。修改数据库结构时，同步检查两份 `backup/` 快照与相应的 DAO。
+共享基础设施在 `server/common/`，按配置、缓存、数据库、日志、网络、协议和工具分组。每组的头文件与实现放在一起。RPC 定义位于 `server/proto/`。修改长连接协议时，核对 `ChatServer/protocol/const.h`、客户端 `core/global.h` 和协议测试。修改数据库结构时，同步检查两份 `backup/` 快照与相应的 DAO。
 
 ## 0.5 日志
 

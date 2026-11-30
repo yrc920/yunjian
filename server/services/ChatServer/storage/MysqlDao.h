@@ -3,11 +3,11 @@
 //
 
 #include "protocol/const.h"
-#include "Singleton.h"
+#include "util/Singleton.h"
 #include <cstddef>
 #include <deque>
 #include <unordered_map>
-#include "MysqlPool.h"
+#include "database/MysqlPool.h"
 #include <thread>
 #include "protocol/data.h"
 #include <memory>

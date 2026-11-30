@@ -3,7 +3,7 @@
 #include "transfer/LogicSystem.h"
 #include <iostream>
 #include <cstring>
-#include "Log.h"
+#include "logging/Log.h"
 
 CSession::CSession(boost::asio::io_context& io_context, CServer* server, std::shared_ptr<TlsContext> tls)
 	: _socket(io_context, std::move(tls)), _server(server)

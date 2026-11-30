@@ -1,5 +1,5 @@
-#include "MysqlGuard.h"
-#include "Log.h"
+#include "database/MysqlGuard.h"
+#include "logging/Log.h"
 
 #include <atomic>
 #include <chrono>

@@ -15,7 +15,7 @@
 #include <iostream>
 #include <string>
 #include <functional>
-#include "Singleton.h"
+#include "util/Singleton.h"
 #include <map>
 #include <unordered_map>
 #include <json/json.h>
@@ -34,7 +34,7 @@ namespace http = beast::http;           //from <boost/beast/http.hpp>
 namespace net = boost::asio;            //from <boost/asio.hpp>
 using tcp = boost::asio::ip::tcp;       //from <boost/asio/ip/tcp.hpp>
 
-#include "Protocol.h"
+#include "protocol/Protocol.h"
 
 
 #define USERTOKENPREFIX  "utoken_" //用户Token前缀

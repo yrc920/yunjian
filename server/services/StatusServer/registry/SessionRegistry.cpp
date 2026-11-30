@@ -1,10 +1,10 @@
 #include "registry/SessionRegistry.h"
-#include "RedisMgr.h"
+#include "cache/RedisMgr.h"
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include "registry/const.h"
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 

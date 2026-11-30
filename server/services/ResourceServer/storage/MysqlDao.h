@@ -2,8 +2,8 @@
 // 用户资料与资源访问（MySQL 经典协议，见 common/MysqlPool.h）
 //
 
-#include "MysqlPool.h"
-#include "Singleton.h"
+#include "database/MysqlPool.h"
+#include "util/Singleton.h"
 #include <memory>
 #include <mutex>
 #include <thread>

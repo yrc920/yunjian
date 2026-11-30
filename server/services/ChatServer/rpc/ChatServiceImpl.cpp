@@ -1,15 +1,15 @@
 #include "rpc/ChatServiceImpl.h"
-#include "JsonUtil.h"
+#include "protocol/JsonUtil.h"
 #include "storage/UserCache.h"
 #include "session/UserMgr.h"
 #include "transport/CSession.h"
 #include <json/json.h>
 #include <json/value.h>
 #include <json/reader.h>
-#include "RedisMgr.h" 
+#include "cache/RedisMgr.h"
 #include "storage/MysqlDao.h"
 #include "logic/LogicSystem.h"
-#include "Log.h"
+#include "logging/Log.h"
 
 ChatServiceImpl::ChatServiceImpl() {}
 

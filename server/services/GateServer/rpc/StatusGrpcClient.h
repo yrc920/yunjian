@@ -3,7 +3,7 @@
 //
 
 #include "http/const.h"
-#include "Singleton.h"
+#include "util/Singleton.h"
 #include <grpcpp/grpcpp.h>
 #include "message.grpc.pb.h"
 #include "message.pb.h"

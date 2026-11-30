@@ -1,10 +1,10 @@
 #include "transfer/ResourceHandler.h"
 #include "protocol/ResourceFrame.h"
-#include "ConfigMgr.h"
+#include "config/ConfigMgr.h"
 #include "storage/FileSystem.h"
 #include "transfer/LogicSystem.h"
 #include "storage/MysqlDao.h"
-#include "RedisMgr.h"
+#include "cache/RedisMgr.h"
 #include "protocol/const.h"
 #include <boost/filesystem.hpp>
 #include <json/json.h>
@@ -13,7 +13,7 @@
 #include <iostream>
 #include <mutex>
 #include <unordered_map>
-#include "Log.h"
+#include "logging/Log.h"
 
 namespace {
 
