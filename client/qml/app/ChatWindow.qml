@@ -221,7 +221,7 @@ Item {
             if (!item)
                 return
             item.forceActiveFocus()
-            item.activate()
+            item.activate(false)
         })
     }
 

@@ -136,7 +136,7 @@ Rectangle {
             width: parent.width
             icon: "brand"
             title: "关于云笺"
-            caption: "版本与作者的话"
+            caption: "一封写给你的信"
             onClicked: {
                 root.forceActiveFocus()
                 root.aboutRequested()

@@ -2,126 +2,170 @@ import QtQuick
 import QtQuick.Controls
 import YunJian
 
-// 关于：一封写给用户的短信。品牌、版本、作者的话都在这里，边栏不再挂版本号。
 Popup {
     id: root
 
     anchors.centerIn: parent
     modal: true
     focus: true
-    width: 440
-    height: body.implicitHeight + 48
-    padding: 0
-    Overlay.modal: Rectangle { color: Theme.overlay }
+    width: parent ? Math.max(1, Math.min(460, parent.width - 32)) : 460
+    height: parent ? Math.min(preferredHeight, Math.max(1, parent.height - 32)) : preferredHeight
+    padding: width < 380 ? 16 : 24
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    Overlay.modal: Rectangle { color: Theme.overlay }
+
+    readonly property real preferredHeight: topPadding + masthead.height + sheet.implicitHeight
+        + footer.height + 24 + bottomPadding
+
+    onOpened: {
+        readingArea.contentY = 0
+        closeButton.forceActiveFocus()
+    }
+
     background: Rectangle {
         radius: Theme.dialogRadius
         color: Theme.surfaceFloating
-        border.width: 1
         border.color: Theme.line
     }
 
-    Column {
-        id: body
-        x: 24
-        y: 24
-        width: parent.width - 48
-        spacing: 0
-
-        Item {
-            width: parent.width
-            height: 32
-
-            // 品牌、标题、版本同一条基线；版本当后缀，不再单独占一行
-            Row {
-                spacing: 12
-
-                AppIcon {
-                    anchors.verticalCenter: parent.verticalCenter
-                    name: "brand"
-                    size: 24
-                    color: Theme.primary
-                }
-                Text {
-                    id: appTitle
-                    text: "云笺"
-                    color: Theme.textPrimary
-                    font.pixelSize: Theme.fontDisplay
-                    font.weight: Font.DemiBold
-                }
-                Text {
-                    anchors.baseline: appTitle.baseline
-                    text: "版本 " + Qt.application.version
-                    color: Theme.textHint
-                    font.pixelSize: Theme.fontCaption
-                }
-            }
-        }
-
-        Item { width: parent.width; height: 18 }
-
-        Rectangle {
-            width: parent.width
-            height: 1
-            color: Theme.lineSoft
-        }
-
-        Item { width: parent.width; height: 22 }
-
+    contentItem: Item {
         Column {
+            id: masthead
             width: parent.width
-            spacing: 12
+            spacing: 8
 
-            Text {
+            Item {
                 width: parent.width
-                text: "写给打开云笺的你："
-                color: Theme.textPrimary
-                font.pixelSize: Theme.fontBody
-                font.weight: Font.Medium
+                height: 32
+
+                Row {
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 10
+
+                    AppIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "brand"
+                        size: 24
+                        color: Theme.primary
+                    }
+                    Text {
+                        id: appName
+                        text: "云笺"
+                        color: Theme.textPrimary
+                        font.pixelSize: Theme.fontDisplay
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        anchors.baseline: appName.baseline
+                        text: "版本 " + Qt.application.version
+                        color: Theme.textHint
+                        font.pixelSize: Theme.fontCaption
+                    }
+                }
+
+                ToolIcon {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    kind: "close"
+                    label: "关闭关于云笺"
+                    usable: true
+                    onClicked: root.close()
+                }
             }
-            Text {
-                width: parent.width
-                text: "做这个应用的起点，是想有一个不催人的聊天工具。没有已读回执，也没有一直跳的红点，消息安安静静地落在纸上，等你有空的时候再回。"
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
-                lineHeight: 1.55
-                wrapMode: Text.Wrap
-            }
-            Text {
-                width: parent.width
-                text: "如果它让你和在意的人多说了几句，或者在某个夜里陪你坐了一会儿，那它就没有白做。"
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
-                lineHeight: 1.55
-                wrapMode: Text.Wrap
-            }
-            Text {
-                width: parent.width
-                text: "谢谢你愿意打开它。"
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
-                lineHeight: 1.55
-                wrapMode: Text.Wrap
-            }
+
+            PostmarkDivider { text: "作者的话" }
         }
 
-        Item { width: parent.width; height: 20 }
+        Flickable {
+            id: readingArea
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: masthead.bottom
+            anchors.topMargin: 10
+            anchors.bottom: footer.top
+            anchors.bottomMargin: 14
+            contentWidth: width
+            contentHeight: sheet.height
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
+            ScrollBar.vertical: AppScrollBar {}
 
-        Text {
-            width: parent.width
-            horizontalAlignment: Text.AlignRight
-            text: "—— 西故"
-            color: Theme.textHint
-            font.pixelSize: Theme.fontSmall
+            Rectangle {
+                id: sheet
+                width: readingArea.width
+                height: implicitHeight
+                implicitHeight: signature.y + signature.height + 18
+                radius: Theme.panelRadius
+                color: Theme.dark ? Theme.sheet : Theme.paper
+                border.color: Theme.dark ? Theme.line : Theme.paperFold
+
+                Repeater {
+                    model: letter.lineCount
+                    Rectangle {
+                        required property int index
+                        anchors.left: letter.left
+                        anchors.right: letter.right
+                        y: Math.round(letter.y + letter.baselineOffset + index * letter.lineHeight + 2)
+                        height: 1
+                        color: Theme.ruleLine
+                    }
+                }
+
+                Rectangle {
+                    anchors.left: letter.left
+                    anchors.right: letter.right
+                    y: Math.round(signature.y + author.y + author.baselineOffset + 2)
+                    height: 1
+                    color: Theme.ruleLine
+                }
+
+                Text {
+                    id: letter
+                    x: 20
+                    y: 19
+                    width: parent.width - 2 * x
+                    text: "打开云笺的朋友：\n\n"
+                        + "　　我做云笺，是想把日常里那些短短的对话照顾好。交一份文件，问一句「现在方便吗」，或者散会以后，把刚才没说完的话补上。\n"
+                        + "　　希望你回到这里，能找到之前说过的话，也能接着写那条还没发出去的消息。谢谢你拨一点时间来用云笺。\n\n"
+                        + "祝好！"
+                    textFormat: Text.PlainText
+                    color: Theme.textPrimary
+                    font.pixelSize: Theme.fontBody
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: 25
+                    wrapMode: Text.Wrap
+                }
+
+                Row {
+                    id: signature
+                    anchors.top: letter.bottom
+                    anchors.right: letter.right
+                    spacing: 10
+
+                    Text {
+                        id: author
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "西故"
+                        color: Theme.textPrimary
+                        font.pixelSize: Theme.fontBody
+                    }
+                    EnvelopeSeal {
+                        width: 32
+                        height: width
+                    }
+                }
+            }
         }
-
-        Item { width: parent.width; height: 22 }
 
         Item {
-            width: parent.width
-            height: 40
+            id: footer
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: closeButton.height
 
             AppButton {
+                id: closeButton
                 anchors.right: parent.right
                 width: 80
                 height: 40
@@ -129,38 +173,6 @@ Popup {
                 variant: "secondary"
                 onClicked: root.close()
             }
-        }
-    }
-
-    // 关闭键与发起群聊同一规格：32、右上 20、图标 16、hover panelAlt
-    Rectangle {
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.rightMargin: 20
-        anchors.topMargin: 20
-        width: 32
-        height: 32
-        radius: Theme.controlRadius
-        color: closeArea.containsMouse || closeArea.activeFocus ? Theme.panelAlt : "transparent"
-        activeFocusOnTab: true
-        Accessible.role: Accessible.Button
-        Accessible.name: "关闭"
-        Accessible.onPressAction: root.close()
-        Keys.onReturnPressed: root.close()
-        Keys.onSpacePressed: root.close()
-
-        AppIcon {
-            anchors.centerIn: parent
-            name: "close"
-            size: 16
-            color: Theme.textSecondary
-        }
-        MouseArea {
-            id: closeArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.close()
         }
     }
 }

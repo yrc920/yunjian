@@ -30,7 +30,7 @@ ListView {
             if (!item)
                 return
             item.forceActiveFocus()
-            item.activate()
+            item.activate(false)
         })
     }
 
@@ -50,17 +50,18 @@ ListView {
         readonly property bool chosen: (conversationList.visiblePane === ChatBridge.ChatPage
             || conversationList.visiblePane === ChatBridge.GroupInfoPage
             || (conversationList.controller.mode === ChatBridge.ChatMode && conversationList.visiblePane === ChatBridge.FriendInfoPage))
-            && conversationList.controller.currentThreadId === model.threadId
+            && (group ? model.threadId > 0 && conversationList.controller.currentThreadId === model.threadId
+                      : model.uid > 0 && conversationList.controller.currentUid === model.uid)
         readonly property bool group: model.kind === 2
         // 时间与「…」共用行尾同一个槽位：悬停时时间淡出，按钮淡入，互不挤压
         readonly property bool rowHovered: convArea.containsMouse
         activeFocusOnTab: true
         Accessible.role: Accessible.Button
         Accessible.name: model.displayName
-        Accessible.onPressAction: activate()
-        Keys.onSpacePressed: activate()
-        Keys.onReturnPressed: activate()
-        Keys.onEnterPressed: activate()
+        Accessible.onPressAction: activate(true)
+        Keys.onSpacePressed: activate(true)
+        Keys.onReturnPressed: activate(true)
+        Keys.onEnterPressed: activate(true)
         Keys.onDownPressed: (event) => { conversationList.step(1); event.accepted = true }
         Keys.onUpPressed: (event) => { conversationList.step(-1); event.accepted = true }
         Keys.onEscapePressed: (event) => { conversationList.composerFocusRequested(); event.accepted = true }
@@ -71,11 +72,15 @@ ListView {
         // 程序化打开会话（通知、快捷键）时也同步游标，键盘导航从当前会话继续
         onChosenChanged: if (chosen) conversationList.currentIndex = index
 
-        function activate() {
+        function activate(toggleSelection) {
             conversationList.currentIndex = index
-            // 当前会话继续撰写，保留阅读位置。
-            if (conversationList.visiblePane === ChatBridge.ChatPage
-                    && conversationList.controller.currentThreadId === model.threadId) {
+            if (chosen && toggleSelection) {
+                conversationList.controller.clearConversation()
+                conversationList.currentIndex = -1
+                conversationList.clearFilterRequested()
+                return
+            }
+            if (chosen && conversationList.visiblePane === ChatBridge.ChatPage) {
                 conversationList.composerFocusRequested()
                 return
             }
@@ -320,7 +325,7 @@ ListView {
                     convRow.openMenu(point.x - 126, point.y + 8)
                     return
                 }
-                convRow.activate()
+                convRow.activate(true)
             }
         }
 

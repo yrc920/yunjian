@@ -115,12 +115,7 @@ Item {
                 Connections { target: root; function onFoldChanged() { flap.requestPaint() } }
                 Connections { target: Theme; function onDarkChanged() { flap.requestPaint() } }
             }
-            Rectangle {
-                x: 137; y: 88; width: 20; height: 20; radius: 10
-                color: Theme.stamp
-                rotation: 8
-                AppIcon { anchors.centerIn: parent; name: "brand"; size: 13; color: Theme.primaryText }
-            }
+            EnvelopeSeal { x: 137; y: 88 }
         }
         // 边角线在角色留意输入时轻轻展开。
         Rectangle { x: 18; y: 52; width: root.attentive ? 12 : 6; height: 2; radius: 1; rotation: 20; color: Theme.paperInk; opacity: root.attentive ? 0.5 : 0; Behavior on opacity { NumberAnimation { duration: 180 } } }

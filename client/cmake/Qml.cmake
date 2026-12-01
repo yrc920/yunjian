@@ -70,6 +70,7 @@ set(YUNJIAN_QML_FILES
     qml/components/EditableField.qml
     qml/components/PageHeader.qml
     qml/components/PaperCompanion.qml
+    qml/components/EnvelopeSeal.qml
     qml/components/SearchField.qml
     qml/components/Spacer.qml
     qml/components/ToolIcon.qml
