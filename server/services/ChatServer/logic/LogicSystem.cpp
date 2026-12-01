@@ -302,6 +302,7 @@ Json::Value LogicSystem::BuildThreadItem(const ChatThreadInfo& thread) const
 		item["nick"] = thread.peer_nick;
 		item["icon"] = thread.peer_icon;
 		item["sex"] = thread.peer_sex;
+		item["is_friend"] = thread.peer_is_friend;
 		item["peer_read_message_id"] = Json::Int64(thread.peer_read_message_id);
 	}
 	return item;

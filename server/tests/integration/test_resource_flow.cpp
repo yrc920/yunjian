@@ -147,6 +147,9 @@ void ResourceFlow()
     };
     resume(left, firstMessage, chunkSize * 2);
     resume(right, secondMessage, chunkSize);
+    auto different = UploadHeader(RunId(), name, 1, 0, 1);
+    different["digest"] = "9dd4e461268c8034f5c8564e155c67a6"; //单字节 x
+    left.Request(ID_UPLOAD_FILE_REQ, different, "x", ResourceError::FileDataInvalid);
     CheckDownload(left, first.uid, name, payload, firstId);
     CheckDownload(right, second.uid, name, payload, secondId);
     CheckDownload(right, first.uid, name, payload, firstId);

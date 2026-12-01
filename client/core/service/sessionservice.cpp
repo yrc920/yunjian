@@ -323,6 +323,7 @@ SessionService::SessionService() : _ready(false)
         }
         UserMgr::GetInstance()->AppendFriendList(_friend_snapshot);
         _friend_snapshot = {};
+        FileService::GetInstance()->RefreshFriendIcons();
     });
     connect(tcp, &TcpMgr::sig_chat_threads, this, [this](const QJsonObject &data) {
         if (data.value("error").toInt(-1) != 0) {

@@ -61,6 +61,7 @@ struct ChatThreadInfo {
 	std::string peer_nick; //对方昵称
 	std::string peer_icon; //对方头像
 	int peer_sex = 0; //对方性别
+	bool peer_is_friend = false;
 	long long peer_read_message_id = 0; //重连时补齐离线期间的单聊已读回执
 	std::string group_name; //群名称
 	std::string group_icon; //群头像资源名，空表示用名字回退

@@ -339,7 +339,7 @@ Window {
                 }
                 Text {
                     text: "连接断开了"
-                    font.pixelSize: Theme.fontDisplay
+                    font.pixelSize: Theme.fontTitle
                     font.weight: Font.DemiBold
                     color: Theme.textPrimary
                 }

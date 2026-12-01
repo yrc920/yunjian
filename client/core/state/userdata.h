@@ -456,8 +456,7 @@ inline QString DisplayName(const QString &remark, const QString &nick, const QSt
     return nick.isEmpty() ? name : nick;
 }
 
-//消息身份：服务端号优先，未回执时退回客户端 msgid。
-//群系统消息两者都可能为空，不能靠"空串相等"判断是不是同一条
+//系统消息用服务端号；普通消息优先用客户端号匹配待发送气泡。
 QString MessageKey(const std::shared_ptr<TextChatData> &message);
 
 Q_DECLARE_METATYPE(std::shared_ptr<SearchInfo>)

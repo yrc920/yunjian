@@ -20,7 +20,7 @@ FocusScope {
 
     visible: overlay !== ""
     focus: visible
-    z: 10
+    z: 30
     Keys.onEscapePressed: closeDialog()
 
     // 标题与主按钮文案由 overlay 推导，申请和通过共用一套骨架

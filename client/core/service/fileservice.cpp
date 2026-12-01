@@ -128,12 +128,7 @@ void FileService::TryStartResourceSync()
         && isRemoteResource(user->_icon))
         RequestResource(user->_uid, user->_icon, local_avatar); //本机头像缓存
 
-    const int count = mgr->FriendCount();
-    for (int i = 0; i < count; ++i) {
-        auto friend_info = mgr->FriendAt(i);
-        if (friend_info)
-            CacheContactIcon(friend_info->_uid, friend_info->_icon); //好友列表头像
-    }
+    RefreshFriendIcons();
 
     //好友申请单独遍历：申请人未必已经是好友，好友列表不会覆盖到他们。
     //已经是好友的 uid 跳过，避免申请里保存的旧资源名把刚下载的新头像又盖回去。
@@ -151,6 +146,19 @@ void FileService::TryStartResourceSync()
         auto group = mgr->GroupAt(i);
         if (group && !group->_icon.isEmpty())
             CacheGroupIcon(group->_thread_id, group->_icon, group->_icon_owner);
+    }
+}
+
+void FileService::RefreshFriendIcons()
+{
+    if (!_connected || !_sessionReady)
+        return;
+    auto mgr = UserMgr::GetInstance();
+    const int count = mgr->FriendCount();
+    for (int i = 0; i < count; ++i) {
+        const auto info = mgr->FriendAt(i);
+        if (info)
+            CacheContactIcon(info->_uid, info->_icon);
     }
 }
 
@@ -198,9 +206,6 @@ void FileService::CacheGroupIcon(qint64 threadId, const QString &iconName, int o
         UserMgr::GetInstance()->SetGroupIcon(threadId, QUrl::fromLocalFile(target).toString());
         return;
     }
-    if (QFileInfo::exists(target))
-        QFile::remove(target);
-
     //标记这次下载的用途：完成后既不能当成自己的头像，也不能当成某个联系人的头像
     _group_icons.insert(iconName);
     RequestResource(ownerUid, iconName, target);
@@ -219,14 +224,15 @@ void FileService::CacheContactIcon(int uid, const QString &iconName)
         UserMgr::GetInstance()->SetContactIcon(uid, QUrl::fromLocalFile(target).toString()); //直接换成 file URL
         return;
     }
-    if (QFileInfo::exists(target))
-        QFile::remove(target); //下载中断留下的残图不能继续用
     RequestResource(uid, iconName, target); //没有缓存才真正走网络
 }
 
 void FileService::RequestResource(int ownerUid, const QString &iconName, const QString &targetPath)
 {
     if (ownerUid <= 0 || iconName.isEmpty() || targetPath.isEmpty()) //参数不完整不发请求
+        return;
+    //等原下载结束，避免重新同步列表时删掉正在写入的文件。
+    if (UserMgr::GetInstance()->GetDownloadFile(iconName))
         return;
 
     //调用方可能在下载开始后又调用了一次，这里再检查一次本地文件，命中就直接发布
@@ -244,10 +250,6 @@ void FileService::RequestResource(int ownerUid, const QString &iconName, const Q
     }
     if (QFileInfo::exists(targetPath))
         QFile::remove(targetPath); //半截文件不能接着写，从seq=1重新传时会覆盖
-
-    //同名资源只允许一个下载任务，避免多个列表同时请求同一头像时重复占连接
-    if (UserMgr::GetInstance()->GetDownloadFile(iconName))
-        return;
 
     auto info = std::make_shared<DownloadFileInfo>(); //一次下载的本地状态
     info->_name = iconName; //资源名，回包按它找回这条记录

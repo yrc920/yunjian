@@ -4,10 +4,13 @@ import YunJian
 
 // 联系人页的加好友浮层：说明、搜索按钮和结果都在这里，输入框仍是上方那一条。
 // 搜索、已是好友、已发申请、未找到都在浮层内表达，只有填写申请时才打开表单。
-Rectangle {
+PopoverFrame {
     id: root
 
     required property ChatBridge controller
+    title: "添加朋友"
+    closeLabel: "关闭添加朋友"
+    onCloseRequested: controller.closeAddFriend()
     property bool floatingInput: false
     property real maxHeight: implicitHeight
     property alias inputSlot: inputSlot
@@ -22,77 +25,25 @@ Rectangle {
     readonly property bool sent: controller.applyState === ChatBridge.ApplySent
     readonly property bool failed: controller.applyState === ChatBridge.ApplyFailed
 
-    implicitHeight: content.implicitHeight + 24
+    implicitHeight: body.y + scroll.contentHeight + border.width
     height: Math.min(implicitHeight, maxHeight)
-    radius: 12
-    color: Theme.surfaceFloating
-    border.width: 1
-    border.color: Theme.line
-    clip: true
-
-    // 空白区域也吃掉点击，避免穿透到下面的列表遮罩
-    MouseArea {
-        anchors.fill: parent
-        acceptedButtons: Qt.AllButtons
-    }
 
     Flickable {
         id: scroll
+        parent: root.body
         anchors.fill: parent
         contentWidth: width
-        contentHeight: content.implicitHeight + 24
+        contentHeight: content.implicitHeight + 16
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height
         ScrollBar.vertical: AppScrollBar {}
 
         Column {
             id: content
-            x: 14
-            y: 12
-            width: parent.width - 28
+            x: 12
+            y: 8
+            width: scroll.width - 24
             spacing: 10
-
-            Item {
-                width: parent.width
-                height: 28
-
-                Text {
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "添加朋友"
-                    color: Theme.textPrimary
-                    font.pixelSize: Theme.fontSmall
-                    font.weight: Font.DemiBold
-                }
-                Rectangle {
-                    id: closeButton
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 28
-                    height: 28
-                    radius: Theme.controlRadius
-                    color: closeArea.containsMouse || activeFocus ? Theme.selected : "transparent"
-                    activeFocusOnTab: true
-                    Accessible.role: Accessible.Button
-                    Accessible.name: "关闭添加朋友"
-                    Accessible.onPressAction: root.controller.closeAddFriend()
-                    Keys.onSpacePressed: root.controller.closeAddFriend()
-                    Keys.onReturnPressed: root.controller.closeAddFriend()
-                    AppIcon {
-                        anchors.centerIn: parent
-                        name: "close"
-                        size: 14
-                        color: Theme.textSecondary
-                    }
-                    MouseArea {
-                        id: closeArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.controller.closeAddFriend()
-                    }
-                }
-            }
 
             Item {
                 id: inputSlot
@@ -155,12 +106,29 @@ Rectangle {
                                 elide: Text.ElideRight
                             }
                             // 昵称展示在上方，这里补用户名与 ID，避免同名时认错人
-                            Text {
-                                text: "@" + (root.result.name || "") + "  ·  ID  " + (root.result.uid || "")
-                                textFormat: Text.PlainText
-                                color: Theme.textSecondary
-                                font.pixelSize: Theme.fontCaption
-                                elide: Text.ElideRight
+                            Item {
+                                width: parent.width
+                                height: userId.implicitHeight
+                                Text {
+                                    id: username
+                                    anchors.left: parent.left
+                                    anchors.right: userId.left
+                                    anchors.rightMargin: 6
+                                    text: "@" + (root.result.name || "")
+                                    textFormat: Text.PlainText
+                                    color: Theme.textSecondary
+                                    font.pixelSize: Theme.fontCaption
+                                    elide: Text.ElideRight
+                                    HoverHandler { id: usernameHover }
+                                    AppToolTip { text: username.text; hovered: username.truncated && usernameHover.hovered }
+                                }
+                                Text {
+                                    id: userId
+                                    anchors.right: parent.right
+                                    text: "ID " + (root.result.uid || "")
+                                    color: Theme.textSecondary
+                                    font.pixelSize: Theme.fontCaption
+                                }
                             }
                         }
                     }

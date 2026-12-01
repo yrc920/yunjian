@@ -2,7 +2,8 @@
 #define GROUPSERVICE_H
 
 #include <QObject>
-#include <QSet>
+#include <QHash>
+#include <QJsonArray>
 #include <QString>
 #include <QStringList>
 #include "singleton.h"
@@ -44,10 +45,17 @@ private:
     //5009：把资料、成员数、系统消息分别落到 UserMgr
     void applyGroupChanged(const QJsonObject &data);
     void appendSystemMessage(qint64 thread_id, const QJsonObject &message);
+    void requestGroupInfoPage(qint64 thread_id, int offset, qint64 request_id);
 
     bool _creating = false; //一次只允许一个建群请求在途，避免回包串号
     int _createToken = 0; //超时回调用它丢弃过期的请求
-    QSet<qint64> _pending_info; //正在拉资料的群，防止重复请求
+    struct PendingGroupInfo {
+        qint64 requestId;
+        int offset = 0;
+        QJsonArray members;
+    };
+    QHash<qint64, PendingGroupInfo> _pending_info;
+    qint64 _next_info_request = 0;
 };
 
 #endif // GROUPSERVICE_H

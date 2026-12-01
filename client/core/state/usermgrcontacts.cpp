@@ -202,6 +202,10 @@ void UserMgr::AppendFriendList(QJsonArray array) {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     emit FriendListAboutToChange();
     QSet<int> incoming;
+    QSet<int> listed;
+    for (const auto &info : _friend_list)
+        if (info)
+            listed.insert(info->_uid);
     QVector<StoredFriend> stored;
     qint64 order = 0;
     for (const QJsonValue& value : array) {
@@ -212,7 +216,7 @@ void UserMgr::AppendFriendList(QJsonArray array) {
         auto sex = value["sex"].toInt();
         auto uid = value["uid"].toInt();
         auto back = value["back"].toString();
-        if (uid <= 0)
+        if (uid <= 0 || incoming.contains(uid))
             continue;
         //标签随好友列表下发；缺字段时是空数组，不影响旧数据
         QStringList tags;
@@ -229,7 +233,6 @@ void UserMgr::AppendFriendList(QJsonArray array) {
         incoming.insert(uid);
         if (!info) {
             info = std::make_shared<FriendInfo>(uid, name, nick, icon, sex, desc, back);
-            _friend_list.push_back(info);
             _friend_map.insert(uid, info);
         } else {
             info->_name = name;
@@ -240,6 +243,8 @@ void UserMgr::AppendFriendList(QJsonArray array) {
             info->_back = back;
             info->_is_friend = true;
         }
+        if (!listed.contains(uid))
+            _friend_list.push_back(info);
         info->_tags = tags;
         stored.push_back(storedFromFriend(*info, ++order));
     }
@@ -459,14 +464,19 @@ void UserMgr::AppendChatThreads(const QJsonArray &threads)
             continue;
         auto info = GetFriendById(uid);
         if (!info) {
-            //已删好友但服务端仍有会话：保留一个"非好友"对象，会话列表照样能看到历史
+            //会话先于联系人列表到达时也用服务端给出的关系。
             info = std::make_shared<FriendInfo>(uid, item.value("name").toString(),
                 item.value("nick").toString(), item.value("icon").toString(),
                 item.value("sex").toInt(), QString(), QString());
-            info->_is_friend = false;
+            info->_is_friend = item.value("is_friend").toBool();
             _friend_map[uid] = info;
             //落一条最小资料：否则重启后这个会话没有对象可挂，历史也读不回来
             LocalStore::GetInstance()->SaveFriend(storedFromFriend(*info, 0));
+        } else if (item.contains("is_friend") && !info->isAccountClosed()
+                   && info->_is_friend != item.value("is_friend").toBool()) {
+            info->_is_friend = item.value("is_friend").toBool();
+            LocalStore::GetInstance()->SaveFriend(storedFromFriend(*info, 0));
+            emit FriendRelationChanged(uid);
         }
         info->_chat_thread->_thread_id = thread_id;
         if (item.value("name").toString() == QString::fromStdString(ClosedAccountName(uid)))

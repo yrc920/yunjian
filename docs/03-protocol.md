@@ -166,7 +166,7 @@
 
 **5001 → 5002**：`{fromuid,name,members[]}`；一次最多 50 人，成员必须是好友。响应 `{thread_id,thread_type,group,members[],system_message}`。
 
-**5003 → 5004**：`{thread_id}` → `{group,members[]}`；
+**5003 → 5004** 使用 `{fromuid,thread_id,offset,request_id}` 拉取群资料和成员页。首个 `offset` 为 0，响应回显 `offset` 和 `request_id`。客户端读取 `next_offset` 继续分页，直到它为 0 后一次更新成员名单。
 
 ```json
 "group": {"thread_id":3,"name":"项目群","notice":"","icon":"<md5>.png",

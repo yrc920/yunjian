@@ -22,6 +22,7 @@ FocusScope {
     readonly property bool historySyncing: controller ? controller.historySyncing : false
     readonly property bool searching: controller ? controller.messageSearchPending : false
     signal closeRequested()
+    Keys.onEscapePressed: root.closeRequested()
 
     onOpenChanged: {
         if (open) {
@@ -56,6 +57,13 @@ FocusScope {
         if (query.length > 0)
             runSearch()
         Qt.callLater(input.forceInputFocus)
+    }
+
+    function openResult(result) {
+        if (!controller || !result)
+            return
+        controller.openMessageResult(result.threadId, result.kind, result.peerUid, result.messageId)
+        root.closeRequested()
     }
 
     Rectangle {
@@ -108,32 +116,16 @@ FocusScope {
                 }
             }
 
-            Rectangle {
+            ToolIcon {
                 id: closeButton
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 width: 34
                 height: 34
-                radius: 8
-                color: closeArea.containsMouse ? Theme.panelAlt : "transparent"
-                activeFocusOnTab: true
-                Accessible.role: Accessible.Button
-                Accessible.name: "关闭消息搜索"
-                Keys.onReturnPressed: root.closeRequested()
-                Keys.onSpacePressed: root.closeRequested()
-                AppIcon {
-                    anchors.centerIn: parent
-                    name: "close"
-                    size: 16
-                    color: Theme.textSecondary
-                }
-                MouseArea {
-                    id: closeArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.closeRequested()
-                }
+                kind: "close"
+                label: "关闭消息搜索"
+                usable: true
+                onClicked: root.closeRequested()
             }
         }
 
@@ -147,44 +139,41 @@ FocusScope {
             anchors.topMargin: 12
             spacing: 8
 
-            Rectangle {
-                width: 78
-                height: 28
-                radius: 14
-                enabled: root.currentThreadId > 0
-                opacity: enabled ? 1 : 0.45
-                color: root.currentOnly ? Theme.selected : "transparent"
-                border.width: 1
-                border.color: root.currentOnly ? Theme.primary : Theme.line
-                Text {
-                    anchors.centerIn: parent
-                    text: "当前会话"
-                    font.pixelSize: Theme.fontCaption
-                    color: root.currentOnly ? Theme.primary : Theme.textSecondary
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.chooseScope(true)
-                }
-            }
-            Rectangle {
-                width: 78
-                height: 28
-                radius: 14
-                color: !root.currentOnly ? Theme.selected : "transparent"
-                border.width: 1
-                border.color: !root.currentOnly ? Theme.primary : Theme.line
-                Text {
-                    anchors.centerIn: parent
-                    text: "全部会话"
-                    font.pixelSize: Theme.fontCaption
-                    color: !root.currentOnly ? Theme.primary : Theme.textSecondary
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.chooseScope(false)
+            Repeater {
+                model: ["当前会话", "全部会话"]
+                Rectangle {
+                    required property int index
+                    required property string modelData
+                    readonly property bool only: index === 0
+                    readonly property bool selected: root.currentOnly === only
+                    width: 78
+                    height: 28
+                    radius: 14
+                    enabled: !only || root.currentThreadId > 0
+                    opacity: enabled ? 1 : 0.45
+                    activeFocusOnTab: enabled
+                    color: selected || scopeArea.containsMouse ? Theme.selected : "transparent"
+                    border.width: activeFocus ? 2 : 1
+                    border.color: activeFocus ? Theme.focusRing : selected ? Theme.primary : Theme.line
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: modelData
+                    Accessible.checked: selected
+                    Accessible.onPressAction: root.chooseScope(only)
+                    Keys.onReturnPressed: root.chooseScope(only)
+                    Keys.onSpacePressed: root.chooseScope(only)
+                    Text {
+                        anchors.centerIn: parent
+                        text: parent.modelData
+                        font.pixelSize: Theme.fontCaption
+                        color: parent.selected ? Theme.primary : Theme.textSecondary
+                    }
+                    MouseArea {
+                        id: scopeArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.chooseScope(parent.only)
+                    }
                 }
             }
             Text {
@@ -236,14 +225,24 @@ FocusScope {
             anchors.bottomMargin: 12
             spacing: 2
             model: root.controller ? root.controller.messageSearchResults : []
+            visible: count > 0
+            activeFocusOnTab: true
+            keyNavigationEnabled: true
+            onActiveFocusChanged: if (activeFocus && currentIndex < 0 && count > 0) currentIndex = 0
+            Keys.onReturnPressed: if (currentItem) root.openResult(currentItem.modelData)
             // 右侧留 12px 给滚动条，行与时间都不被压住
             ScrollBar.vertical: ScrollBar { width: 8 }
 
             delegate: Rectangle {
+                required property var modelData
                 width: ListView.view.width - 12
                 height: 66
                 radius: 8
-                color: rowArea.containsMouse ? Theme.selected : "transparent"
+                color: rowArea.containsMouse || (resultList.activeFocus && ListView.isCurrentItem)
+                    ? Theme.selected : "transparent"
+                Accessible.role: Accessible.Button
+                Accessible.name: modelData.threadTitle + "，" + modelData.snippet
+                Accessible.onPressAction: root.openResult(modelData)
 
                 Column {
                     anchors.left: parent.left
@@ -288,13 +287,7 @@ FocusScope {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        if (!root.controller)
-                            return
-                        root.controller.openMessageResult(modelData.threadId, modelData.kind,
-                                                          modelData.peerUid, modelData.messageId)
-                        root.closeRequested()
-                    }
+                    onClicked: root.openResult(modelData)
                 }
             }
         }

@@ -1,8 +1,11 @@
 #include "autologinstore.h"
 #include "localstore.h"
 #include "userdata.h"
+#include "usermgr.h"
 
 #include <QDir>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -24,7 +27,9 @@ private slots:
     void recalledAttachmentStaysHiddenDuringReplay();
     void clearingHistoryKeepsAccountCursor();
     void sendingAndAcknowledgedRowsMerge();
+    void groupSystemMessageMergesWithHistory();
     void autoLoginKeepsTokenWithoutCachedRoutes();
+    void threadSnapshotKeepsFriendWhenContactsArriveLater();
 
 private:
     QString testRoot;
@@ -201,6 +206,31 @@ void LocalStoreTest::sendingAndAcknowledgedRowsMerge()
     QCOMPARE(pending->_message_id, 8);
 }
 
+void LocalStoreTest::groupSystemMessageMergesWithHistory()
+{
+    const auto content = QStringLiteral("群主 创建了群聊");
+    const auto live = std::make_shared<TextChatData>(
+        QString{}, content, 10, 0, 8, 1, ChatMessageStatus::Sent);
+    live->_msg_type = ChatMsgType::System;
+    const auto history = std::make_shared<TextChatData>(*live);
+    history->_msg_id = QStringLiteral("sys_group_created");
+    const auto other = std::make_shared<TextChatData>(*history);
+    other->_msg_id = QStringLiteral("sys_other_notice");
+    other->_message_id = 9;
+
+    ChatThreadData liveFirst;
+    liveFirst.AppendMsgs({live});
+    liveFirst.AppendMsgs({history, other});
+    QCOMPARE(liveFirst._chat_msgs.size(), std::size_t{2});
+    QCOMPARE(liveFirst._chat_msgs.front()->_message_id, 8);
+    QCOMPARE(liveFirst._chat_msgs.back()->_message_id, 9);
+
+    ChatThreadData historyFirst;
+    historyFirst.AppendMsgs({history});
+    historyFirst.AppendMsgs({live});
+    QCOMPARE(historyFirst._chat_msgs.size(), std::size_t{1});
+}
+
 void LocalStoreTest::autoLoginKeepsTokenWithoutCachedRoutes()
 {
     const QTemporaryDir settingsDir;
@@ -226,6 +256,25 @@ void LocalStoreTest::autoLoginKeepsTokenWithoutCachedRoutes()
     AutoLoginStore::Save(input);
     QVERIFY(!AutoLoginStore::Load(loaded));
     AutoLoginStore::Clear();
+}
+
+void LocalStoreTest::threadSnapshotKeepsFriendWhenContactsArriveLater()
+{
+    auto mgr = UserMgr::GetInstance();
+    const QJsonObject peer{{"uid", 22}, {"name", "friend"}};
+    auto thread = peer;
+    thread.insert("thread_id", 451);
+    thread.insert("thread_type", 1);
+    thread.insert("is_friend", true);
+    mgr->AppendChatThreads(QJsonArray{thread});
+    QVERIFY(mgr->CheckFriendById(22));
+
+    mgr->AppendFriendList(QJsonArray{peer});
+    QCOMPARE(mgr->FriendCount(), 1);
+    QCOMPARE(mgr->FriendAt(0)->_chat_thread->_thread_id, 451);
+    mgr->AppendFriendList(QJsonArray{peer});
+    QCOMPARE(mgr->FriendCount(), 1);
+    mgr->ClearSession();
 }
 
 QTEST_GUILESS_MAIN(LocalStoreTest)

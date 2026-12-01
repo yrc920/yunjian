@@ -132,10 +132,14 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 	std::lock_guard<std::mutex> storage_lock(StoragePathLock(task->_uid, task->_name));
 	bool reused = false;
 	try {
-		const bool final_exists = (task->_seq == 1 || task->_last)
-			&& boost::filesystem::exists(final_path)
-			&& boost::filesystem::file_size(final_path) == static_cast<boost::uintmax_t>(task->_total_size)
-			&& DigestMatches(final_path, task->_digest);
+		const bool final_exists = (task->_seq == 1 || task->_last) && boost::filesystem::exists(final_path);
+		if (final_exists && (boost::filesystem::file_size(final_path) != static_cast<boost::uintmax_t>(task->_total_size)
+			|| !DigestMatches(final_path, task->_digest))) {
+			if (task->_seq == 1)
+				LogicSystem::GetInstance()->RemoveFileInfo(file_info);
+			FinishTask(task, ResourceError::FileDataInvalid);
+			return;
+		}
 		reused = final_exists && task->_seq == 1;
 		if (final_exists) {
 			//新引用和群头像写回之间也享有完整的回收宽限期。

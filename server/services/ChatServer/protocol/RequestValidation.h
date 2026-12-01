@@ -187,7 +187,9 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
         return Success;
     }
     if (id == ID_GET_GROUP_INFO_REQ) {
-        return root["thread_id"].isInt64() && root["thread_id"].asInt64() > 0
+        const bool offset_valid = !root.isMember("offset")
+            || (root["offset"].isUInt() && root["offset"].asUInt() <= MAX_GROUP_MEMBER);
+        return root["thread_id"].isInt64() && root["thread_id"].asInt64() > 0 && offset_valid
             ? Success : Error_Json;
     }
     if (id == ID_UPDATE_GROUP_REQ) {

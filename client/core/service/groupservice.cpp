@@ -63,15 +63,30 @@ GroupService::GroupService()
 
     connect(tcp, &TcpMgr::sig_group_info, this, [this](const QJsonObject &data) {
         const qint64 threadId = data.value("thread_id").toVariant().toLongLong();
-        _pending_info.remove(threadId);
+        auto pending = _pending_info.find(threadId);
+        if (pending == _pending_info.end()
+            || (data.contains("request_id") && pending->requestId != data.value("request_id").toInteger())
+            || pending->offset != data.value("offset").toInt())
+            return;
         if (data.value("error").toInt(1) != 0) {
+            _pending_info.erase(pending);
             emit infoLoaded(false, threadId, QStringLiteral("群资料加载失败"));
             return;
         }
+        for (const auto &member : data.value("members").toArray())
+            pending->members.append(member);
+        const int next = data.value("next_offset").toInt();
+        if (next > pending->offset) {
+            pending->offset = next;
+            requestGroupInfoPage(threadId, next, pending->requestId);
+            return;
+        }
+        const auto members = std::move(pending->members);
+        _pending_info.erase(pending);
         auto *mgr = UserMgr::GetInstance().get();
         const bool known = mgr->GetGroup(threadId) != nullptr;
         mgr->ApplyGroupProfile(data.value("group").toObject());
-        mgr->SetGroupMembers(threadId, data.value("members").toArray());
+        mgr->SetGroupMembers(threadId, members);
         emit infoLoaded(true, threadId, QString());
         //第一次拿到这个群（被邀请后补拉）：让会话层把历史与首条系统消息拉回来
         if (!known)
@@ -156,14 +171,22 @@ void GroupService::RequestGroupInfo(qint64 thread_id)
 {
     if (thread_id <= 0 || _pending_info.contains(thread_id))
         return;
-    _pending_info.insert(thread_id);
-    QTimer::singleShot(10000, this, [this, thread_id] {
-        if (!_pending_info.remove(thread_id))
+    const qint64 requestId = ++_next_info_request;
+    _pending_info.insert(thread_id, {requestId, 0, {}});
+    QTimer::singleShot(10000, this, [this, thread_id, requestId] {
+        const auto pending = _pending_info.find(thread_id);
+        if (pending == _pending_info.end() || pending->requestId != requestId)
             return;
+        _pending_info.erase(pending);
         emit infoLoaded(false, thread_id, QStringLiteral("群资料加载超时"));
     });
+    requestGroupInfoPage(thread_id, 0, requestId);
+}
+
+void GroupService::requestGroupInfoPage(qint64 thread_id, int offset, qint64 request_id)
+{
     QJsonObject frame{{"fromuid", UserMgr::GetInstance()->GetUid()},
-                      {"thread_id", thread_id}};
+                      {"thread_id", thread_id}, {"offset", offset}, {"request_id", request_id}};
     emit TcpMgr::GetInstance()->sig_send_data(ReqId::ID_GET_GROUP_INFO_REQ,
         QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }

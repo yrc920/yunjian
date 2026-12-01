@@ -4,6 +4,23 @@
 #include <unordered_map>
 #include "logging/Log.h"
 
+namespace {
+
+bool LockPrivateThread(MysqlSession& session, long long thread_id, int sender_id, int recv_id)
+{
+	return !session.sql(
+		"SELECT 1 FROM conversation c "
+		"JOIN conversation_member sender ON sender.thread_id=c.thread_id AND sender.uid=? "
+		"JOIN conversation_member recipient ON recipient.thread_id=c.thread_id AND recipient.uid=? "
+		"WHERE c.thread_id=? AND c.thread_type=1 AND c.state=0 "
+		"AND EXISTS (SELECT 1 FROM friend f WHERE f.self_id=sender.uid AND f.friend_id=recipient.uid) "
+		"AND EXISTS (SELECT 1 FROM friend f WHERE f.self_id=recipient.uid AND f.friend_id=sender.uid) "
+		"FOR UPDATE OF c")
+		.bind(sender_id).bind(recv_id).bind(thread_id).execute().fetchOne().isNull();
+}
+
+} // namespace
+
 int MysqlDao::AdvanceReadCursor(int uid, long long thread_id, long long message_id,
 	int& notify_uid)
 {
@@ -310,12 +327,13 @@ bool MysqlDao::GetChatThreads(int uid, long long last_thread_id, int limit,
 			"peer.last_read_message_id, unread.first_id, "
 			"IF(c.last_message_at >= DATE_SUB(NOW(), INTERVAL 365 DAY), c.last_message_id, 0), "
 			"c.change_revision, tail.msg_type, tail.sender_id, tail.state, "
-			"IF(tail.msg_type IN (0, 4), LEFT(tail.content, 96), '') "
+			"IF(tail.msg_type IN (0, 4), LEFT(tail.content, 96), ''), (f.friend_id IS NOT NULL) "
 			"FROM conversation c "
 			"JOIN conversation_member cm ON cm.thread_id = c.thread_id AND cm.uid = ? "
 			"LEFT JOIN conversation_member peer ON c.thread_type = 1 "
 			"AND peer.thread_id = c.thread_id AND peer.uid <> cm.uid "
 			"LEFT JOIN user u ON u.uid = peer.uid "
+			"LEFT JOIN friend f ON f.self_id=cm.uid AND f.friend_id=peer.uid "
 			"LEFT JOIN chat_message tail ON tail.message_id=c.last_message_id AND tail.upload_state=1 "
 			"AND tail.created_at >= DATE_SUB(NOW(), INTERVAL 365 DAY) "
 			"LEFT JOIN LATERAL (SELECT COUNT(*) AS total, MIN(m.message_id) AS first_id, "
@@ -347,6 +365,7 @@ bool MysqlDao::GetChatThreads(int uid, long long last_thread_id, int limit,
 					info.peer_nick = row[6].isNull() ? "" : row[6].get<std::string>();
 					info.peer_icon = row[7].isNull() ? "" : row[7].get<std::string>();
 					info.peer_sex = row[8].isNull() ? 0 : row[8].get<int>();
+					info.peer_is_friend = row[27].get<int>() != 0;
 					info.peer_read_message_id = row[19].isNull() ? 0 : row[19].get<int64_t>();
 				}
 				else {
@@ -502,20 +521,7 @@ bool MysqlDao::SaveChatMessages(int sender_id, int recv_id, long long thread_id,
 		return false;
 	try {
 		con->startTransaction();
-		//一次查询同时确认两件事：会话属于这两个人、双向好友关系都还在。
-		//原实现先查好友、再查归属，要借两次连接、多两次往返
-		const int low = std::min(sender_id, recv_id);
-		const int high = std::max(sender_id, recv_id);
-		auto member = con->sql(
-			"SELECT 1 FROM conversation_member cm "
-			"JOIN conversation c ON c.thread_id = cm.thread_id "
-			"WHERE cm.thread_id = ? AND cm.uid = ? AND c.thread_type = 1 "
-			"AND EXISTS (SELECT 1 FROM friend f1 WHERE f1.self_id = ? AND f1.friend_id = ?) "
-			"AND EXISTS (SELECT 1 FROM friend f2 WHERE f2.self_id = ? AND f2.friend_id = ?) FOR UPDATE OF c")
-			.bind(thread_id).bind(sender_id).bind(low).bind(high)
-			.bind(high).bind(low)
-			.execute().fetchOne();
-		if (member.isNull()) {
+		if (!LockPrivateThread(*con, thread_id, sender_id, recv_id)) {
 			con->rollback();
 			return false;
 		}
@@ -620,19 +626,7 @@ bool MysqlDao::SaveResourceMessage(int sender_id, int recv_id, long long thread_
 		return false;
 	try {
 		con->startTransaction();
-		//与文本消息一样，一次查询同时校验会话归属与双向好友关系
-		const int low = std::min(sender_id, recv_id);
-		const int high = std::max(sender_id, recv_id);
-		auto member = con->sql(
-			"SELECT 1 FROM conversation_member cm "
-			"JOIN conversation c ON c.thread_id = cm.thread_id "
-			"WHERE cm.thread_id = ? AND cm.uid = ? AND c.thread_type = 1 "
-			"AND EXISTS (SELECT 1 FROM friend f1 WHERE f1.self_id = ? AND f1.friend_id = ?) "
-			"AND EXISTS (SELECT 1 FROM friend f2 WHERE f2.self_id = ? AND f2.friend_id = ?) FOR UPDATE OF c")
-			.bind(thread_id).bind(sender_id).bind(low).bind(high)
-			.bind(high).bind(low)
-			.execute().fetchOne();
-		if (member.isNull()) {
+		if (!LockPrivateThread(*con, thread_id, sender_id, recv_id)) {
 			con->rollback();
 			return false;
 		}

@@ -54,7 +54,7 @@ bool LoadGroupMembers(MysqlSession& session, long long thread_id,
 		"SELECT cm.uid, u.name, u.nick, u.icon, u.sex, cm.role, cm.nickname, "
 		"UNIX_TIMESTAMP(cm.joined_at) "
 		"FROM conversation_member cm JOIN user u ON u.uid = cm.uid "
-		"WHERE cm.thread_id = ? ORDER BY cm.role DESC, cm.joined_at ASC")
+		"WHERE cm.thread_id = ? ORDER BY cm.role DESC, cm.joined_at ASC, cm.uid ASC")
 		.bind(thread_id).execute();
 	auto row = res.fetchOne();
 	while (!row.isNull()) {
@@ -232,6 +232,9 @@ int MysqlDao::UpdateGroupField(long long thread_id, int uid, GroupField field,
 	if (!con)
 		return ErrorCodes::RPCFailed;
 	try {
+		GroupTransaction transaction(*con);
+		if (!LockActiveGroup(*con, thread_id))
+			return ErrorCodes::GroupNotFound;
 		const int role = GetGroupRoleOn(con.Get(), thread_id, uid);
 		if (role < 0)
 			return ErrorCodes::GroupNotFound;
@@ -245,6 +248,7 @@ int MysqlDao::UpdateGroupField(long long thread_id, int uid, GroupField field,
 				con->sql("UPDATE conversation SET icon = ?, icon_owner = ? "
 					"WHERE thread_id = ? AND thread_type = 2")
 					.bind(value).bind(uid).bind(thread_id).execute();
+				transaction.Commit();
 				return ErrorCodes::Success;
 			}
 			//列名来自固定分支，不接受外部拼串
@@ -252,6 +256,7 @@ int MysqlDao::UpdateGroupField(long long thread_id, int uid, GroupField field,
 			con->sql(std::string("UPDATE conversation SET ") + column + " = ? "
 				"WHERE thread_id = ? AND thread_type = 2")
 				.bind(value).bind(thread_id).execute();
+			transaction.Commit();
 			return ErrorCodes::Success;
 		}
 
@@ -259,6 +264,7 @@ int MysqlDao::UpdateGroupField(long long thread_id, int uid, GroupField field,
 			con->sql(
 				"UPDATE conversation_member SET nickname = ? WHERE thread_id = ? AND uid = ?")
 				.bind(value).bind(thread_id).bind(uid).execute();
+			transaction.Commit();
 			return ErrorCodes::Success;
 		}
 
@@ -267,6 +273,7 @@ int MysqlDao::UpdateGroupField(long long thread_id, int uid, GroupField field,
 			"UPDATE conversation_member SET muted = ? WHERE thread_id = ? AND uid = ?")
 			.bind(target ? 1 : 0).bind(thread_id).bind(uid).execute();
 		applied = target ? "1" : "0";
+		transaction.Commit();
 		return ErrorCodes::Success;
 	}
 	catch (MysqlError& e) {
@@ -562,10 +569,11 @@ bool MysqlDao::AddGroupSystemMessage(long long thread_id, int actor,
 		con->startTransaction();
 		con->sql("SELECT thread_id FROM conversation WHERE thread_id = ? FOR UPDATE")
 			.bind(thread_id).execute().fetchOne();
+		const auto system_id = NextSystemMsgId();
 		con->sql(
 			"INSERT INTO chat_message (thread_id, sender_id, recv_id, client_msg_id, content, "
 			"msg_type, state, upload_state, mentions) VALUES (?, ?, 0, ?, ?, 4, 0, 1, '')")
-			.bind(thread_id).bind(actor).bind(NextSystemMsgId()).bind(content).execute();
+			.bind(thread_id).bind(actor).bind(system_id).bind(content).execute();
 		auto id_row = con->sql("SELECT LAST_INSERT_ID()").execute().fetchOne();
 		if (id_row.isNull()) {
 			con->rollback();
@@ -587,6 +595,7 @@ bool MysqlDao::AddGroupSystemMessage(long long thread_id, int actor,
 		message.thread_id = thread_id;
 		message.sender_id = actor;
 		message.recv_id = 0;
+		message.client_msg_id = system_id;
 		message.content = content;
 		message.msg_type = 4;
 		message.created_at = created_at;

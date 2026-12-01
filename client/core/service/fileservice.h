@@ -29,6 +29,7 @@ public:
     void ConnectToResource(const ServerInfo &info); //建立资源服务器连接
     void CloseResource(); //退出登录/换账号时断开，并清理下载归属
     void OnSessionReady(); //聊天登录完成，可以拉取缺失头像
+    void RefreshFriendIcons();
 
     void UploadAvatar(const QString &path); //裁剪器保存后的PNG路径
     //聊天资源（图片/视频/文件，以及视频首帧）走通用上传通道(6001)；

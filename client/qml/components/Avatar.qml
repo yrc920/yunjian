@@ -66,7 +66,9 @@ Rectangle {
     Image {
         id: picture
         anchors.fill: parent
-        source: root.source.startsWith(":/") ? "qrc" + root.source : root.source
+        //服务器的裸文件名需要先由资源线程拉取，等待期间显示首字。
+        source: root.source.startsWith(":/") ? "qrc" + root.source
+            : /[:/\\]/.test(root.source) ? root.source : ""
         fillMode: Image.PreserveAspectCrop
         visible: status === Image.Ready
         layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software

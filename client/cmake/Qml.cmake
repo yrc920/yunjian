@@ -69,6 +69,7 @@ set(YUNJIAN_QML_FILES
     qml/components/ContextMenu.qml
     qml/components/EditableField.qml
     qml/components/PageHeader.qml
+    qml/components/PopoverFrame.qml
     qml/components/PaperCompanion.qml
     qml/components/EnvelopeSeal.qml
     qml/components/SearchField.qml

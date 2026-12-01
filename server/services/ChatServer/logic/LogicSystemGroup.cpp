@@ -199,7 +199,7 @@ void LogicSystem::CreateGroup(std::shared_ptr<CSession> session,
 void LogicSystem::GetGroupInfo(std::shared_ptr<CSession> session,
 	const short&, const Json::Value& root)
 {
-
+	constexpr std::size_t page_size = 80;
 	Json::Value response;
 	response["error"] = ErrorCodes::Success;
 	Defer defer([&response, session]() {
@@ -213,6 +213,10 @@ void LogicSystem::GetGroupInfo(std::shared_ptr<CSession> session,
 		return;
 	}
 	response["thread_id"] = Json::Int64(thread_id);
+	const auto offset = root.get("offset", 0).asUInt();
+	response["offset"] = offset;
+	if (root["request_id"].isInt64())
+		response["request_id"] = root["request_id"];
 
 	GroupInfo info;
 	std::vector<GroupMemberInfo> members;
@@ -236,7 +240,10 @@ void LogicSystem::GetGroupInfo(std::shared_ptr<CSession> session,
 	//昵称、头像、性别都来自 user 表，单独带在 members 里，客户端不需要再逐个拉资料
 	response["group"] = group_json;
 	response["members"] = Json::arrayValue;
-	for (const auto& member : members) {
+	const auto end = root.isMember("offset") ? std::min(members.size(), offset + page_size) : members.size();
+	response["next_offset"] = end < members.size() ? static_cast<unsigned>(end) : 0U;
+	for (std::size_t index = offset; index < end; ++index) {
+		const auto& member = members[index];
 		Json::Value item;
 		item["uid"] = member.uid;
 		item["name"] = member.name;
@@ -312,6 +319,10 @@ void LogicSystem::UpdateGroup(std::shared_ptr<CSession> session,
 		field = MysqlDao::GroupField::MyNickname;
 	}
 	else if (action == "mute") {
+		if (value != "0" && value != "1") {
+			response["error"] = ErrorCodes::Error_Json;
+			return;
+		}
 		field = MysqlDao::GroupField::Muted;
 	}
 	else {

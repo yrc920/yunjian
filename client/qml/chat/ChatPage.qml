@@ -172,7 +172,11 @@ Item {
         open: root.messageSearchOpen
         currentThreadId: root.currentThreadId
         currentKind: root.currentKind
-        onCloseRequested: root.messageSearchOpen = false
+        onCloseRequested: {
+            root.messageSearchOpen = false
+            if (!root.inputLocked)
+                root.focusComposer()
+        }
     }
 
     //Ctrl/Cmd+F 打开消息搜索

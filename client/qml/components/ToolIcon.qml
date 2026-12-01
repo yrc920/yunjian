@@ -6,7 +6,9 @@ Rectangle {
 
     property string kind: "emoji"
     property string label: ""
+    property int iconSize: 19
     property bool usable: false
+    property color highlightColor: Theme.panelAlt
     signal clicked()
 
     readonly property string tipText: label.length > 0 ? label : kind === "emoji" ? "表情"
@@ -19,7 +21,7 @@ Rectangle {
     height: 32
     radius: Theme.controlRadius
     activeFocusOnTab: usable
-    color: usable && (area.containsMouse || activeFocus) ? Theme.panelAlt : "transparent"
+    color: usable && (area.containsMouse || activeFocus) ? highlightColor : "transparent"
     opacity: usable ? 1 : 0.42
     Accessible.role: Accessible.Button
     Accessible.name: root.tipText
@@ -34,7 +36,7 @@ Rectangle {
 
     AppIcon {
         anchors.centerIn: parent
-        size: 19
+        size: root.iconSize
         name: root.kind
         color: Theme.textSecondary
     }

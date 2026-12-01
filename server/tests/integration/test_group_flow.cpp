@@ -9,6 +9,35 @@ using namespace integration;
 
 namespace {
 
+void SoloGroupCreation()
+{
+    const auto settings = Settings::Read();
+    ChatClient owner(Login(settings.gate, settings.user));
+    const auto created = owner.Request(ID_CREATE_GROUP_REQ, Object({
+        {"fromuid", owner.Uid()}, {"name", "ctest-solo-" + RunId().substr(0, 10)},
+        {"members", Json::Value(Json::arrayValue)},
+    }));
+    const auto thread = created["thread_id"].asInt64();
+    CHECK(thread > 0);
+    Defer cleanup([&] {
+        try {
+            GroupAction(owner, thread, "dismiss");
+        } catch (const std::exception& error) {
+            std::cerr << "Could not dismiss test group " << thread << ": " << error.what() << '\n';
+        }
+    });
+
+    const auto notification = owner.Wait(ID_NOTIFY_GROUP_CHANGED);
+    CHECK_EQ(notification["thread_id"].asInt64(), thread);
+    CHECK_EQ(notification["event"].asString(), "message");
+    const auto live = notification["message"];
+    CHECK(!live["msgid"].asString().empty());
+    const auto history = ChatHistory(owner, thread, 0)["text_array"];
+    CHECK_EQ(history.size(), 1U);
+    CHECK_EQ(history[0]["message_id"].asInt64(), live["message_id"].asInt64());
+    CHECK_EQ(history[0]["msgid"].asString(), live["msgid"].asString());
+}
+
 void GroupFlow()
 {
     const auto settings = Settings::Read();
@@ -57,6 +86,9 @@ void GroupFlow()
         }), error);
     };
     CHECK_EQ(getInfo(member)["group"]["my_role"].asInt(), 1);
+    member.Request(ID_UPDATE_GROUP_REQ, Object({
+        {"fromuid", member.Uid()}, {"thread_id", thread}, {"action", "mute"}, {"value", "unknown"},
+    }), ErrorCodes::Error_Json);
     const auto renamed = name + "-renamed";
     member.Request(ID_UPDATE_GROUP_REQ, Object({
         {"fromuid", member.Uid()}, {"thread_id", thread}, {"action", "name"}, {"value", renamed},
@@ -149,5 +181,6 @@ void GroupFlow()
 
 int main()
 {
-    return test::Run({{"group membership, permissions, history and dismissal", GroupFlow}});
+    return test::Run({{"solo group creation delivers one system message", SoloGroupCreation},
+                      {"group membership, permissions, history and dismissal", GroupFlow}});
 }

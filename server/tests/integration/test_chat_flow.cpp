@@ -63,6 +63,7 @@ void ChatFlow()
     }))["thread_list"];
     CHECK(std::any_of(snapshot.begin(), snapshot.end(), [&](const Json::Value& item) {
         return item["thread_id"].asInt64() == thread
+            && item["is_friend"].asBool()
             && item["preview"]["text"].asString() == "CTest message";
     }));
 

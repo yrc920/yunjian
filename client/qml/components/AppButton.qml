@@ -56,8 +56,25 @@ Rectangle {
     Row {
         anchors.centerIn: parent
         spacing: 8
-        Text { visible: root.text.length > 0; text: root.text; color: root._fg; font.pixelSize: Theme.fontBody; font.weight: Font.Medium }
-        AppIcon { visible: root.iconName.length > 0; name: root.iconName; color: root._fg; size: 17; anchors.verticalCenter: parent.verticalCenter }
+        Text {
+            visible: root.text.length > 0
+            width: Math.min(implicitWidth, Math.max(0, root.width - 16
+                - (buttonIcon.visible ? buttonIcon.width + parent.spacing : 0)))
+            text: root.text
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: root._fg
+            font.pixelSize: Theme.fontBody
+            font.weight: Font.Medium
+        }
+        AppIcon {
+            id: buttonIcon
+            visible: root.iconName.length > 0
+            name: root.iconName
+            color: root._fg
+            size: 17
+            anchors.verticalCenter: parent.verticalCenter
+        }
     }
     MouseArea {
         id: area

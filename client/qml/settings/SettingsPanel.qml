@@ -160,15 +160,23 @@ Rectangle {
 
         // 退出是收尾动作：从分隔线到栏底整块做悬停反馈，不留上下边距
         Item {
+            id: wideLogout
             anchors.left: parent.left
             anchors.right: parent.right
             height: 59
             anchors.bottom: parent.bottom
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: "退出登录"
+            Accessible.onPressAction: activate()
+            Keys.onReturnPressed: activate()
+            Keys.onSpacePressed: activate()
+            function activate() { if (root.controller) root.controller.askLogout() }
 
             Rectangle {
                 anchors.fill: parent
                 color: Theme.selected
-                opacity: logoutArea.containsMouse ? 1 : 0
+                opacity: logoutArea.containsMouse || wideLogout.activeFocus ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: 120 } }
             }
 
@@ -196,7 +204,7 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: if (root.controller) root.controller.askLogout()
+                onClicked: wideLogout.activate()
             }
         }
     }
@@ -214,14 +222,21 @@ Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             width: 48
             height: 48
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: "个人资料"
+            Accessible.onPressAction: activate()
+            Keys.onReturnPressed: activate()
+            Keys.onSpacePressed: activate()
+            function activate() { if (root.controller) root.controller.openMyProfile() }
 
             Rectangle {
                 anchors.fill: parent
                 radius: Theme.panelRadius
                 color: root.profileSelected ? Theme.panelBg
                      : (compactProfileArea.containsMouse ? Theme.selected : "transparent")
-                border.width: root.profileSelected ? 1 : 0
-                border.color: Theme.line
+                border.width: compactProfile.activeFocus ? 2 : root.profileSelected ? 1 : 0
+                border.color: compactProfile.activeFocus ? Theme.focusRing : Theme.line
             }
             Avatar {
                 anchors.centerIn: parent
@@ -237,7 +252,7 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: if (root.controller) root.controller.openMyProfile()
+                onClicked: compactProfile.activate()
             }
             AppToolTip {
                 text: "个人资料"
@@ -252,14 +267,21 @@ Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             width: 48
             height: 48
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: "通用设置"
+            Accessible.onPressAction: activate()
+            Keys.onReturnPressed: activate()
+            Keys.onSpacePressed: activate()
+            function activate() { if (root.controller) root.controller.openGeneralSettings() }
 
             Rectangle {
                 anchors.fill: parent
                 radius: Theme.panelRadius
                 color: root.generalSelected ? Theme.panelBg
                      : (compactGeneralArea.containsMouse ? Theme.selected : "transparent")
-                border.width: root.generalSelected ? 1 : 0
-                border.color: Theme.line
+                border.width: compactGeneral.activeFocus ? 2 : root.generalSelected ? 1 : 0
+                border.color: compactGeneral.activeFocus ? Theme.focusRing : Theme.line
             }
             AppIcon {
                 anchors.centerIn: parent
@@ -272,7 +294,7 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: if (root.controller) root.controller.openGeneralSettings()
+                onClicked: compactGeneral.activate()
             }
             AppToolTip {
                 text: "通用设置"
@@ -282,16 +304,23 @@ Rectangle {
 
         // 收起时也要能到「关于」，否则窄窗里这一页就丢了
         Item {
+            id: compactAbout
             anchors.top: compactGeneral.bottom
             anchors.topMargin: 14
             anchors.horizontalCenter: parent.horizontalCenter
             width: 48
             height: 48
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: "关于云笺"
+            Accessible.onPressAction: root.aboutRequested()
+            Keys.onReturnPressed: root.aboutRequested()
+            Keys.onSpacePressed: root.aboutRequested()
 
             Rectangle {
                 anchors.fill: parent
                 radius: Theme.panelRadius
-                color: compactAboutArea.containsMouse ? Theme.selected : "transparent"
+                color: compactAboutArea.containsMouse || compactAbout.activeFocus ? Theme.selected : "transparent"
             }
             AppIcon {
                 anchors.centerIn: parent
@@ -314,16 +343,23 @@ Rectangle {
 
         // 底部与书脊的本人头像同一条水平带：上面是页面入口，下面是退出
         Item {
+            id: compactLogout
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 30
             width: 40
             height: 40
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Button
+            Accessible.name: "退出登录"
+            Accessible.onPressAction: wideLogout.activate()
+            Keys.onReturnPressed: wideLogout.activate()
+            Keys.onSpacePressed: wideLogout.activate()
 
             Rectangle {
                 anchors.fill: parent
                 radius: Theme.panelRadius
-                color: compactLogoutArea.containsMouse ? Theme.selected : "transparent"
+                color: compactLogoutArea.containsMouse || compactLogout.activeFocus ? Theme.selected : "transparent"
             }
             AppIcon {
                 anchors.centerIn: parent
@@ -336,7 +372,7 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: if (root.controller) root.controller.askLogout()
+                onClicked: wideLogout.activate()
             }
             AppToolTip {
                 text: "退出登录"

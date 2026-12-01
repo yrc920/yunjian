@@ -200,7 +200,7 @@ LIMIT ?
 
 ### 批量写入
 
-一条 `INSERT ... VALUES (...),(...)` 写完整批，再按 `(thread_id, sender_id, client_msg_id)` 一次取回 `message_id` 与 `created_at`。随后在**事务外**推进 `conversation.last_message_id`，条件 `last_message_id < ?`，避免与其它写入互相锁等待。
+单聊在会话锁内核对双方都属于该会话，并且仍是双向好友。一条 `INSERT ... VALUES (...),(...)` 写完整批，再按客户端消息 ID 取回数据库里的原消息。最后消息的编号和时间在同一事务中按更大的编号更新。
 
 ## 4.4 Redis 键空间
 
