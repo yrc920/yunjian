@@ -3,6 +3,7 @@
 #include "protocol/const.h"
 
 #include <vector>
+#include <algorithm>
 
 using namespace integration;
 
@@ -23,13 +24,6 @@ Json::Value SendText(ChatClient& user, int peer, Json::Int64 thread, const std::
     return sent;
 }
 
-Json::Value History(ChatClient& user, Json::Int64 thread, Json::Int64 after, bool changes = false)
-{
-    return user.Request(ID_LOAD_CHAT_MSG_REQ, Object({
-        {"fromuid", user.Uid()}, {"thread_id", thread}, {"message_id", after}, {"changes", changes},
-    }));
-}
-
 void ChatFlow()
 {
     const auto settings = Settings::Read();
@@ -48,7 +42,7 @@ void ChatFlow()
     CHECK(thread > 0);
     sender.Request(ID_HEART_BEAT_REQ, Object({{"fromuid", sender.Uid()}}));
 
-    const auto beforeChanges = History(sender, thread, 0, true)["text_array"];
+    const auto beforeChanges = ChatHistory(sender, thread, 0, true)["text_array"];
     const auto changesCursor = beforeChanges.empty() ? 0 : beforeChanges[beforeChanges.size() - 1]["change_seq"].asInt64();
     const auto key = RunId();
     const auto id = SendText(sender, reader.Uid(), thread, "CTest message", key)["message_id"].asInt64();
@@ -58,6 +52,19 @@ void ChatFlow()
     const auto duplicate = SendText(sender, reader.Uid(), thread, "different body", key);
     CHECK_EQ(duplicate["message_id"].asInt64(), id);
     CHECK_EQ(duplicate["content"].asString(), "CTest message");
+    const auto hint = reader.Request(ID_HEART_BEAT_REQ, Object({
+        {"fromuid", reader.Uid()}, {"sync_after", Json::Int64(0)},
+    }))["sync_threads"];
+    CHECK(std::any_of(hint.begin(), hint.end(), [&](const Json::Value& item) {
+        return item["thread_id"].asInt64() == thread && item["message_id"].asInt64() == id;
+    }));
+    const auto snapshot = reader.Request(ID_LOAD_CHAT_THREAD_REQ, Object({
+        {"fromuid", reader.Uid()}, {"thread_id", Json::Int64(0)},
+    }))["thread_list"];
+    CHECK(std::any_of(snapshot.begin(), snapshot.end(), [&](const Json::Value& item) {
+        return item["thread_id"].asInt64() == thread
+            && item["preview"]["text"].asString() == "CTest message";
+    }));
 
     const auto cursor = Object({{"thread_id", thread}, {"message_id", id}});
     const auto ack = reader.Request(ID_MARK_READ_REQ, cursor);
@@ -66,14 +73,14 @@ void ChatFlow()
     CHECK_EQ(receipt["uid"].asInt(), reader.Uid());
     CHECK_EQ(receipt["thread_id"].asInt64(), thread);
     CHECK_EQ(receipt["message_id"].asInt64(), id);
-    CHECK(History(sender, thread, id - 1)["text_array"][0]["read"].asBool());
+    CHECK(ChatHistory(sender, thread, id - 1)["text_array"][0]["read"].asBool());
 
     reader.Request(ID_MARK_READ_REQ, cursor);
     sender.Request(ID_RECALL_MSG_REQ, Object({{"message_id", id}}));
     const auto recalled = reader.Wait(ID_NOTIFY_MSG_RECALLED);
     CHECK_EQ(recalled["message_id"].asInt64(), id);
-    CHECK(History(sender, thread, id - 1)["text_array"][0]["recalled"].asBool());
-    const auto changes = History(reader, thread, changesCursor, true)["text_array"];
+    CHECK(ChatHistory(sender, thread, id - 1)["text_array"][0]["recalled"].asBool());
+    const auto changes = ChatHistory(reader, thread, changesCursor, true)["text_array"];
     CHECK_EQ(changes[0]["message_id"].asInt64(), id);
     CHECK(changes[0]["recalled"].asBool());
 
@@ -81,11 +88,11 @@ void ChatFlow()
     std::vector<Json::Int64> sent;
     for (int n = 0; n < 12; ++n)
         sent.push_back(SendText(sender, reader.Uid(), thread, std::string(6500, 'x'))["message_id"].asInt64());
-    const auto firstPage = History(sender, thread, id);
+    const auto firstPage = ChatHistory(sender, thread, id);
     CHECK(firstPage["load_more"].asBool());
     const auto& firstItems = firstPage["text_array"];
     CHECK(!firstItems.empty() && firstItems.size() < sent.size());
-    const auto secondPage = History(sender, thread, firstItems[firstItems.size() - 1]["message_id"].asInt64());
+    const auto secondPage = ChatHistory(sender, thread, firstItems[firstItems.size() - 1]["message_id"].asInt64());
     CHECK(!secondPage["load_more"].asBool());
 
     std::vector<Json::Int64> loaded;

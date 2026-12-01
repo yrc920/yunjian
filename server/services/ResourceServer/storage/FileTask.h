@@ -33,6 +33,7 @@ struct FileTask {
 	std::string _path; //已拼好的绝对/相对存储路径
 	std::string _name;
 	std::string _md5;
+	std::string _digest;
 	int _seq;
 	long long _total_size;
 	long long _trans_size; //本片写完后应达到的偏移
@@ -59,4 +60,5 @@ struct DownloadTask {
 	std::string _name;
 	int _seq;
 	DownloadCallback _callback; //error/当前偏移/总大小/是否最后一片 + 原始分片
+	bool _small = false;
 };

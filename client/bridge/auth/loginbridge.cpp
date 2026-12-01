@@ -1,6 +1,7 @@
 #include "loginbridge.h"
 
 #include <QDateTime>
+#include <QJsonObject>
 #include <QRegularExpression>
 
 #include "autologinstore.h"
@@ -28,28 +29,20 @@ LoginBridge::LoginBridge(QObject *parent) : PageBridge(parent)
         setError(message);
     });
 
-    connect(session, &SessionService::connectFailed, this,
-            [this](const QString &message, int code) {
-        if (_autoLogin) {
-            _autoLogin = false;
-            _session = {};
-            setBusy(false);
-            // 只有凭证真的失效才清掉记录；服务未就绪、过于频繁、网络不通属于临时失败，
-            // 清掉会让用户在地铁里打开一次客户端就得重新输密码
-            const bool credential_invalid = code == server_error::TokenInvalid
-                || code == server_error::UidInvalid;
-            if (credential_invalid) {
-                _sessionEmail.clear();
-                AutoLoginStore::Clear();
-                setError(tr("登录凭证已失效，请重新输入密码"));
-                emit autoLoginExpired();
-                return;
-            }
-            setError(tr("%1，可稍后重试").arg(message));
+    connect(session, &SessionService::connectFailed, this, &LoginBridge::handleConnectFailure);
+    connect(auth, &AuthService::routeResumed, this, [this](const QJsonObject &route, int error) {
+        if (!_waitingAutoRoute)
+            return;
+        _waitingAutoRoute = false;
+        if (error != 0 || route.value("uid").toInt() != _session.Uid) {
+            handleConnectFailure(tr("暂时无法恢复登录"), error);
             return;
         }
-        setBusy(false);
-        setError(message);
+        _session.Host = route.value("host").toString();
+        _session.Port = route.value("port").toString();
+        _session.ResHost = route.value("res_host").toString();
+        _session.ResPort = route.value("res_port").toString();
+        SessionService::GetInstance()->connectToChat(_session);
     });
 
     connect(session, &SessionService::sessionReady, this, [this] {
@@ -67,6 +60,30 @@ LoginBridge::LoginBridge(QObject *parent) : PageBridge(parent)
         setBusy(false);
         setBusyText(QString());
     });
+}
+
+void LoginBridge::handleConnectFailure(const QString &message, int code)
+{
+    if (_autoLogin) {
+        _autoLogin = false;
+        _session = {};
+        setBusy(false);
+        // 只有凭证真的失效才清掉记录；服务未就绪、过于频繁、网络不通属于临时失败，
+        // 清掉会让用户在地铁里打开一次客户端就得重新输密码
+        const bool credential_invalid = code == server_error::TokenInvalid
+            || code == server_error::UidInvalid;
+        if (credential_invalid) {
+            _sessionEmail.clear();
+            AutoLoginStore::Clear();
+            setError(tr("登录凭证已失效，请重新输入密码"));
+            emit autoLoginExpired();
+            return;
+        }
+        setError(tr("%1，可稍后重试").arg(message));
+        return;
+    }
+    setBusy(false);
+    setError(message);
 }
 
 // 写入 Email，值有变化才发信号，避免 QML 绑定重复求值
@@ -124,7 +141,7 @@ void LoginBridge::setRemember(bool value)
     emit rememberChanged();
 }
 
-// 启动时尝试用上次的令牌恢复会话：不经过 HTTP，也不需要密码
+// 启动时用本机令牌向网关获取当前地址，再恢复聊天连接
 bool LoginBridge::tryAutoLogin()
 {
     if (_busy)
@@ -142,7 +159,8 @@ bool LoginBridge::tryAutoLogin()
     _autoLogin = true;
     setBusy(true);
     setBusyText(tr("正在恢复上次登录…"));
-    SessionService::GetInstance().get()->connectToChat(record.Info);
+    _waitingAutoRoute = true;
+    AuthService::GetInstance()->resumeChat(record.Info);
     return true;
 }
 

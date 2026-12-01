@@ -1,4 +1,5 @@
 #include "logic/LogicSystem.h"
+#include "protocol/AccountState.h"
 #include "storage/UserCache.h"
 #include "storage/MysqlDao.h"
 #include "protocol/JsonUtil.h"
@@ -39,7 +40,7 @@ void LogicSystem::SearchInfo(std::shared_ptr<CSession> session,
 	else {
 		found = usercache::GetByName(query, target_info);
 	}
-	if (!found) {
+	if (!found || target_info.name == ClosedAccountName(target_info.uid)) {
 		rtvalue["error"] = ErrorCodes::UidInvalid;
 		return;
 	}
@@ -78,6 +79,7 @@ void LogicSystem::AddFriendApply(std::shared_ptr<CSession> session,
 
 	Json::Value rtvalue; //创建Json值对象，用于存储返回给客户端的数据
 	rtvalue["error"] = ErrorCodes::Success; //默认返回成功状态码
+	rtvalue["touid"] = touid;
 	Defer defer([&rtvalue, session]() {
 		//将Json值对象转换为字符串形式，准备发送给客户端
 		std::string return_str = JsonToCompact(rtvalue);
@@ -91,11 +93,16 @@ void LogicSystem::AddFriendApply(std::shared_ptr<CSession> session,
 		rtvalue["error"] = ErrorCodes::UidInvalid;
 		return;
 	}
+	if (target_info.name == ClosedAccountName(touid)) {
+		rtvalue["error"] = ErrorCodes::AccountClosed;
+		return;
+	}
 	if (MysqlDao::GetInstance()->IsMutualFriend(uid, touid))
 		return;
 
-    if (!MysqlDao::GetInstance()->AddFriendApply(uid, touid, welcome, bakname, tags)) {
-        rtvalue["error"] = ErrorCodes::RPCFailed;
+    const auto result = MysqlDao::GetInstance()->AddFriendApply(uid, touid, welcome, bakname, tags);
+    if (result != ErrorCodes::Success) {
+        rtvalue["error"] = result;
         return;
     }
 
@@ -512,6 +519,7 @@ void LogicSystem::GetProfile(std::shared_ptr<CSession> session,
 
 	rtvalue["uid"] = user_info.uid;
 	rtvalue["name"] = user_info.name;
+	rtvalue["account_closed"] = user_info.name == ClosedAccountName(touid);
 	rtvalue["nick"] = user_info.nick;
 	rtvalue["desc"] = user_info.desc;
 	rtvalue["sex"] = user_info.sex;

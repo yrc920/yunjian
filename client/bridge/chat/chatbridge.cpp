@@ -14,6 +14,7 @@
 
 ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
 {
+    _messageSearchPool.setMaxThreadCount(1);
     connect(SessionService::GetInstance().get(), &SessionService::historySyncChanged,
             this, &ChatBridge::historySyncingChanged);
     connect(AuthService::GetInstance().get(), &AuthService::accountClosureFinished,
@@ -38,7 +39,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
             [this](qint64 id) { if (isGroup() && id == _currentThreadId) emit currentChanged(); });
     //群头像上传完成后再写回群资料：先本地生效，推送负责同步其他成员
     connect(FileService::GetInstance().get(), &FileService::chatResourceFinished, this,
-            [this](const QString &name) {
+            [this](const QString &name, const QString &) {
                 if (name.isEmpty() || name != _pendingGroupIcon)
                     return;
                 const qint64 thread = _pendingGroupThread;
@@ -51,7 +52,15 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
                 GroupService::GetInstance()->UpdateGroup(thread, QStringLiteral("icon"), name);
             });
     connect(FileService::GetInstance().get(), &FileService::chatResourceFailed, this,
-            [this](const QString &name, int) {
+            [this](const QString &name, const QString &uniqueId, int error) {
+                qint64 thread = 0;
+                if (!uniqueId.isEmpty() && UserMgr::GetInstance()->FindMessageByUniqueId(uniqueId, &thread)
+                    && thread == _currentThreadId) {
+                    if (error == server_error::FileTooLarge)
+                        emit resourceNotice(tr("附件大小超过服务器限制"));
+                    else if (error == server_error::FileQuotaExceeded)
+                        emit resourceNotice(tr("服务器上的个人附件空间不足"));
+                }
                 if (name != _pendingGroupIcon)
                     return;
                 _pendingGroupIcon.clear();
@@ -113,6 +122,8 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
                 return;
             //顶部横条已经常驻说明原因，这里不再弹一次性提示，避免同一句话出现两次
             _notFriendUid = data.value("touid").toInt();
+            if (_notFriendUid > 0)
+                ProfileService::GetInstance()->requestProfile(_notFriendUid);
             emit chatBlockedChanged();
         });
     }

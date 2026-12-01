@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "protocol/Protocol.h"
+#include "protocol/WireLimits.h"
 
 //连接池等待上限：数据库/缓存故障时快速失败，避免文件线程被永久挂住
 constexpr int MYSQL_POOL_WAIT_MS = 2000;
@@ -27,7 +28,7 @@ enum ResourceError {
 	FileWritePermissionFailed = 1203, //目标文件无法创建或写入
 	FileDataInvalid = 1204, //分片数据与声明的偏移不一致
 	FileNameInvalid = 1205, //文件名含路径分隔符或超长
-	FileTooLarge = 1206, //文件超过4GB上限
+	FileTooLarge = 1206, //文件超过上传大小上限
 	FileSeqInvalid = 1207, //分片序号不连续
 	FileReadPermissionFailed = 1208, //源文件无法打开或读取
 	FileOffsetInvalid = 1209, //请求的偏移已超出文件范围
@@ -42,11 +43,9 @@ enum ResourceError {
 
 //每片原始文件字节数，客户端与服务器必须一致。
 //分片以原始字节进帧（4 字节头长 + JSON 头 + 数据），10MB 图片 160 次往返
-#define MAX_FILE_LEN (64 * 1024)
+constexpr int MAX_FILE_LEN = wire::fileChunkBytes;
 //单帧包体上限：64KB 数据 + 几百字节 JSON 头，留出一倍余量
-#define MAX_MESSAGE_LEN (128 * 1024)
-//单个文件上限，与客户端断点续传的4GB约束一致
-#define MAX_FILE_SIZE (4LL * 1024 * 1024 * 1024)
+constexpr int MAX_MESSAGE_LEN = wire::fileFrameBytes;
 
 #define MAX_SENDQUE 1000 //发送队列最大长度
 

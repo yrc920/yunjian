@@ -575,20 +575,13 @@ bool MysqlDao::AddGroupSystemMessage(long long thread_id, int actor,
 		auto time_row = con->sql(
 			"SELECT UNIX_TIMESTAMP(created_at) FROM chat_message WHERE message_id = ?")
 			.bind(static_cast<int64_t>(message_id)).execute().fetchOne();
-		con->commit();
-
-		//系统消息同样推进会话排序；失败只记日志，不影响已经写入的消息
 		const long long created_at = time_row.isNull() ? 0 : time_row[0].get<int64_t>();
-		try {
-			con->sql(
-				"UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
-				"WHERE thread_id = ? AND last_message_id < ?")
-				.bind(static_cast<int64_t>(message_id)).bind(created_at)
-				.bind(thread_id).bind(static_cast<int64_t>(message_id)).execute();
-		}
-		catch (MysqlError& e) {
-			LOG_ERROR << "mysql error updating conversation time: " << e.what();
-		}
+		con->sql(
+			"UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
+			"WHERE thread_id = ? AND last_message_id < ?")
+			.bind(static_cast<int64_t>(message_id)).bind(created_at)
+			.bind(thread_id).bind(static_cast<int64_t>(message_id)).execute();
+		con->commit();
 
 		message.message_id = message_id;
 		message.thread_id = thread_id;
@@ -711,9 +704,6 @@ bool MysqlDao::SaveGroupMessages(int sender_id, long long thread_id, const std::
 			messages.push_back(iter->second);
 		}
 
-		con->commit();
-
-		//与会话列表排序解耦，避免并发发送时在会话行上形成锁顺序问题
 		long long newest_id = 0;
 		long long newest_time = 0;
 		for (const auto& message : messages) {
@@ -722,16 +712,12 @@ bool MysqlDao::SaveGroupMessages(int sender_id, long long thread_id, const std::
 				newest_time = message.created_at;
 			}
 		}
-		try {
-			con->sql(
-				"UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
-				"WHERE thread_id = ? AND last_message_id < ?")
-				.bind(static_cast<int64_t>(newest_id)).bind(newest_time)
-				.bind(thread_id).bind(static_cast<int64_t>(newest_id)).execute();
-		}
-		catch (MysqlError& e) {
-			LOG_ERROR << "mysql error updating conversation time: " << e.what();
-		}
+		con->sql(
+			"UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
+			"WHERE thread_id = ? AND last_message_id < ?")
+			.bind(static_cast<int64_t>(newest_id)).bind(newest_time)
+			.bind(thread_id).bind(static_cast<int64_t>(newest_id)).execute();
+		con->commit();
 		return true;
 	}
 	catch (MysqlError& e) {
@@ -778,19 +764,13 @@ bool MysqlDao::SaveGroupResourceMessage(int sender_id, long long thread_id,
 		auto time_row = con->sql(
 			"SELECT UNIX_TIMESTAMP(created_at) FROM chat_message WHERE message_id = ?")
 			.bind(static_cast<int64_t>(message_id)).execute().fetchOne();
-		con->commit();
-
 		const long long created_at = time_row.isNull() ? 0 : time_row[0].get<int64_t>();
-		try {
-			con->sql(
-				"UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
-				"WHERE thread_id = ? AND last_message_id < ?")
-				.bind(static_cast<int64_t>(message_id)).bind(created_at)
-				.bind(thread_id).bind(static_cast<int64_t>(message_id)).execute();
-		}
-		catch (MysqlError& e) {
-			LOG_ERROR << "mysql error updating conversation time: " << e.what();
-		}
+		con->sql(
+			"UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
+			"WHERE thread_id = ? AND last_message_id < ?")
+			.bind(static_cast<int64_t>(message_id)).bind(created_at)
+			.bind(thread_id).bind(static_cast<int64_t>(message_id)).execute();
+		con->commit();
 
 		message.message_id = message_id;
 		message.thread_id = thread_id;

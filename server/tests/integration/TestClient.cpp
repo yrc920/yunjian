@@ -168,7 +168,9 @@ std::string FramedConnection::Receive(std::uint16_t expected)
 ChatClient::ChatClient(const Account& account)
     : connection(account.chat, Channel::chat), uid(account.uid)
 {
-    Request(MSG_CHAT_LOGIN, Object({{"uid", uid}, {"token", account.token}}));
+    const auto login = Request(MSG_CHAT_LOGIN, Object({{"uid", uid}, {"token", account.token}}));
+    if (!login["threads_ok"].asBool())
+        throw std::runtime_error("Chat login returned without a usable thread snapshot");
 }
 
 Json::Value ChatClient::Request(std::uint16_t id, const Json::Value& body, int expected_error)
@@ -226,6 +228,13 @@ Json::Value CreateGroup(ChatClient& owner, int member, const std::string& name)
     members.append(member);
     return owner.Request(ID_CREATE_GROUP_REQ, Object({
         {"fromuid", owner.Uid()}, {"name", name}, {"members", members},
+    }));
+}
+
+Json::Value ChatHistory(ChatClient& user, Json::Int64 thread, Json::Int64 after, bool changes)
+{
+    return user.Request(ID_LOAD_CHAT_MSG_REQ, Object({
+        {"fromuid", user.Uid()}, {"thread_id", thread}, {"message_id", after}, {"changes", changes},
     }));
 }
 

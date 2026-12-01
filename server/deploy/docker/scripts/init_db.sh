@@ -74,7 +74,9 @@ fi
 if ! column_exists chat_message change_seq; then
     mysql_root yunjian -e 'ALTER TABLE chat_message ADD COLUMN change_seq BIGINT UNSIGNED NOT NULL DEFAULT 0'
 fi
-for spec in 'conversation idx_conversation_owner owner_id,state' 'chat_message idx_chat_changes thread_id,change_seq'; do
+for spec in 'conversation idx_conversation_owner owner_id,state' 'chat_message idx_chat_changes thread_id,change_seq' \
+    'conversation idx_conversation_icon icon_owner,icon' 'chat_message idx_chat_sender_resource sender_id,msg_type' \
+    'chat_message_archive idx_archive_sender_resource sender_id,msg_type'; do
     read -r table index columns <<< "$spec"
     found=$(mysql_root -NBe "SELECT COUNT(*) FROM information_schema.statistics
         WHERE table_schema='yunjian' AND table_name='$table' AND index_name='$index'")

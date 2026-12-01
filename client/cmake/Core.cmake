@@ -77,6 +77,7 @@ target_include_directories(yunjian_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/core/service
     ${CMAKE_CURRENT_SOURCE_DIR}/core/service/chat
     ${CMAKE_CURRENT_SOURCE_DIR}/network
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../server/common
 )
 
 # 图片缩略图在 core/service 里用 QImage 生成，视频首帧由 QMediaPlayer 解码；

@@ -93,6 +93,10 @@ ProfileService::ProfileService()
                 const int uid = data.value("uid").toInt();
                 if (uid <= 0)
                     return;
+                if (data.value("account_closed").toBool()) {
+                    UserMgr::GetInstance()->MarkFriendAccountClosed(uid);
+                    return;
+                }
                 UserMgr::GetInstance()->UpdateFriendProfile(uid, data.value("nick").toString(),
                                                             data.value("desc").toString(),
                                                             data.value("sex").toInt(-1));

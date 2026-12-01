@@ -3,6 +3,7 @@ set(YUNJIAN_QML_FILES
     qml/app/WorkspaceNavigation.qml
     qml/app/Main.qml
     qml/app/ChatWindow.qml
+    qml/app/WorkspaceLookup.qml
     qml/app/SideButton.qml
     qml/app/SpineRibbon.qml
     # auth
@@ -14,6 +15,8 @@ set(YUNJIAN_QML_FILES
     qml/auth/CodeButton.qml
     # chat
     qml/chat/ChatMessageDelegate.qml
+    qml/chat/ChatComposerTools.qml
+    qml/chat/ChatJumpControls.qml
     qml/chat/ChatRecordPopup.qml
     qml/chat/ConversationList.qml
     qml/chat/ChatPage.qml
@@ -44,6 +47,7 @@ set(YUNJIAN_QML_FILES
     qml/settings/SettingsRailRow.qml
     qml/settings/SettingsRow.qml
     qml/settings/UserInfoPage.qml
+    qml/settings/CloseAccountDialog.qml
     qml/settings/ProfileDialogs.qml
     # theme
     qml/theme/Theme.qml
@@ -52,6 +56,7 @@ set(YUNJIAN_QML_FILES
     qml/theme/Emoji.qml
     # components
     qml/components/AppButton.qml
+    qml/components/AppScrollBar.qml
     qml/components/AppIcon.qml
     qml/components/AppInput.qml
     qml/components/AppLink.qml

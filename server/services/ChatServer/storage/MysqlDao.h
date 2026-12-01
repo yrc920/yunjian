@@ -16,6 +16,7 @@
 #include <condition_variable>
 #include <atomic>
 #include <map>
+#include <json/value.h>
 class MysqlSession; //一条MySQL会话（common/MysqlPool.h）
 class MysqlPool; //MySQL连接池（common/MysqlPool.h）
 
@@ -25,7 +26,7 @@ class MysqlDao : public Singleton<MysqlDao>
 public:
 	~MysqlDao();
 	//检查用户名和密码是否匹配, 如果匹配则将用户信息存储在userInfo中
-	bool AddFriendApply(const int& from, const int& to, const std::string& desc,
+	int AddFriendApply(const int& from, const int& to, const std::string& desc,
 		const std::string& back_name, const std::vector<std::string>& tags); //添加好友申请、留言、备注与标签
 	//建立双向好友关系并置申请为已通过; 输出申请方当初给通过方设的备注与标签。
 	//first_approve 表示这次调用之前申请还是未处理状态, 用来避免重复同意时再写一遍欢迎语
@@ -70,6 +71,7 @@ public:
 
 	bool GetChatThreads(int uid, long long last_thread_id, int limit,
 		std::vector<ChatThreadInfo>& threads, bool& has_more, long long last_time = 0);
+	bool GetThreadSyncState(int uid, long long after, Json::Value& items, long long& next);
 	//按消息ID升序分页取会话内消息, 只允许会话成员读取
 	bool GetChatMessages(int uid, long long thread_id, long long last_message_id, int limit,
 		std::vector<ChatMessageInfo>& messages, bool& has_more, bool changes = false);

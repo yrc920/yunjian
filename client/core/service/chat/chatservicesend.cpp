@@ -18,6 +18,7 @@
 #include <QJsonObject>
 #include <QPainter>
 #include <QTimer>
+#include <QTemporaryFile>
 #include <QUrl>
 #include <QUuid>
 
@@ -89,7 +90,8 @@ bool ensureConversation(const ConversationRef &conv)
         auto group = mgr->GetGroup(conv._thread_id);
         return group && group->_left_state == 0;
     }
-    if (!mgr->GetFriendById(conv._peer_uid))
+    const auto peer = mgr->GetFriendById(conv._peer_uid);
+    if (!peer || peer->isAccountClosed())
         return false;
     ChatService::GetInstance()->ensurePrivateChat(conv._peer_uid);
     return true;
@@ -110,8 +112,9 @@ void fillConversationFrame(QJsonObject &frame, const ConversationRef &conv)
 void ChatService::ensurePrivateChat(int uid)
 {
     auto *mgr = UserMgr::GetInstance().get();
+    const auto peer = mgr->GetFriendById(uid);
     if (!SessionService::GetInstance()->isReady() || uid <= 0 || mgr->ThreadId(uid) > 0
-        || mgr->HasPendingPrivateChat(uid))
+        || mgr->HasPendingPrivateChat(uid) || (peer && peer->isAccountClosed()))
         return;
     mgr->MarkPrivateChatPending(uid, true);
     QJsonObject request{{"fromuid", mgr->GetUid()}, {"touid", uid}};
@@ -342,6 +345,7 @@ bool ChatService::sendImage(const ConversationRef &conv, const QString &thumbnai
     message->_msg_type = ChatMsgType::Image;
     message->_resource_name = name;
     message->_resource_md5 = md5;
+    message->_resource_ready = false;
     message->_local_path = cache;
     message->_imageSource = thumbnail;
     message->_imageWidth = width;
@@ -383,60 +387,108 @@ void ChatService::discardPendingImage(const QString &uniqueId)
 }
 
 bool ChatService::sendVideo(const ConversationRef &conv, const QString &path,
-                            const QString &fileName, qint64 fileSize, const QString &retryId)
+                            const QString &fileName, qint64, const QString &retryId)
 {
-    Q_UNUSED(fileSize);
-    auto *mgr = UserMgr::GetInstance().get();
-    if (!ensureConversation(conv))
-        return false;
+    return queueMediaPreparation(ChatMsgType::Video, conv, path, fileName, retryId);
+}
 
+bool ChatService::queueMediaPreparation(ChatMsgType type, const ConversationRef &conv,
+                                       const QString &path, const QString &fileName, const QString &retryId)
+{
+    constexpr int maxPreparing = 8;
+    if (!ensureConversation(conv) || _media_jobs.size() >= maxPreparing)
+        return false;
     const QFileInfo source(path);
-    if (!source.isFile() || source.size() <= 0) {
-        qCWarning(lcApp) << "[chat] video source unavailable:" << path;
+    const auto samplePath = ResourcePath(type, QStringLiteral("pending"));
+    if (!source.isFile() || source.size() <= 0 || samplePath.isEmpty())
         return false;
-    }
-    const QString md5 = fileMd5(path);
-    if (md5.isEmpty()) {
-        qCWarning(lcApp) << "[chat] video md5 failed:" << path;
-        return false;
-    }
-    const QString original = fileName.trimmed().isEmpty() ? source.fileName() : fileName.trimmed();
-    //视频按原文件名落盘，重名才追加序号；图片仍按内容 md5 命名
-    const QString name = resourceName(mgr->GetUid(), md5, resourceSuffix(path));
-    const QString cache = ResourcePath(ChatMsgType::Video, name);
-    if (cache.isEmpty()) {
-        qCWarning(lcApp) << "[chat] video cache path unavailable";
-        return false;
-    }
 
-    if (!QDir().mkpath(QFileInfo(cache).absolutePath())) {
-        qCWarning(lcApp) << "[chat] create video dir failed:" << cache;
-        return false;
-    }
-    if (!QFileInfo::exists(cache) || QFileInfo(cache).size() != source.size()) {
-        QFile::remove(cache);
-        if (!QFile::copy(path, cache)) {
-            qCWarning(lcApp) << "[chat] cache video failed:" << path << cache;
-            return false;
-        }
-    }
-    const qint64 size = QFileInfo(cache).size();
+    auto mgr = UserMgr::GetInstance();
+    const int uid = mgr->GetUid();
     const QString uniqueId = retryId.isEmpty() ? QUuid::createUuid().toString() : retryId;
-
-    auto message = std::make_shared<TextChatData>(uniqueId, QString(), mgr->GetUid(),
+    const QString original = fileName.trimmed().isEmpty() ? source.fileName() : fileName.trimmed();
+    const QDir directory = QFileInfo(samplePath).dir();
+    const QString suffix = resourceSuffix(path);
+    const auto cancelled = std::make_shared<std::atomic_bool>(false);
+    if (_media_jobs.contains(uniqueId))
+        return false;
+    _media_jobs.insert(uniqueId, cancelled);
+    auto pending = std::make_shared<TextChatData>(uniqueId, QString(), uid,
         conv._peer_uid, 0, conv._thread_id, ChatMessageStatus::Sending);
-    message->_msg_type = ChatMsgType::Video;
-    message->_resource_name = name;
-    message->_resource_md5 = md5;
-    message->_file_name = original;
-    message->_file_size = size;
-    message->_local_path = cache;
-    message->_transfer_state = ResourceTransferState::Preparing;
-    mgr->AppendChatMsgs(conv, {message});
+    pending->_msg_type = type;
+    pending->_file_name = original;
+    pending->_file_size = source.size();
+    pending->_local_path = path;
+    pending->_transfer_state = ResourceTransferState::Preparing;
+    pending->_resource_ready = false;
+    mgr->AppendChatMsgs(conv, {pending});
 
-    _pending_videos.insert(uniqueId, PendingVideo{conv, cache, name, md5,
-        message->_file_name, size});
+    _media_pool.start([this, type, conv, path, directory, suffix, cancelled, uid, uniqueId, original] {
+        QString name;
+        QString md5;
+        QString cache;
+        qint64 size = 0;
+        QFile input(path);
+        QTemporaryFile staging(directory.filePath(QStringLiteral(".prepare-XXXXXX")));
+        if (!cancelled->load() && input.open(QIODevice::ReadOnly)
+            && QDir().mkpath(directory.absolutePath()) && staging.open()) {
+            QCryptographicHash hash(QCryptographicHash::Md5);
+            bool copied = true;
+            while (!input.atEnd() && !cancelled->load()) {
+                const auto bytes = input.read(64 * 1024);
+                if (bytes.isEmpty() || staging.write(bytes) != bytes.size()) {
+                    copied = false;
+                    break;
+                }
+                hash.addData(bytes);
+                size += bytes.size();
+            }
+            if (copied && !cancelled->load() && size > 0 && staging.flush()) {
+                md5 = QString::fromLatin1(hash.result().toHex());
+                name = resourceName(uid, md5, suffix);
+                const QString target = directory.filePath(name);
+                staging.close();
+                if (QFileInfo(target).size() == size) {
+                    cache = target;
+                } else if (staging.rename(target)) {
+                    staging.setAutoRemove(false);
+                    cache = target;
+                }
+            }
+        }
+        QMetaObject::invokeMethod(qApp, [this, type, conv, cancelled, uid, uniqueId, original, cache, name, md5, size] {
+            if (_media_jobs.value(uniqueId) != cancelled || uid != UserMgr::GetInstance()->GetUid())
+                return;
+            _media_jobs.remove(uniqueId);
+            auto mgr = UserMgr::GetInstance();
+            auto message = mgr->FindMessageByUniqueId(uniqueId);
+            if (!message)
+                return;
+            if (cancelled->load() || cache.isEmpty() || !ensureConversation(conv)) {
+                mgr->SetResourceStateByUniqueId(conv, uniqueId, ResourceTransferState::Failed, -1);
+                mgr->MarkMessageFailed(conv, uniqueId);
+                return;
+            }
+            message->_resource_name = name;
+            message->_resource_md5 = md5;
+            message->_file_size = size;
+            message->_local_path = cache;
+            mgr->AppendChatMsgs(conv, {message});
+            if (type == ChatMsgType::Video) {
+                _pending_videos.insert(uniqueId, PendingVideo{conv, cache, name, md5, original, size});
+                grabPreparedVideo(cache, uniqueId);
+            } else {
+                PendingResource resource{type, conv, cache, name, md5, original, size, {}, uniqueId};
+                _pending_resources.insert(uniqueId, resource);
+                sendResourceRequest(resource);
+            }
+        }, Qt::QueuedConnection);
+    });
+    return true;
+}
 
+void ChatService::grabPreparedVideo(const QString &cache, const QString &uniqueId)
+{
     //首帧异步提取：拿到后再上传缩略图，缩略图完成后才发 4013
     auto *thumbnailer = new VideoThumbnailer(FileService::GetInstance().get());
     QObject::connect(thumbnailer, &VideoThumbnailer::finished, qApp,
@@ -450,7 +502,6 @@ bool ChatService::sendVideo(const ConversationRef &conv, const QString &path,
         startVideoMessage(uniqueId, QImage());
     });
     thumbnailer->grab(cache);
-    return true;
 }
 
 //首帧提取完成后：保存并上传缩略图，等它结束再发消息；失败就直接发无预览的视频
@@ -479,7 +530,7 @@ void ChatService::startVideoMessage(const QString &uniqueId, const QImage &image
                     if (message)
                         message->_thumb_name = thumbName;
 
-                    _video_by_thumb.insert(thumbName, uniqueId);
+                    _video_by_thumb.insert(uniqueId, thumbName);
                     FileService::GetInstance()->UploadChatResource(thumbName, thumbPath, md5,
                         0, 0, 0, 1, QString());
                     return; //上传完成后由 chatResourceFinished 继续
@@ -520,69 +571,9 @@ void ChatService::sendVideoRequest(const QString &uniqueId, const QString &thumb
 }
 
 bool ChatService::sendFile(const ConversationRef &conv, const QString &path,
-                           const QString &fileName, qint64 fileSize, const QString &retryId)
+                           const QString &fileName, qint64, const QString &retryId)
 {
-    Q_UNUSED(fileSize);
-    auto *mgr = UserMgr::GetInstance().get();
-    if (!ensureConversation(conv))
-        return false;
-
-    const QFileInfo source(path);
-    if (!source.isFile() || source.size() <= 0) {
-        qCWarning(lcApp) << "[chat] file source unavailable:" << path;
-        return false;
-    }
-    const QString md5 = fileMd5(path);
-    if (md5.isEmpty()) {
-        qCWarning(lcApp) << "[chat] file md5 failed:" << path;
-        return false;
-    }
-    const QString original = fileName.trimmed().isEmpty() ? source.fileName() : fileName.trimmed();
-    //文件同样按原文件名保存，下载后可以直接用这个名字打开或另存
-    const QString name = resourceName(mgr->GetUid(), md5, resourceSuffix(path));
-    const QString cache = ResourcePath(ChatMsgType::File, name);
-    if (cache.isEmpty()) {
-        qCWarning(lcApp) << "[chat] file cache path unavailable";
-        return false;
-    }
-
-    if (!QDir().mkpath(QFileInfo(cache).absolutePath())) {
-        qCWarning(lcApp) << "[chat] create file dir failed:" << cache;
-        return false;
-    }
-    if (!QFileInfo::exists(cache) || QFileInfo(cache).size() != source.size()) {
-        QFile::remove(cache);
-        if (!QFile::copy(path, cache)) {
-            qCWarning(lcApp) << "[chat] cache file failed:" << path << cache;
-            return false;
-        }
-    }
-    const qint64 size = QFileInfo(cache).size();
-    const QString uniqueId = retryId.isEmpty() ? QUuid::createUuid().toString() : retryId;
-
-    auto message = std::make_shared<TextChatData>(uniqueId, QString(), mgr->GetUid(),
-        conv._peer_uid, 0, conv._thread_id, ChatMessageStatus::Sending);
-    message->_msg_type = ChatMsgType::File;
-    message->_resource_name = name;
-    message->_resource_md5 = md5;
-    message->_file_name = original;
-    message->_file_size = size;
-    message->_local_path = cache;
-    message->_transfer_state = ResourceTransferState::Preparing;
-    mgr->AppendChatMsgs(conv, {message});
-
-    PendingResource resource;
-    resource.type = ChatMsgType::File;
-    resource.conv = conv;
-    resource.path = cache;
-    resource.name = name;
-    resource.md5 = md5;
-    resource.file_name = message->_file_name;
-    resource.file_size = size;
-    resource.unique_id = uniqueId;
-    _pending_resources.insert(uniqueId, resource);
-    sendResourceRequest(resource);
-    return true;
+    return queueMediaPreparation(ChatMsgType::File, conv, path, fileName, retryId);
 }
 
 void ChatService::sendResourceRequest(const PendingResource &resource)

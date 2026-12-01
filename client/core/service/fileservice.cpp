@@ -51,7 +51,7 @@ FileService::FileService()
     connect(file, &FileTcpMgr::sig_con_failed, this, [this](const QString &message) {
         _connected = false; //后续请求一律等重连，不直接退出
         if (_uploading)
-            HandleUploadFailed(_uploadName, 2); //在途上传按失败收尾，界面不留假进度
+            HandleUploadFailed(_uploadName, {}, 2); //在途上传按失败收尾，界面不留假进度
         _message = QStringLiteral("资源服务器连接失败：%1").arg(message); //只在资料页提示
         emit uploadStateChanged(); //刷新进度条与按钮文案
     });
@@ -65,7 +65,7 @@ FileService::FileService()
     //收发帧由FileTcpMgr负责，业务层的落盘、缓存与界面刷新集中在本类
     connect(file, &FileTcpMgr::sig_upload_progress, this, &FileService::HandleUploadProgress); //更新进度
     connect(file, &FileTcpMgr::sig_upload_finished, this,
-            [this](const QString &name, const QString &) { HandleUploadFinished(name); }); //md5本地已有，回包只取名字
+            &FileService::HandleUploadFinished); //md5本地已有，回包只取名字
     connect(file, &FileTcpMgr::sig_upload_failed, this, &FileService::HandleUploadFailed); //失败提示
     connect(file, &FileTcpMgr::sig_download_finished, this, &FileService::HandleDownloadFinished); //拼完整个文件
     connect(file, &FileTcpMgr::sig_download_failed, this, &FileService::HandleDownloadFailed); //下载失败
@@ -284,7 +284,7 @@ void FileService::AbortResourceUploads()
     const auto uploads = UserMgr::GetInstance()->TakeResourceUploads();
     for (const auto &info : uploads) {
         if (info)
-            emit chatResourceFailed(info->_name, 2);
+            emit chatResourceFailed(info->_name, info->_unique_id, 2);
     }
 }
 
@@ -339,6 +339,7 @@ void FileService::UploadAvatar(const QString &path)
 
     auto info = std::make_shared<UploadFileInfo>(); //本次上传的本地状态
     info->_md5 = md5;
+    info->_upload_key = md5;
     info->_name = name;
     info->_path = path; //FileTcpMgr 按偏移重新打开这个文件
     info->_total_size = file_info.size();
@@ -375,16 +376,13 @@ bool FileService::UploadChatResource(const QString &name, const QString &path, c
 {
     const QFileInfo file_info(path);
     if (name.isEmpty() || md5.isEmpty() || !file_info.exists() || file_info.size() <= 0) {
-        emit chatResourceFailed(name, 1); //本地文件没落盘，消息直接标失败
+        emit chatResourceFailed(name, uniqueId, 1); //本地文件没落盘，消息直接标失败
         return false;
     }
 
-    //同一内容已经在传（例如连续发送同一张图），复用这次上传，避免两路分片互相覆盖进度
-    if (UserMgr::GetInstance()->GetUploadFile(md5))
-        return false;
-
     auto info = std::make_shared<UploadFileInfo>();
     info->_md5 = md5;
+    info->_upload_key = QUuid::createUuid().toString(QUuid::Id128);
     info->_name = name;
     info->_path = path;
     info->_total_size = file_info.size();
@@ -399,11 +397,11 @@ bool FileService::UploadChatResource(const QString &name, const QString &path, c
 
     //资源服务器没连上时不阻塞聊天：本地文件已保存，消息标失败等下一轮重发
     if (!_resourceConfigured || !_connected) {
-        UserMgr::GetInstance()->RemoveUploadFile(md5);
-        emit chatResourceFailed(name, 2);
+        UserMgr::GetInstance()->RemoveUploadFile(info->_upload_key);
+        emit chatResourceFailed(name, uniqueId, 2);
         return false;
     }
-    FileTcpMgr::GetInstance()->StartUpload(md5);
+    FileTcpMgr::GetInstance()->StartUpload(info->_upload_key);
     return true;
 }
 
@@ -436,9 +434,9 @@ void FileService::ToggleUploadPaused()
 }
 
 //视频/文件的暂停只影响这一条资源，头像上传不受影响
-bool FileService::PauseResourceUpload(const QString &name)
+bool FileService::PauseResourceUpload(const QString &uniqueId)
 {
-    auto info = UserMgr::GetInstance()->GetUploadFileByName(name);
+    auto info = UserMgr::GetInstance()->GetUploadFileByMessage(uniqueId);
     if (!info || info->_req_id != ID_UPLOAD_FILE_REQ)
         return false;
     info->_paused.store(true); //窗口里已发出的分片仍会回包，回包后不再补发
@@ -446,9 +444,9 @@ bool FileService::PauseResourceUpload(const QString &name)
 }
 
 //继续前先问服务器写到哪一片：暂停期间可能有在途分片已经落盘，按服务器序号续传
-bool FileService::ResumeResourceUpload(const QString &name)
+bool FileService::ResumeResourceUpload(const QString &uniqueId)
 {
-    auto info = UserMgr::GetInstance()->GetUploadFileByName(name);
+    auto info = UserMgr::GetInstance()->GetUploadFileByMessage(uniqueId);
     if (!info || info->_req_id != ID_UPLOAD_FILE_REQ)
         return false;
     info->_paused.store(false);
@@ -456,7 +454,7 @@ bool FileService::ResumeResourceUpload(const QString &name)
     QJsonObject frame;
     frame["uid"] = UserMgr::GetInstance()->GetUid();
     frame["token"] = UserMgr::GetInstance()->GetToken();
-    frame["md5"] = info->_md5;
+    frame["md5"] = info->_upload_key;
     FileTcpMgr::GetInstance()->SendJson(ID_SYNC_FILE_REQ, frame);
     return true;
 }
@@ -488,7 +486,7 @@ int FileService::Progress() const
     return static_cast<int>(qBound<qint64>(0LL, percent, 100LL)); //QML只认0..100
 }
 
-void FileService::HandleUploadProgress(const QString &name, qint64 trans, qint64 total)
+void FileService::HandleUploadProgress(const QString &name, const QString &uniqueId, qint64 trans, qint64 total)
 {
     //头像与聊天图片共用一个网络通道，同名资源才更新头像进度
     if (_uploading && name == _uploadName) {
@@ -500,10 +498,10 @@ void FileService::HandleUploadProgress(const QString &name, qint64 trans, qint64
         return;
     }
     if (!name.isEmpty())
-        emit chatResourceProgress(name, trans, total); //其余资源都是聊天图片/视频/文件
+        emit chatResourceProgress(name, uniqueId, trans, total); //其余资源都是聊天图片/视频/文件
 }
 
-void FileService::HandleUploadFinished(const QString &name)
+void FileService::HandleUploadFinished(const QString &name, const QString &uniqueId)
 {
     if (_uploading && name == _uploadName) {
         _uploading = false; //进度条收起
@@ -515,10 +513,10 @@ void FileService::HandleUploadFinished(const QString &name)
         return;
     }
     if (!name.isEmpty())
-        emit chatResourceFinished(name); //聊天资源完成，消息状态改成已发送
+        emit chatResourceFinished(name, uniqueId); //聊天资源完成，消息状态改成已发送
 }
 
-void FileService::HandleUploadFailed(const QString &name, int error)
+void FileService::HandleUploadFailed(const QString &name, const QString &uniqueId, int error)
 {
     if (_uploading && name == _uploadName) {
         _uploading = false; //停止进度展示
@@ -539,7 +537,7 @@ void FileService::HandleUploadFailed(const QString &name, int error)
         return;
     }
     if (!name.isEmpty())
-        emit chatResourceFailed(name, error); //聊天资源失败，消息标记为发送失败
+        emit chatResourceFailed(name, uniqueId, error); //聊天资源失败，消息标记为发送失败
 }
 
 void FileService::HandleDownloadFinished(const QString &name, const QString &path)

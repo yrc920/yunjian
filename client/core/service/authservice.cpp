@@ -32,7 +32,7 @@ QString codeText(int code, Flow flow)
     case server_error::VerifyTooFrequent: return QStringLiteral("验证码发送过于频繁，请稍后再试");
     case server_error::VerifySendFailed: return QStringLiteral("验证码邮件发送失败，请稍后再试");
     case server_error::ServiceUnavailable: return QStringLiteral("登录服务暂时不可用，请稍后重试");
-    case server_error::TooManyRequests: return QStringLiteral("登录过于频繁，请稍后再试");
+    case server_error::TooManyRequests: return QStringLiteral("操作过于频繁，请稍后再试");
     default: break;
     }
     return QStringLiteral("操作失败（错误码 %1）").arg(code);

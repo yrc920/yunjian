@@ -9,6 +9,7 @@ MessageListView {
     property int pendingNew: 0
     readonly property bool readingLatest: following && !hasNewer && interactive
     signal pageRequested(bool older)
+    signal latestDisplayed(double messageId)
 
     // -2 表示贴底，非负数是待定位的行
     property int requestedPosition: -1
@@ -70,6 +71,7 @@ MessageListView {
         }
         previousY = contentY
         positioning = false
+        reportLatestDisplayed()
     }
 
     function atHistoryEnd() {
@@ -77,6 +79,20 @@ MessageListView {
             return true
         const last = itemAtIndex(count - 1)
         return last !== null && last.y + last.height <= contentY + height + 2
+    }
+
+    function reportLatestDisplayed() {
+        if (!readingLatest || !atHistoryEnd())
+            return
+        for (let row = count - 1; row >= 0; --row) {
+            const item = itemAtIndex(row)
+            if (!item)
+                break
+            if (item.anchorMessageId > 0) {
+                latestDisplayed(item.anchorMessageId)
+                break
+            }
+        }
     }
 
     function observeScroll() {
@@ -112,8 +128,20 @@ MessageListView {
                 anchor = itemAt(width / 2, contentY + y)
         }
         const offset = anchor ? anchor.y - contentY : 0
+        const messageId = anchor && anchor.anchorMessageId ? anchor.anchorMessageId : 0
         pageRequested(older)
         forceLayout()
+        if (messageId > 0 && model && model.rowForMessage) {
+            const row = model.rowForMessage(messageId)
+            if (row >= 0) {
+                anchor = itemAtIndex(row)
+                if (!anchor) {
+                    positionViewAtIndex(row, ListView.Beginning)
+                    forceLayout()
+                    anchor = itemAtIndex(row)
+                }
+            }
+        }
         if (anchor) {
             const drift = anchor.y - contentY - offset
             if (Math.abs(drift) > 0.5)
@@ -124,6 +152,7 @@ MessageListView {
         if (!older && !hasNewer && atHistoryEnd()) {
             following = true
             pendingNew = 0
+            reportLatestDisplayed()
         }
     }
 
@@ -141,6 +170,7 @@ MessageListView {
                 pendingNew = 0
             else if (interactive && atEnd && hasNewer)
                 Qt.callLater(requestPage, false)
+            reportLatestDisplayed()
         }
     }
 

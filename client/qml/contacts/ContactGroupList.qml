@@ -4,12 +4,21 @@ import YunJian
 
 ListView {
     id: groupsList
+    signal groupChosen()
 
     required property ChatBridge controller
     property bool compactIndex: false
     property bool indexAnimating: false
     property bool indexDragging: false
     property int visiblePane: ChatBridge.EmptyPane
+
+    function openFirstMatch() {
+        if (!controller || controller.groups.count <= 0)
+            return
+        const first = controller.groups.get(0)
+        controller.openGroupInfoFor(first.threadId)
+        groupChosen()
+    }
 
     // 方向键跳过群组标题，回车打开当前群资料。
     function step(delta) {
@@ -160,6 +169,7 @@ ListView {
                 return
             }
             groupsList.controller.openGroupInfoFor(model.threadId)
+            groupsList.groupChosen()
         }
 
         // 段标题：只做收起/展开，不参与键盘跳行

@@ -3,6 +3,7 @@
 #include "protocol/const.h"
 #include "util/Defer.h"
 #include <algorithm>
+#include <cstdlib>
 
 using namespace integration;
 
@@ -85,11 +86,55 @@ void GroupFlow()
     CHECK_EQ(getInfo(owner)["group"]["my_role"].asInt(), 0);
     dismiss(owner, ErrorCodes::GroupDenied);
     if (settings.closeDisposableUser) {
-        CHECK_EQ(GateRequest(settings.gate, "/close_account", closeRequest)["error"].asInt(), 0);
-        const auto resume = GateRequest(settings.gate, "/resume_chat", Object({
-            {"uid", ownerAccount.uid}, {"token", ownerAccount.token},
+        const auto privateThread = member.Request(ID_CREATE_PRIVATE_CHAT_REQ, Object({
+            {"fromuid", member.Uid()}, {"touid", owner.Uid()},
+        }))["thread_id"].asInt64();
+        CHECK(privateThread > 0);
+        Json::Value privateText(Json::arrayValue);
+        privateText.append(Object({{"msgid", RunId()}, {"content", "History survives account closure"}}));
+        const auto privateMessage = owner.Request(ID_TEXT_CHAT_MSG_REQ, Object({
+            {"fromuid", owner.Uid()}, {"touid", member.Uid()}, {"thread_id", privateThread},
+            {"text_array", privateText},
+        }))["text_array"][0]["message_id"].asInt64();
+        CHECK(privateMessage > 0);
+        auto finalRequest = closeRequest;
+        const auto assertTokenRevoked = [&] {
+            const auto resume = GateRequest(settings.gate, "/resume_chat", Object({
+                {"uid", ownerAccount.uid}, {"token", ownerAccount.token},
+            }));
+            CHECK_EQ(resume["error"].asInt(), ErrorCodes::TokenInvalid);
+        };
+        if (const char* code = std::getenv("YUNJIAN_TEST_RESET_CODE")) {
+            const char* name = std::getenv("YUNJIAN_TEST_RESET_NAME");
+            CHECK(name != nullptr);
+            const auto resetRequest = Object({{"email", settings.user.email}, {"user", name},
+                {"passwd", settings.user.password}, {"verifycode", code}});
+            CHECK_EQ(GateRequest(settings.gate, "/reset_pwd", resetRequest)["error"].asInt(), 0);
+            CHECK_EQ(owner.Wait(ID_NOTIFY_OFF_LINE_REQ)["reason"].asInt(), 2);
+            assertTokenRevoked();
+            CHECK_EQ(GateRequest(settings.gate, "/reset_pwd", resetRequest)["error"].asInt(),
+                     ErrorCodes::VerifyExpired);
+            finalRequest["token"] = Login(settings.gate, settings.user).token;
+        }
+        CHECK_EQ(GateRequest(settings.gate, "/close_account", finalRequest)["error"].asInt(), 0);
+        assertTokenRevoked();
+        const auto profile = member.Request(ID_GET_PROFILE_REQ, Object({
+            {"fromuid", member.Uid()}, {"touid", owner.Uid()},
         }));
-        CHECK_EQ(resume["error"].asInt(), ErrorCodes::TokenInvalid);
+        CHECK(profile["account_closed"].asBool());
+        const auto retained = ChatHistory(member, privateThread, privateMessage - 1)["text_array"];
+        CHECK_EQ(retained[0]["content"].asString(), "History survives account closure");
+        const auto sync = member.Request(ID_HEART_BEAT_REQ, Object({
+            {"fromuid", member.Uid()}, {"sync_after", Json::Int64(0)},
+        }))["sync_threads"];
+        CHECK(std::any_of(sync.begin(), sync.end(), [&](const Json::Value& item) {
+            return item["thread_id"].asInt64() == privateThread && item["closed_peer"].asInt() == owner.Uid();
+        }));
+        member.Request(ID_SEARCH_USER_REQ, Object({{"uid", std::to_string(owner.Uid())}}),
+                       ErrorCodes::UidInvalid);
+        member.Request(ID_ADD_FRIEND_REQ, Object({
+            {"uid", member.Uid()}, {"touid", owner.Uid()}, {"applyname", "CTest"}, {"bakname", ""},
+        }), ErrorCodes::AccountClosed);
         const auto login = GateRequest(settings.gate, "/user_login", Object({
             {"email", settings.user.email}, {"passwd", settings.user.password},
         }));

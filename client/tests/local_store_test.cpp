@@ -1,8 +1,11 @@
+#include "autologinstore.h"
 #include "localstore.h"
 #include "userdata.h"
 
 #include <QDir>
+#include <QSettings>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QtTest>
 #include <QUuid>
 
@@ -17,9 +20,11 @@ private slots:
     void pagesAndSearchUseMessageIds();
     void liveDeliveryDoesNotMoveSyncCursor();
     void readReceiptSurvivesReplay();
+    void localDeleteSurvivesNewSync();
     void recalledAttachmentStaysHiddenDuringReplay();
     void clearingHistoryKeepsAccountCursor();
     void sendingAndAcknowledgedRowsMerge();
+    void autoLoginKeepsTokenWithoutCachedRoutes();
 
 private:
     QString testRoot;
@@ -86,6 +91,9 @@ void LocalStoreTest::pagesAndSearchUseMessageIds()
     QCOMPARE(hits.size(), 1);
     QCOMPARE(hits.first().message.server_id, 4);
     QCOMPARE(hits.first().peer_uid, 20);
+    const auto fileHits = LocalStore::SearchHistoryFile(store->HistoryFilePath(), QStringLiteral("100%_"), 1, 10);
+    QCOMPARE(fileHits.size(), 1);
+    QCOMPARE(fileHits.first().message.server_id, 4);
 }
 
 void LocalStoreTest::liveDeliveryDoesNotMoveSyncCursor()
@@ -133,6 +141,21 @@ void LocalStoreTest::clearingHistoryKeepsAccountCursor()
     QVERIFY(store->LoadNewest(1, 10, &more).isEmpty());
 }
 
+void LocalStoreTest::localDeleteSurvivesNewSync()
+{
+    auto pending = message(10, 20, QStringLiteral("file metadata"));
+    pending.resource_ready = false;
+    store->SaveMessage(1, 1, 20, pending);
+    bool more = false;
+    QCOMPARE(store->LoadNewest(1, 10, &more).first().resource_ready, false);
+    store->DeleteMessages(1, {10}, {});
+    QVERIFY(store->IsMessageHidden(1, pending.client_msg_id));
+    pending.resource_ready = true;
+    QVERIFY(store->SaveMessages(1, 1, 20, {pending}, 10));
+    QCOMPARE(store->SyncCursor(1), 10);
+    QVERIFY(store->LoadNewest(1, 10, &more).isEmpty());
+}
+
 void LocalStoreTest::recalledAttachmentStaysHiddenDuringReplay()
 {
     auto original = message(8, 20, QStringLiteral("file metadata"));
@@ -176,6 +199,33 @@ void LocalStoreTest::sendingAndAcknowledgedRowsMerge()
     QCOMPARE(thread._chat_msgs.size(), std::size_t{2});
     QCOMPARE(thread._chat_msgs.front().get(), pending.get());
     QCOMPARE(pending->_message_id, 8);
+}
+
+void LocalStoreTest::autoLoginKeepsTokenWithoutCachedRoutes()
+{
+    const QTemporaryDir settingsDir;
+    QVERIFY(settingsDir.isValid());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDir.path());
+
+    AutoLoginStore::Record input;
+    input.Email = QStringLiteral("test@example.invalid");
+    input.Info.Uid = 1;
+    input.Info.Token = QStringLiteral("local-test-token");
+    input.Info.Host = QStringLiteral("obsolete.example.invalid");
+    input.Info.Port = QStringLiteral("8080");
+    input.SavedAt = QDateTime::currentSecsSinceEpoch() - 6 * 24 * 3600;
+    AutoLoginStore::Save(input);
+
+    AutoLoginStore::Record loaded;
+    QVERIFY(AutoLoginStore::Load(loaded));
+    QCOMPARE(loaded.Info.Token, input.Info.Token);
+    QVERIFY(loaded.Info.Host.isEmpty());
+
+    input.SavedAt -= 2 * 24 * 3600;
+    AutoLoginStore::Save(input);
+    QVERIFY(!AutoLoginStore::Load(loaded));
+    AutoLoginStore::Clear();
 }
 
 QTEST_GUILESS_MAIN(LocalStoreTest)

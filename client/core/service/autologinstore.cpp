@@ -40,15 +40,10 @@ bool AutoLoginStore::Load(Record &out)
     Record record;
     record.Email = settings.value(key("email")).toString();
     record.Info.Uid = settings.value(key("uid")).toInt();
-    record.Info.Host = settings.value(key("host")).toString();
-    record.Info.Port = settings.value(key("port")).toString();
     record.Info.Token = settings.value(key("token")).toString();
-    record.Info.ResHost = settings.value(key("resHost")).toString();
-    record.Info.ResPort = settings.value(key("resPort")).toString();
     record.SavedAt = settings.value(key("savedAt")).toLongLong();
 
-    if (record.Email.isEmpty() || record.Info.Token.isEmpty() || record.Info.Uid <= 0
-        || record.Info.Host.isEmpty() || record.Info.Port.isEmpty()) {
+    if (record.Email.isEmpty() || record.Info.Token.isEmpty() || record.Info.Uid <= 0) {
         return false;
     }
 
@@ -66,11 +61,9 @@ void AutoLoginStore::Save(const Record &record)
     settings.beginGroup(QString::fromLatin1(kGroup));
     settings.setValue(key("email"), record.Email);
     settings.setValue(key("uid"), record.Info.Uid);
-    settings.setValue(key("host"), record.Info.Host);
-    settings.setValue(key("port"), record.Info.Port);
     settings.setValue(key("token"), record.Info.Token);
-    settings.setValue(key("resHost"), record.Info.ResHost);
-    settings.setValue(key("resPort"), record.Info.ResPort);
+    for (const char *obsolete : {"host", "port", "resHost", "resPort", "tokenProtected"})
+        settings.remove(key(obsolete));
     settings.setValue(key("savedAt"), record.SavedAt);
     settings.setValue(key("remember"), true);
 }
@@ -79,6 +72,6 @@ void AutoLoginStore::Clear()
 {
     QSettings settings;
     settings.beginGroup(QString::fromLatin1(kGroup));
-    for (const char *name : {"email", "uid", "host", "port", "token", "resHost", "resPort", "savedAt"})
+    for (const char *name : {"email", "uid", "host", "port", "token", "resHost", "resPort", "savedAt", "tokenProtected"})
         settings.remove(key(name));
 }

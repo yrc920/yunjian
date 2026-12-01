@@ -39,6 +39,7 @@ struct StoredMessage {
     QString recalled_text;
     QString resource_name;
     QString resource_md5;
+    bool resource_ready = true;
     QString file_name;
     qint64 file_size = 0;
     QString thumb_name;
@@ -139,7 +140,8 @@ public:
     QString LoadDraft(qint64 thread_id) const;
     qint64 SyncCursor(qint64 thread_id, bool changes = false) const;
     bool ContainsMessage(qint64 message_id) const;
-    void AdvanceChangeCursor(qint64 thread_id, qint64 cursor);
+    bool IsMessageHidden(qint64 thread_id, const QString &client_id) const;
+
 
     // ---- 消息 ----
     //一页消息与游标在同一个事务里提交：崩溃后不会出现"游标前进了、消息缺了一页"
@@ -168,6 +170,9 @@ public:
     //本机已缓存文本消息的模糊搜索；thread_id 为 0 表示全部会话
     QVector<MessageSearchHit> SearchMessages(const QString &keyword, qint64 thread_id,
                                              int limit) const;
+    QString HistoryFilePath() const { return _db.isOpen() ? _db.databaseName() : QString(); }
+    static QVector<MessageSearchHit> SearchHistoryFile(const QString &path, const QString &keyword,
+                                                       qint64 threadId, int limit);
 
     // ---- 好友与群 ----
     void SaveFriend(const StoredFriend &item);

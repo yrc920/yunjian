@@ -6,22 +6,40 @@
 #include "profileservice.h"
 #include "sessionservice.h"
 #include <QDateTime>
+#include <QCoreApplication>
+#include <QPointer>
 #include <QUrl>
 
 //本地消息搜索：只查本机已同步的文本，不触发网络请求。
 //结果按最新在前，点击后由 openMessageResult 切会话并装载上下文
 void ChatBridge::searchMessages(const QString &query, bool currentOnly)
 {
+    const auto generation = ++_messageSearchGeneration;
+    _messageSearchPool.clear();
     _messageSearchResults.clear();
     const QString text = query.trimmed();
     const qint64 threadId = currentOnly ? _currentThreadId : 0;
-    if (text.isEmpty() || (currentOnly && threadId <= 0)) {
-        emit messageSearchChanged();
+    _messageSearchPending = !text.isEmpty() && (!currentOnly || threadId > 0);
+    emit messageSearchChanged();
+    if (!_messageSearchPending)
         return;
-    }
 
+    const auto path = LocalStore::GetInstance()->HistoryFilePath();
+    const int uid = UserMgr::GetInstance()->GetUid();
+    const QPointer<ChatBridge> self(this);
+    _messageSearchPool.start([self, generation, uid, path, text, threadId] {
+        auto hits = LocalStore::SearchHistoryFile(path, text, threadId, 100);
+        QMetaObject::invokeMethod(qApp, [self, generation, uid, hits = std::move(hits)] {
+            if (self && generation == self->_messageSearchGeneration && uid == UserMgr::GetInstance()->GetUid())
+                self->showMessageSearchResults(hits);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void ChatBridge::showMessageSearchResults(const QVector<MessageSearchHit> &hits)
+{
+    _messageSearchPending = false;
     auto *mgr = UserMgr::GetInstance().get();
-    const auto hits = LocalStore::GetInstance()->SearchMessages(text, threadId, 100);
     for (const auto &hit : hits) {
         const qint64 id = hit.message.thread_id;
         if (id <= 0)
@@ -70,8 +88,11 @@ bool ChatBridge::historySyncing() const
 
 void ChatBridge::clearMessageSearch()
 {
-    if (_messageSearchResults.isEmpty())
+    ++_messageSearchGeneration;
+    _messageSearchPool.clear();
+    if (_messageSearchResults.isEmpty() && !_messageSearchPending)
         return;
+    _messageSearchPending = false;
     _messageSearchResults.clear();
     emit messageSearchChanged();
 }
@@ -290,6 +311,7 @@ void ChatBridge::openChat(int uid)
     emit chatBlockedChanged();
 
     navigate(ChatMode, ChatPage);
+    SessionService::GetInstance()->syncHistory(_currentThreadId, true);
 }
 
 //打开群聊：thread_id 由会话行或建群回包给出。群资料还没到就先拉一次，
@@ -337,6 +359,7 @@ void ChatBridge::openGroup(qint64 threadId)
     emit chatBlockedChanged();
 
     navigate(ChatMode, ChatPage);
+    SessionService::GetInstance()->syncHistory(_currentThreadId, true);
 
     //成员列表用于气泡名字与 @ 候选；没拉过就补一次
     if (group->_member_map.isEmpty())
@@ -449,6 +472,12 @@ void ChatBridge::setChatAtBottom(bool atBottom)
         return;
     _chatAtBottom = atBottom;
     refreshActiveThread();
+}
+
+void ChatBridge::reportVisibleMessage(qint64 messageId)
+{
+    if (messageId > 0 && _windowActive && _chatAtBottom)
+        ChatService::GetInstance()->MarkSessionRead(_currentThreadId, messageId);
 }
 
 void ChatBridge::clearEntryDivider()

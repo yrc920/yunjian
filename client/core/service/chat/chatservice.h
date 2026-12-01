@@ -7,6 +7,8 @@
 #include <QList>
 #include <QSize>
 #include <QString>
+#include <QThreadPool>
+#include <atomic>
 #include "singleton.h"
 #include "userdata.h"
 #include "localstore.h"
@@ -35,7 +37,7 @@ public:
     void uploadPendingImage(const QString &uniqueId, qint64 messageId, const ConversationRef &conv);
     void discardPendingImage(const QString &uniqueId); //服务端拒绝时丢掉待上传记录
     //把会话已读到最新：只在"正在看"的时候调用，同一位置不会重复上报
-    void MarkSessionRead(qint64 threadId);
+    void MarkSessionRead(qint64 threadId, qint64 presentedId = 0);
     //撤回自己发的消息：服务端校验时间窗与归属，成功回执后本地换成提示
     void RecallMessage(qint64 messageId);
     //重发一条失败的消息：文本直接重发，图片/视频/文件用本机文件重新走一遍发送流程
@@ -96,6 +98,8 @@ private:
     QHash<QString, PendingImage> _pending_images; //unique_id -> 待上传图片
     //分别记服务端已确认的游标和在途请求，失败或断线后可以重报
     QHash<qint64, qint64> _read_confirmed;
+    QHash<qint64, qint64> _read_presented;
+    void sendReadCursor(qint64 threadId, qint64 lastId, bool retry);
     QHash<qint64, qint64> _read_pending;
     //发出后等回执的兜底：超过时限仍是"发送中"就标失败，不等用户发现
     void StartSendTimeout(const ConversationRef &conv, const QString &msgId);
@@ -148,12 +152,17 @@ private:
     int activeDownloadCount() const; //暂停的任务不占并发位
 
     void startVideoMessage(const QString &uniqueId, const QImage &image);
+    bool queueMediaPreparation(ChatMsgType type, const ConversationRef &conv, const QString &path,
+                               const QString &fileName, const QString &retryId);
+    void grabPreparedVideo(const QString &cache, const QString &uniqueId);
     void sendVideoRequest(const QString &uniqueId, const QString &thumbName);
     void sendResourceRequest(const PendingResource &resource);
     static QString localResourceName(int owner, const QString &name);
     void ensureVideoThumb(const QString &thumbName, int sender, qint64 messageId, qint64 threadId);
     //按本地文件是否齐全补全图片/视频/文件的显示状态，不改变消息本身的事实字段
     void hydrateLocal(const std::shared_ptr<TextChatData> &message);
+    QHash<QString, std::shared_ptr<std::atomic_bool>> _media_jobs;
+    QThreadPool _media_pool;
 };
 
 #endif // CHATSERVICE_H

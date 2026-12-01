@@ -69,6 +69,7 @@ private:
     void setBusy(bool busy);
     void setBusyText(const QString &text);
     void setError(const QString &text);
+    void handleConnectFailure(const QString &message, int code);
 
     QString _email;
     QString _password;
@@ -78,6 +79,7 @@ private:
     bool _busy = false;
     bool _remember = true;   // 默认记住，用户可在登录页取消
     bool _autoLogin = false; // 当前这次忙状态是否由自动登录触发
+    bool _waitingAutoRoute = false;
     ServerInfo _session;     // 登录成功后待落盘的会话信息
     QString _sessionEmail;
 };

@@ -25,6 +25,7 @@ public:
 	void Stop(); //停止并回收所有逻辑线程
 
 	void AddFileInfo(std::shared_ptr<FileInfo> info); //登记一次上传的进度
+	long long ReservedUploadBytes(int uid, const std::string& except);
 	std::shared_ptr<FileInfo> GetFileInfo(int uid, const std::string& md5); //只查内存
 	//内存中没有时从Redis恢复，供暂停后换连接续传使用
 	bool LoadFileInfo(int uid, const std::string& md5, std::shared_ptr<FileInfo>& info);

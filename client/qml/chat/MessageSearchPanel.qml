@@ -20,6 +20,7 @@ FocusScope {
     readonly property string query: input.text.trim()
     readonly property int resultCount: controller ? controller.messageSearchCount : 0
     readonly property bool historySyncing: controller ? controller.historySyncing : false
+    readonly property bool searching: controller ? controller.messageSearchPending : false
     signal closeRequested()
 
     onOpenChanged: {
@@ -217,7 +218,8 @@ FocusScope {
         Text {
             anchors.centerIn: resultList
             visible: root.query.length > 0 && root.resultCount === 0
-            text: root.historySyncing ? "正在同步聊天记录…" : "本机记录中没有找到相关消息"
+            text: root.searching ? "正在搜索…" : (root.historySyncing
+                ? "正在同步聊天记录…" : "本机记录中没有找到相关消息")
             font.pixelSize: Theme.fontSmall
             color: Theme.textHint
         }

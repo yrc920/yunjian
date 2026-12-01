@@ -28,9 +28,11 @@ ShellBridge::ShellBridge(QObject *parent) : QObject(parent)
     auto *tcp = TcpMgr::GetInstance().get();
     connect(SessionService::GetInstance().get(), &SessionService::sessionReady,
             this, [this] {
+                if (!SessionService::GetInstance()->isReady())
+                    return;
                 setReconnecting(false);
                 go(kChat);
-            });
+            }, Qt::QueuedConnection); //登录页先处理会话就绪并保存令牌，再卸载
     connect(SessionService::GetInstance().get(), &SessionService::reconnecting,
             this, [this](int attempt) {
                 setReconnecting(true, tr("连接已断开，正在重连…（第 %1 次）").arg(attempt));
@@ -81,7 +83,10 @@ ShellBridge::ShellBridge(QObject *parent) : QObject(parent)
         setReconnecting(false);
         QString text;
         switch (reason) {
-        case 2: text = tr("登录状态已过期，请重新登录。"); break;
+        case 2:
+            AutoLoginStore::Clear();
+            text = tr("登录凭证已失效，请重新输入密码。");
+            break;
         case 3: text = tr("服务端已断开该连接，请稍后重试。"); break;
         default: text = tr("同账号异地登录，该终端已下线。"); break;
         }
@@ -165,7 +170,6 @@ void ShellBridge::logout()
 // 关提示、回登录页、结束会话
 void ShellBridge::dismissNotice()
 {
-    _accountClosedNotice = false;
     _notice.clear();
     emit noticeChanged();
     setReconnecting(false);
@@ -183,12 +187,12 @@ void ShellBridge::finishAccountClosure(int uid)
 
     const QString accountDir = UserMgr::AccountRootPath();
     AutoLoginStore::Clear();
+    _notice.clear();
+    emit noticeChanged();
+    emit accountClosed();
     go(kLogin);
     SessionService::GetInstance()->closeSession();
     manager->ClearSession();
     if (!accountDir.isEmpty() && !QDir(accountDir).removeRecursively())
         qWarning() << "Could not clear closed account data for uid" << uid;
-    _accountClosedNotice = true;
-    _notice = tr("此账号已退出，无法再次登录。\n其他成员仍可查看他们的聊天记录。");
-    emit noticeChanged();
 }

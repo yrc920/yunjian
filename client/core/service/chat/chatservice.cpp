@@ -17,29 +17,28 @@ ChatService::~ChatService() = default;
 
 ChatService::ChatService()
 {
+    _media_pool.setMaxThreadCount(1);
     //资源上传的进度和结果由 FileService 汇总，这里按资源名更新对应消息
     auto *file = FileService::GetInstance().get();
     QObject::connect(file, &FileService::chatResourceProgress, file,
-            [this](const QString &name, qint64 trans, qint64 total) {
-        if (_video_by_thumb.contains(name))
+            [this](const QString &, const QString &uniqueId, qint64 trans, qint64 total) {
+        if (_video_by_thumb.contains(uniqueId))
             return; //首帧资源只用于预览，不占消息进度
-        UserMgr::GetInstance()->UpdateResourceUploadProgress(name, trans, total);
+        UserMgr::GetInstance()->UpdateResourceUploadProgress(uniqueId, trans, total);
     });
-    QObject::connect(file, &FileService::chatResourceFinished, file, [this](const QString &name) {
-        auto thumb = _video_by_thumb.find(name);
+    QObject::connect(file, &FileService::chatResourceFinished, file, [this](const QString &name, const QString &uniqueId) {
+        auto thumb = _video_by_thumb.find(uniqueId);
         if (thumb != _video_by_thumb.end()) {
-            const QString uniqueId = thumb.value();
             _video_by_thumb.erase(thumb);
             sendVideoRequest(uniqueId, name); //首帧已落盘，可以发 4013 了
             return;
         }
-        UserMgr::GetInstance()->FinishResourceUpload(name);
+        UserMgr::GetInstance()->FinishResourceUpload(uniqueId);
     });
     QObject::connect(file, &FileService::chatResourceFailed, file,
-            [this](const QString &name, int) {
-        auto thumb = _video_by_thumb.find(name);
+            [this](const QString &, const QString &uniqueId, int) {
+        auto thumb = _video_by_thumb.find(uniqueId);
         if (thumb != _video_by_thumb.end()) {
-            const QString uniqueId = thumb.value();
             _video_by_thumb.erase(thumb);
             auto pending = _pending_videos.constFind(uniqueId);
             if (pending != _pending_videos.constEnd()) {
@@ -50,7 +49,7 @@ ChatService::ChatService()
             sendVideoRequest(uniqueId, QString());
             return;
         }
-        UserMgr::GetInstance()->FailResourceUpload(name);
+        UserMgr::GetInstance()->FailResourceUpload(uniqueId);
     });
 
     //下载结果由资源网络线程发出，用 qApp 做上下文排队回主线程再改消息数据
@@ -122,10 +121,11 @@ ChatService::ChatService()
     QObject::connect(tcp, &TcpMgr::sig_mark_read_rsp, qApp, [this](const QJsonObject &data) {
         const qint64 threadId = data.value("thread_id").toInteger();
         const qint64 messageId = data.value("message_id").toInteger();
-        if (_read_pending.value(threadId) == messageId)
-            _read_pending.remove(threadId);
-        if (threadId > 0 && messageId > 0 && data.value("error").toInt(-1) == 0)
+        if (threadId > 0 && messageId > 0 && data.value("error").toInt(-1) == 0) {
+            if (_read_pending.value(threadId) <= messageId)
+                _read_pending.remove(threadId);
             _read_confirmed[threadId] = qMax(_read_confirmed.value(threadId), messageId);
+        }
     });
     QObject::connect(tcp, &TcpMgr::sig_connection_closed, qApp, [this] {
         _read_pending.clear();
@@ -137,8 +137,13 @@ ChatService::ChatService()
         _pending_images.clear();
         _pending_resources.clear();
         _pending_videos.clear();
+        for (const auto &job : std::as_const(_media_jobs))
+            job->store(true);
+        _media_jobs.clear();
+        _media_pool.clear();
         _video_by_thumb.clear();
         _read_confirmed.clear();
+        _read_presented.clear();
         _read_pending.clear();
         for (auto it = _chat_downloads.constBegin(); it != _chat_downloads.constEnd(); ++it) {
             UserMgr::GetInstance()->RemoveDownloadFile(it.key());
@@ -151,23 +156,33 @@ ChatService::ChatService()
 }
 
 //只有当前正在阅读的会话才上报已读；游标从实际加载的消息中取
-void ChatService::MarkSessionRead(qint64 threadId)
+void ChatService::MarkSessionRead(qint64 threadId, qint64 presentedId)
 {
     auto *mgr = UserMgr::GetInstance().get();
     if (threadId <= 0 || threadId != mgr->ActiveThread()
         || !SessionService::GetInstance()->isReady())
         return;
 
-    const qint64 lastId = mgr->LastMessageId(threadId);
+    if (presentedId > 0)
+        _read_presented[threadId] = qMax(_read_presented.value(threadId), presentedId);
+    const qint64 lastId = _read_presented.value(threadId);
+    if (lastId > 0 && lastId >= mgr->LastMessageId(threadId))
+        mgr->ClearThreadUnread(threadId);
     if (lastId <= 0 || _read_confirmed.value(threadId) >= lastId
         || _read_pending.value(threadId) >= lastId)
         return;
+    sendReadCursor(threadId, lastId, true);
+}
+
+void ChatService::sendReadCursor(qint64 threadId, qint64 lastId, bool retry)
+{
     _read_pending[threadId] = lastId;
-    const int uid = mgr->GetUid();
-    QTimer::singleShot(5000, qApp, [this, uid, threadId, lastId] {
+    const int uid = UserMgr::GetInstance()->GetUid();
+    QTimer::singleShot(5000, qApp, [this, uid, threadId, lastId, retry] {
         if (UserMgr::GetInstance()->GetUid() == uid && _read_pending.value(threadId) == lastId) {
             _read_pending.remove(threadId);
-            MarkSessionRead(threadId);
+            if (retry && SessionService::GetInstance()->isReady())
+                sendReadCursor(threadId, lastId, false);
         }
     });
 

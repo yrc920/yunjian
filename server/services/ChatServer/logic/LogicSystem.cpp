@@ -277,6 +277,15 @@ Json::Value LogicSystem::BuildThreadItem(const ChatThreadInfo& thread) const
 	item["time"] = Json::Int64(thread.updated_at);
 	item["unread"] = thread.unread;
 	item["first_unread_id"] = Json::Int64(thread.first_unread_id);
+	item["message_id"] = Json::Int64(thread.latest_message_id);
+	item["change_seq"] = Json::Int64(thread.change_seq);
+	if (thread.preview_type >= 0) {
+		auto& preview = item["preview"];
+		preview["type"] = thread.preview_type;
+		preview["sender"] = thread.preview_sender;
+		preview["recalled"] = thread.preview_recalled;
+		preview["text"] = thread.preview_text;
+	}
 	if (thread.thread_type == static_cast<int>(ThreadType::Group)) {
 		item["group_name"] = thread.group_name;
 		item["icon"] = thread.group_icon;

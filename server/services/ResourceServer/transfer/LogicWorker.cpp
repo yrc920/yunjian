@@ -31,15 +31,16 @@ LogicWorker::~LogicWorker()
 	Stop();
 }
 
-void LogicWorker::PostTask(std::shared_ptr<LogicNode> task)
+bool LogicWorker::PostTask(std::shared_ptr<LogicNode> task)
 {
 	{
 		std::lock_guard<std::mutex> lock(_mtx);
-		if (_b_stop.load())
-			return; //停服后不再收
+		if (_b_stop.load() || _task_que.size() >= 48)
+			return false;
 		_task_que.push(std::move(task)); //转移所有权
 	}
 	_cv.notify_one();
+	return true;
 }
 
 void LogicWorker::Stop()

@@ -9,6 +9,9 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QImageReader>
+#include <QPainter>
+#include <QPointer>
+#include <QSaveFile>
 #include <QSignalBlocker>
 #include <QMimeData>
 #include <QTextBlock>
@@ -71,18 +74,92 @@ QByteArray encodeImage(const QImage &image, QByteArray *format)
         *format = "jpg";
     return image.save(&buffer, "JPG", ImageQuality) ? bytes : QByteArray();
 }
+
+const QString pendingPrefix = QStringLiteral("yunjian-pending-image:");
+
+QImage pendingImage()
+{
+    QImage image(132, 32, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QColor(100, 110, 130));
+    painter.setBrush(QColor(128, 128, 128, 28));
+    painter.drawRoundedRect(QRectF(1, 1, 130, 30), 7, 7);
+    painter.drawText(image.rect(), Qt::AlignCenter, QStringLiteral("正在处理图片…"));
+    return image;
+}
+
+bool replacePendingImage(QTextDocument &doc, const QString &marker, const QString &source,
+                         const QSize &pixels)
+{
+    for (auto block = doc.begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            if (!fragment.isValid() || !fragment.charFormat().isImageFormat()
+                || fragment.charFormat().toImageFormat().name() != marker)
+                continue;
+            QTextCursor cursor(&doc);
+            cursor.setPosition(fragment.position());
+            cursor.setPosition(fragment.position() + 1, QTextCursor::KeepAnchor);
+            if (source.isEmpty()) {
+                cursor.removeSelectedText();
+            } else {
+                QTextImageFormat format;
+                format.setName(source);
+                const auto display = pixels.scaled(PreviewMaxWidth, PreviewMaxHeight, Qt::KeepAspectRatio);
+                format.setWidth(display.width());
+                format.setHeight(display.height());
+                cursor.insertImage(format);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 }
 
 ComposerBridge::ComposerBridge(QObject *parent) : QObject(parent)
 {
+    _imagePool.setMaxThreadCount(1);
     //草稿防抖：连续输入时只在停下后写一次库
     _draftTimer.setSingleShot(true);
     _draftTimer.setInterval(600);
     connect(&_draftTimer, &QTimer::timeout, this, &ComposerBridge::saveDraft);
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+        if (_draftTimer.isActive())
+            saveDraft();
+    });
+    connect(UserMgr::GetInstance().get(), &UserMgr::SessionCleared, this, [this] {
+        if (_draftTimer.isActive()) {
+            saveDraft();
+            _draftTimer.stop();
+        }
+        if (_document)
+            disconnect(_document, &QTextDocument::contentsChanged, this, nullptr);
+        _document = nullptr;
+        _draftKey = 0;
+        _drafts.clear();
+        _imageJobs.clear();
+        _imagePool.clear();
+        emit preparingImagesChanged();
+        _images.clear();
+        _mentions.clear();
+        _attachments.clear();
+        emit attachmentsChanged();
+    });
 
     //设置里清空历史时草稿也一起没了：内存缓存与当前文档都要清，否则切回去又冒出来
     connect(UserMgr::GetInstance().get(), &UserMgr::DraftsCleared, this,
             [this](qint64 threadId) {
+                for (auto it = _imageJobs.begin(); it != _imageJobs.end();) {
+                    if (threadId == 0 || it.value() == threadId)
+                        it = _imageJobs.erase(it);
+                    else
+                        ++it;
+                }
+                emit preparingImagesChanged();
                 if (threadId == 0) {
                     _drafts.clear();
                     if (!_attachments.isEmpty()) {
@@ -109,7 +186,20 @@ ComposerBridge::ComposerBridge(QObject *parent) : QObject(parent)
             });
 }
 
+ComposerBridge::~ComposerBridge()
+{
+    if (_draftTimer.isActive())
+        saveDraft();
+    _imagePool.clear();
+}
+
+bool ComposerBridge::preparingImages() const
+{
+    return _imageJobs.values().contains(_draftKey);
+}
+
 void ComposerBridge::saveDraft()
+
 {
     if (_draftKey == 0 || !_document)
         return;
@@ -132,10 +222,15 @@ void ComposerBridge::saveDraft()
     }
     const QVariantMap draft{{"html", _document->isEmpty() ? QString() : _document->toHtml()},
                             {"attachments", _attachments}, {"mentions", mentions}, {"images", images}};
-    if (_draftKey < 0)
-        _drafts.insert(_draftKey, draft);
+    storeDraft(_draftKey, draft);
+}
+
+void ComposerBridge::storeDraft(qint64 key, const QVariantMap &draft)
+{
+    if (key < 0)
+        _drafts.insert(key, draft);
     else
-        UserMgr::GetInstance()->SetThreadDraft(_draftKey, draft);
+        UserMgr::GetInstance()->SetThreadDraft(key, draft);
 }
 
 //发送成功：停掉防抖定时器并立即把草稿置空，列表预览马上回到最后一条消息
@@ -181,89 +276,126 @@ QString ComposerBridge::imageKey(const QString &source)
         QCryptographicHash::hash(source.toUtf8(), QCryptographicHash::Sha1).toHex());
 }
 
-//上传文件放在当前账号的 pending 目录，sendImage 复制走并生成缓存，整批成功后由 ChatBridge 删除
-QString ComposerBridge::savePendingImage(const QByteArray &data, const QByteArray &suffix)
-{
-    const QString dir_path = UserMgr::PendingImageDir();
-    if (dir_path.isEmpty())
-        return {};
-    QDir dir(dir_path);
-    if (!dir.exists() && !dir.mkpath(QStringLiteral(".")))
-        return {};
-    const QString path = dir.filePath(QUuid::createUuid().toString(QUuid::WithoutBraces)
-        + QLatin1Char('.') + QString::fromLatin1(suffix));
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size()) {
-        file.close();
-        QFile::remove(path);
-        return {};
-    }
-    return path;
-}
-
 int ComposerBridge::insertImage(QQuickTextDocument *document, int position, const QUrl &url)
 {
     if (!url.isLocalFile()) {
         setError(tr("请拖入本地图片文件"));
         return position;
     }
-    QImageReader reader(url.toLocalFile());
-    reader.setAutoTransform(true);
-    const QSize size = reader.size();
-    if (size.isValid() && (size.width() > 1600 || size.height() > 1600))
-        reader.setScaledSize(size.scaled(1600, 1600, Qt::KeepAspectRatio));
-    return insertImageData(document, position, reader.read());
+    return prepareImage(document, position, url.toLocalFile(), {});
 }
 
-int ComposerBridge::insertImageData(QQuickTextDocument *document, int position, const QImage &image)
+int ComposerBridge::prepareImage(QQuickTextDocument *document, int position, const QString &file, const QImage &image)
 {
-    if (!document || !document->textDocument())
+    if (!document || !document->textDocument() || _draftKey == 0)
         return position;
-    if (image.isNull()) {
-        setError(tr("无法读取图片；暂不支持文件发送"));
-        return position;
-    }
-
-    //上传图保留长边 1600 的清晰度，供其他客户端下载和以后点开大图使用
-    const QImage upload = shrinkTo(image, UploadMaxSide, UploadMaxSide);
-    QByteArray upload_suffix;
-    const QByteArray upload_bytes = encodeImage(upload, &upload_suffix);
-    if (upload_bytes.isEmpty()) {
-        setError(tr("图片压缩失败"));
+    if (_imageJobs.size() >= 12) {
+        setError(tr("正在处理多张图片，请稍候"));
         return position;
     }
-    const QString upload_path = savePendingImage(upload_bytes, upload_suffix);
-    if (upload_path.isEmpty()) {
-        setError(tr("无法保存待发送图片"));
+    const auto directory = UserMgr::PendingImageDir();
+    if (directory.isEmpty())
         return position;
-    }
-
-    //气泡只加载缩略图，滚动长会话时不会反复解码大图
-    const QImage thumb = shrinkTo(upload, ThumbMaxWidth, ThumbMaxHeight);
-    QByteArray thumb_suffix;
-    const QByteArray thumb_bytes = encodeImage(thumb, &thumb_suffix);
-    if (thumb_bytes.isEmpty()) {
-        QFile::remove(upload_path);
-        setError(tr("图片压缩失败"));
-        return position;
-    }
-    const QString mime = thumb_suffix == "png" ? QStringLiteral("png") : QStringLiteral("jpeg");
-    const QString source = QStringLiteral("data:image/%1;base64,%2")
-        .arg(mime, QString::fromLatin1(thumb_bytes.toBase64()));
-
-    //输入区按 160×100 显示，像素尺寸仍以缩略图为准，发送后气泡据此算宽高比
-    const QSize display = thumb.size().scaled(PreviewMaxWidth, PreviewMaxHeight, Qt::KeepAspectRatio);
-    QTextImageFormat format;
-    format.setName(source);
-    format.setWidth(display.width());
-    format.setHeight(display.height());
-    QTextCursor cursor(document->textDocument());
-    cursor.setPosition(qBound(0, position, document->textDocument()->characterCount() - 1));
-    cursor.insertImage(format);
-    _images.insert(imageKey(source), InsertedImage{upload_path, thumb.size()});
-    refreshInlineContent();
+    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto marker = pendingPrefix + id;
+    _imageJobs.insert(marker, _draftKey);
+    emit preparingImagesChanged();
     setError({});
+
+    auto *doc = document->textDocument();
+    doc->addResource(QTextDocument::ImageResource, QUrl(marker), pendingImage());
+    QTextImageFormat format;
+    format.setName(marker);
+    format.setWidth(132);
+    format.setHeight(32);
+    QTextCursor cursor(doc);
+    cursor.setPosition(qBound(0, position, doc->characterCount() - 1));
+    cursor.insertImage(format);
+
+    const QPointer<ComposerBridge> self(this);
+    _imagePool.start([self, marker, id, directory, file, image] {
+        QImage input = image;
+        if (!file.isEmpty()) {
+            QImageReader reader(file);
+            reader.setAutoTransform(true);
+            const auto size = reader.size();
+            if (size.width() > UploadMaxSide || size.height() > UploadMaxSide)
+                reader.setScaledSize(size.scaled(UploadMaxSide, UploadMaxSide, Qt::KeepAspectRatio));
+            input = reader.read();
+        }
+
+        QString source;
+        QString path;
+        QString error;
+        QSize pixels;
+        if (input.isNull()) {
+            error = tr("无法读取图片");
+        } else {
+            const QImage upload = shrinkTo(input, UploadMaxSide, UploadMaxSide);
+            QByteArray suffix;
+            const auto bytes = encodeImage(upload, &suffix);
+            const auto thumb = shrinkTo(upload, ThumbMaxWidth, ThumbMaxHeight);
+            QByteArray thumbSuffix;
+            const auto thumbnail = encodeImage(thumb, &thumbSuffix);
+            if (bytes.isEmpty() || thumbnail.isEmpty()) {
+                error = tr("图片压缩失败");
+            } else {
+                const QString mime = thumbSuffix == "png" ? QStringLiteral("png") : QStringLiteral("jpeg");
+                source = QStringLiteral("data:image/%1;base64,%2")
+                    .arg(mime, QString::fromLatin1(thumbnail.toBase64()));
+                pixels = thumb.size();
+                path = QDir(directory).filePath(id + QLatin1Char('.') + QString::fromLatin1(suffix));
+                QSaveFile output(path);
+                if (!QDir().mkpath(directory) || !output.open(QIODevice::WriteOnly)
+                    || output.write(bytes) != bytes.size() || !output.commit()) {
+                    error = tr("无法保存待发送图片");
+                    path.clear();
+                    source.clear();
+                }
+            }
+        }
+        QMetaObject::invokeMethod(qApp, [self, marker, source, path, pixels, error] {
+            if (self)
+                self->completeImage(marker, source, path, pixels, error);
+            else if (!path.isEmpty())
+                QFile::remove(path);
+        }, Qt::QueuedConnection);
+    });
     return cursor.position();
+}
+
+void ComposerBridge::completeImage(const QString &marker, const QString &source,
+                                  const QString &uploadPath, const QSize &pixels, const QString &error)
+{
+    const auto key = _imageJobs.take(marker);
+    emit preparingImagesChanged();
+    bool replaced = false;
+    if (key == _draftKey && key != 0 && _document) {
+        replaced = replacePendingImage(*_document, marker, source, pixels);
+        if (replaced && !source.isEmpty())
+            _images.insert(imageKey(source), InsertedImage{uploadPath, pixels});
+        if (replaced && !error.isEmpty())
+            setError(error);
+        if (replaced)
+            saveDraft();
+    } else if (key != 0) {
+        auto draft = key < 0 ? _drafts.value(key) : UserMgr::GetInstance()->ThreadDraft(key);
+        QTextDocument doc;
+        doc.setHtml(draft.value("html").toString());
+        replaced = replacePendingImage(doc, marker, source, pixels);
+        if (replaced) {
+            draft.insert("html", doc.isEmpty() ? QString() : doc.toHtml());
+            if (!source.isEmpty()) {
+                auto images = draft.value("images").toMap();
+                images.insert(imageKey(source), QVariantMap{{"path", uploadPath},
+                    {"width", pixels.width()}, {"height", pixels.height()}});
+                draft.insert("images", images);
+            }
+            storeDraft(key, draft);
+        }
+    }
+    if (!replaced && !uploadPath.isEmpty())
+        QFile::remove(uploadPath);
 }
 
 //拖入/粘贴时按扩展名分流；只接受真实存在的本地文件，目录和空文件直接忽略
@@ -333,7 +465,7 @@ int ComposerBridge::paste(QQuickTextDocument *document, int position, int select
         return position;
     }
     if (mime->hasImage())
-        return insertImageData(document, position, qvariant_cast<QImage>(mime->imageData()));
+        return prepareImage(document, position, {}, qvariant_cast<QImage>(mime->imageData()));
     cursor.insertText(mime->text());
     return cursor.position();
 }
@@ -341,7 +473,7 @@ int ComposerBridge::paste(QQuickTextDocument *document, int position, int select
 QVariantList ComposerBridge::parts(QQuickTextDocument *document) const
 {
     QVariantList result;
-    if (!document || !document->textDocument())
+    if (preparingImages() || !document || !document->textDocument())
         return result;
     QString text;
     const auto flush = [&](int end) {
@@ -366,6 +498,8 @@ QVariantList ComposerBridge::parts(QQuickTextDocument *document) const
             if (fragment.charFormat().isImageFormat()) {
                 const auto format = fragment.charFormat().toImageFormat();
                 const QString source = format.name();
+                if (source.startsWith(pendingPrefix))
+                    continue;
                 //内置表情：把图片还原成 token 并留在同一段文本里，不要拆成图片附件
                 const QString emoji = format.property(QTextFormat::ImageAltText).toString();
                 if (source.startsWith(QStringLiteral("qrc:/res/emoji/")) && !emoji.isEmpty()) {
@@ -487,9 +621,16 @@ void ComposerBridge::switchConversation(QQuickTextDocument *document, qint64 thr
     const qint64 key = threadId > 0 ? threadId : pendingKey;
     if (!document || !document->textDocument() || key == _draftKey)
         return;
+    if (threadId > 0 && pendingKey < 0) {
+        for (auto it = _imageJobs.begin(); it != _imageJobs.end(); ++it) {
+            if (it.value() == pendingKey)
+                it.value() = threadId;
+        }
+    }
     //建会话回包到达时保留正在编辑的文档和光标。
     if (threadId > 0 && peerUid > 0 && _draftKey == pendingKey) {
         _draftKey = threadId;
+        emit preparingImagesChanged();
         _drafts.remove(pendingKey);
         saveDraft();
         return;
@@ -510,6 +651,7 @@ void ComposerBridge::switchConversation(QQuickTextDocument *document, qint64 thr
         draft = _drafts.value(key);
     }
     _draftKey = key;
+    emit preparingImagesChanged();
     _mentions.clear();
     _images.clear();
     const auto mentions = draft.value("mentions").toMap();
@@ -525,6 +667,23 @@ void ComposerBridge::switchConversation(QQuickTextDocument *document, qint64 thr
         const QSignalBlocker blocker(doc);
         const QString html = draft.value("html").toString();
         doc->setHtml(html);
+        QStringList interruptions;
+        for (auto block = doc->begin(); block.isValid(); block = block.next()) {
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                const auto fragment = it.fragment();
+                if (!fragment.isValid() || !fragment.charFormat().isImageFormat())
+                    continue;
+                const auto marker = fragment.charFormat().toImageFormat().name();
+                if (marker.startsWith(pendingPrefix)) {
+                    if (_imageJobs.contains(marker))
+                        doc->addResource(QTextDocument::ImageResource, QUrl(marker), pendingImage());
+                    else
+                        interruptions.append(marker);
+                }
+            }
+        }
+        for (const auto &marker : interruptions)
+            replacePendingImage(*doc, marker, {}, {});
     }
     if (_document != doc) {
         if (_document)

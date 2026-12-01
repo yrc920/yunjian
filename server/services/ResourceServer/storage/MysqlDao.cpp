@@ -124,6 +124,37 @@ bool MysqlDao::CanAccessResource(int requester, int owner, const std::string& na
 	}
 }
 
+bool MysqlDao::HasResourceReference(int owner, const std::string& name)
+{
+	auto con = pool_->Acquire();
+	if (!con)
+		return true;
+
+	try {
+		//一次读取同时覆盖热库与归档，归档事务搬迁中也不会出现两个表都查不到。
+		const std::string matches =
+			" WHERE sender_id=? AND msg_type IN (1,2,3) AND state=0 AND "
+			"CASE WHEN msg_type=1 THEN content=? "
+			"WHEN JSON_VALID(content) THEN "
+			"BINARY LOWER(JSON_UNQUOTE(JSON_EXTRACT(content,'$.resource'))) = BINARY LOWER(?) "
+			"OR BINARY LOWER(JSON_UNQUOTE(JSON_EXTRACT(content,'$.thumb'))) = BINARY LOWER(?) "
+			"ELSE TRUE END LIMIT 1";
+		auto row = con->sql(
+			"SELECT 1 FROM user WHERE uid=? AND icon=? "
+			"UNION ALL SELECT 1 FROM conversation WHERE icon_owner=? AND icon=? "
+			"UNION ALL (SELECT 1 FROM chat_message" + matches + ") "
+			"UNION ALL (SELECT 1 FROM chat_message_archive" + matches + ") LIMIT 1")
+			.bind(owner).bind(name).bind(owner).bind(name)
+			.bind(owner).bind(name).bind(name).bind(name)
+			.bind(owner).bind(name).bind(name).bind(name).execute().fetchOne();
+		return !row.isNull();
+	}
+	catch (const MysqlError& error) {
+		LOG_ERROR << "mysql error checking stored resource references: " << error.what();
+		return true;
+	}
+}
+
 bool MysqlDao::UpdateChatMessageStatus(long long message_id, int sender, const std::string& resource)
 {
 	auto con = pool_->Acquire();

@@ -20,7 +20,6 @@ class ShellBridge : public QObject
     QML_ELEMENT
     Q_PROPERTY(QString page READ page NOTIFY pageChanged)
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
-    Q_PROPERTY(QString noticeTitle READ noticeTitle NOTIFY noticeChanged)
     //普通断线后的自动重连状态：聊天页顶部显示一条非阻塞横条
     Q_PROPERTY(bool reconnecting READ reconnecting NOTIFY reconnectingChanged)
     Q_PROPERTY(QString reconnectText READ reconnectText NOTIFY reconnectingChanged)
@@ -36,7 +35,6 @@ public:
 
     QString page() const { return _page; }
     QString notice() const { return _notice; }
-    QString noticeTitle() const { return _accountClosedNotice ? tr("账号已注销") : tr("连接断开了"); }
     bool reconnecting() const { return _reconnecting; }
     QString reconnectText() const { return _reconnectText; }
     int unreadTotal() const;
@@ -50,6 +48,7 @@ public:
 signals:
     void pageChanged();
     void noticeChanged();
+    void accountClosed();
     void reconnectingChanged();
     void unreadTotalChanged();
     //新消息：Main.qml 用它弹系统通知；点击通知可打开对应会话
@@ -62,7 +61,6 @@ private:
 
     QString _page = QStringLiteral("login");
     QString _notice;
-    bool _accountClosedNotice = false;
     bool _reconnecting = false;
     QString _reconnectText;
 };

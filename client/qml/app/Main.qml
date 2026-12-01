@@ -201,6 +201,14 @@ Window {
     }
     Connections {
         target: shell
+        function onAccountClosed() {
+            if (loader.item && loader.item.closeAccountDialog)
+                loader.item.closeAccountDialog()
+            AuthDraft.user = ""
+            AuthDraft.email = ""
+            AuthDraft.clearPassword()
+            AuthDraft.notice = "账号已注销"
+        }
         function onPageChanged() {
             // 已进入聊天：密码草稿和回执都不再需要，避免退出登录后又被带回登录框
             if (shell.page === "chat") {
@@ -330,7 +338,7 @@ Window {
                     color: Theme.stamp
                 }
                 Text {
-                    text: shell.noticeTitle
+                    text: "连接断开了"
                     font.pixelSize: Theme.fontDisplay
                     font.weight: Font.DemiBold
                     color: Theme.textPrimary

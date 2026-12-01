@@ -1,4 +1,5 @@
 #include "usermgr.h"
+#include "protocol/AccountState.h"
 #include "localstore.h"
 #include "global.h"
 #include <algorithm>
@@ -41,6 +42,28 @@ bool UserMgr::UpdateFriendRelation(int uid, const QString &remark, const QString
     return true;
 }
 
+void UserMgr::MarkFriendAccountClosed(int uid)
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    const auto info = _friend_map.value(uid);
+    if (!info || (info->isAccountClosed() && !info->_is_friend && info->_icon.isEmpty()))
+        return;
+
+    emit FriendListAboutToChange();
+    info->_name = QString::fromStdString(ClosedAccountName(uid));
+    info->_nick = tr("已注销用户");
+    info->_is_friend = false;
+    info->_icon.clear();
+    info->_desc.clear();
+    info->_sex = 0;
+    _friend_list.erase(std::remove(_friend_list.begin(), _friend_list.end(), info), _friend_list.end());
+    LocalStore::GetInstance()->SaveFriend(storedFromFriend(*info, 0));
+    emit FriendListChanged();
+    emit FriendTagsChanged();
+    emit FriendProfileChanged(uid);
+    emit FriendIconChanged(uid);
+}
+
 //好友文字资料变了：昵称、签名、性别按推送值覆盖。
 //头像不在这里更新：_icon 可能是已经下载好的本地路径，改由 FileService 下载完成后统一替换，
 //避免推送到达时头像先变成文件名、等下载完才恢复
@@ -48,7 +71,7 @@ bool UserMgr::UpdateFriendProfile(int uid, const QString &nick, const QString &d
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     auto find_it = _friend_map.find(uid);
-    if (find_it == _friend_map.end() || !(*find_it))
+    if (find_it == _friend_map.end() || !(*find_it) || (*find_it)->isAccountClosed())
         return false;
 
     bool changed = false;
@@ -77,7 +100,8 @@ void UserMgr::RestoreFriend(int uid)
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     auto find_it = _friend_map.find(uid);
-    if (find_it == _friend_map.end() || !(*find_it) || (*find_it)->_is_friend)
+    if (find_it == _friend_map.end() || !(*find_it) || (*find_it)->_is_friend
+        || (*find_it)->isAccountClosed())
         return;
 
     const bool listed = std::any_of(_friend_list.begin(), _friend_list.end(),
@@ -117,7 +141,7 @@ void UserMgr::SetContactIcon(int uid, const QString &icon)
     bool apply_changed = false; //申请列表是否有变化
 
     auto iter = _friend_map.find(uid);
-    if (iter != _friend_map.end() && iter.value()->_icon != icon) {
+    if (iter != _friend_map.end() && !iter.value()->isAccountClosed() && iter.value()->_icon != icon) {
         iter.value()->_icon = icon; //好友行换成缓存路径
         friend_changed = true;
     }
@@ -198,9 +222,11 @@ void UserMgr::AppendFriendList(QJsonArray array) {
                 tags.append(text);
         }
 
-        incoming.insert(uid);
         //本地缓存里已经有这个人时原地更新：登录前恢复过一份，直接 push 会出现两行
         auto info = _friend_map.value(uid);
+        if (info && info->isAccountClosed())
+            continue;
+        incoming.insert(uid);
         if (!info) {
             info = std::make_shared<FriendInfo>(uid, name, nick, icon, sex, desc, back);
             _friend_list.push_back(info);
@@ -332,6 +358,8 @@ void UserMgr::AddFriend(std::shared_ptr<AuthRsp> auth_rsp)
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     auto existing = _friend_map.value(auth_rsp->_uid);
     if (existing) {
+        if (existing->isAccountClosed())
+            return;
         emit FriendListAboutToChange();
         existing->_name = auth_rsp->_name;
         existing->_nick = auth_rsp->_nick;
@@ -362,6 +390,8 @@ void UserMgr::AddFriend(std::shared_ptr<AuthInfo> auth_info)
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     auto existing = _friend_map.value(auth_info->_uid);
     if (existing) {
+        if (existing->isAccountClosed())
+            return;
         emit FriendListAboutToChange();
         existing->_name = auth_info->_name;
         existing->_nick = auth_info->_nick;
@@ -401,6 +431,18 @@ void UserMgr::SetChatThreads(const QJsonArray &threads)
 void UserMgr::AppendChatThreads(const QJsonArray &threads)
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
+    const auto fillPreview = [this](const QJsonObject &item, const std::shared_ptr<ChatThreadData> &thread) {
+        const auto preview = item.value("preview").toObject();
+        if (!thread || thread->_thread_id == _window_thread || !thread->_chat_msgs.empty() || preview.isEmpty())
+            return;
+        auto message = std::make_shared<TextChatData>(QString{}, preview.value("text").toString(),
+            preview.value("sender").toInt(), item.value("uid").toInt(), 0, thread->_thread_id,
+            ChatMessageStatus::Sent);
+        message->_msg_type = static_cast<ChatMsgType>(preview.value("type").toInt());
+        message->_time = item.value("time").toInteger();
+        message->_recalled = preview.value("recalled").toBool();
+        thread->_chat_msgs.push_back(std::move(message));
+    };
     for (const auto &value : threads) {
         const QJsonObject item = value.toObject();
         const qint64 thread_id = item.value("thread_id").toVariant().toLongLong();
@@ -408,6 +450,7 @@ void UserMgr::AppendChatThreads(const QJsonArray &threads)
             continue;
         if (item.value("thread_type").toInt(1) == static_cast<int>(ChatThreadKind::Group)) {
             UpsertGroupThread(item);
+            fillPreview(item, findThreadData(thread_id));
             continue;
         }
 
@@ -426,6 +469,8 @@ void UserMgr::AppendChatThreads(const QJsonArray &threads)
             LocalStore::GetInstance()->SaveFriend(storedFromFriend(*info, 0));
         }
         info->_chat_thread->_thread_id = thread_id;
+        if (item.value("name").toString() == QString::fromStdString(ClosedAccountName(uid)))
+            MarkFriendAccountClosed(uid);
         //会话最后活动时间只用于首屏排序，拉回历史后会被真实消息时间覆盖
         info->_last_time = item.value("time").toVariant().toLongLong();
         //未读以服务端为准：登录时恢复，之后由本地收到消息与打开会话增减
@@ -441,6 +486,7 @@ void UserMgr::AppendChatThreads(const QJsonArray &threads)
         store->SaveThreadTime(thread_id, info->_last_time);
         store->SaveThreadUnread(thread_id, unread, _at_me_threads.contains(thread_id));
         MarkMessagesReadTo(thread_id, item.value("peer_read_message_id").toInteger());
+        fillPreview(item, info->_chat_thread);
     }
     emit UnreadChanged();
 }

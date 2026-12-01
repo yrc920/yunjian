@@ -304,8 +304,10 @@ int ChatBridge::sendParts(const QVariantList &parts)
     //让"点发送没反应"变成"明确告诉我发不出去"
     if (conv._kind == ChatThreadKind::Private) {
         auto info = UserMgr::GetInstance()->GetFriendById(conv._peer_uid);
-        if (info && !info->_is_friend) {
-            _chatNotice = tr("你已删除对方，发送朋友验证后才能继续聊天");
+        if (info && (!info->_is_friend || info->isAccountClosed())) {
+            _chatNotice = info->isAccountClosed()
+                ? tr("对方账号已注销，只能查看历史消息")
+                : tr("你已删除对方，发送朋友验证后才能继续聊天");
             emit chatNoticeChanged();
             return 0;
         }

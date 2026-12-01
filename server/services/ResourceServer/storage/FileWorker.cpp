@@ -1,4 +1,5 @@
 #include "storage/FileWorker.h"
+#include "storage/StoragePathLock.h"
 #include "rpc/ChatGrpcClient.h"
 #include "transfer/LogicSystem.h"
 #include "storage/MysqlDao.h"
@@ -8,21 +9,50 @@
 #include <boost/filesystem.hpp>
 #include <json/json.h>
 #include <fstream>
+#include <array>
+#include <ctime>
+#include <openssl/evp.h>
 #include <iostream>
 #include "logging/Log.h"
 
 namespace {
 
 //文件线程只把结果放进Json，回包字段由逻辑层的回调补齐
-void FinishTask(const std::shared_ptr<FileTask>& task, int error)
+void FinishTask(const std::shared_ptr<FileTask>& task, int error, bool complete = false)
 {
 	//写盘失败时把“已接收序号”退回落盘位置，客户端重传这一片不会因为窗口超前面被拒
 	if (error != ErrorCodes::Success)
 		task->_progress->_accepted_seq = task->_progress->_seq;
 	Json::Value result;
 	result["error"] = error;
+	if (complete)
+		result["complete"] = true;
 	if (task->_callback)
 		task->_callback(result);
+}
+
+bool DigestMatches(const boost::filesystem::path& path, const std::string& expected)
+{
+	std::ifstream input(path.string(), std::ios::binary);
+	std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), &EVP_MD_CTX_free);
+	if (!input || !context || EVP_DigestInit_ex(context.get(), EVP_md5(), nullptr) != 1)
+		return false;
+	std::array<char, 65536> buffer;
+	while (input.read(buffer.data(), buffer.size()) || input.gcount() > 0) {
+		if (EVP_DigestUpdate(context.get(), buffer.data(), input.gcount()) != 1)
+			return false;
+	}
+	unsigned char digest[EVP_MAX_MD_SIZE];
+	unsigned int size = 0;
+	if (!input.eof() || EVP_DigestFinal_ex(context.get(), digest, &size) != 1)
+		return false;
+	constexpr char hex[] = "0123456789abcdef";
+	std::string actual;
+	for (unsigned int i = 0; i < size; ++i) {
+		actual += hex[digest[i] >> 4];
+		actual += hex[digest[i] & 15];
+	}
+	return actual == expected;
 }
 
 }
@@ -54,15 +84,16 @@ FileWorker::~FileWorker()
 	Stop(); //析构时保证线程已join
 }
 
-void FileWorker::PostTask(std::shared_ptr<FileTask> task)
+bool FileWorker::PostTask(std::shared_ptr<FileTask> task)
 {
 	{
 		std::lock_guard<std::mutex> lock(_mtx); //入队需要锁
-		if (_b_stop.load()) //停服后不再接收新任务
-			return;
+		if (_b_stop.load() || _task_que.size() >= 48)
+			return false;
 		_task_que.push(std::move(task)); //移动所有权，避免引用计数开销
 	}
 	_cv.notify_one(); //唤醒一个等待中的worker
+	return true;
 }
 
 void FileWorker::Stop()
@@ -98,11 +129,20 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 
 	const boost::filesystem::path file_path(task->_path);
 	const auto final_path = file_path.parent_path() / task->_name;
+	std::lock_guard<std::mutex> storage_lock(StoragePathLock(task->_uid, task->_name));
+	bool reused = false;
 	try {
-		const bool final_exists = task->_last && task->_seq > 1 && !boost::filesystem::exists(file_path)
+		const bool final_exists = (task->_seq == 1 || task->_last)
 			&& boost::filesystem::exists(final_path)
-			&& boost::filesystem::file_size(final_path) == static_cast<boost::uintmax_t>(task->_total_size);
-		if (!final_exists) {
+			&& boost::filesystem::file_size(final_path) == static_cast<boost::uintmax_t>(task->_total_size)
+			&& DigestMatches(final_path, task->_digest);
+		reused = final_exists && task->_seq == 1;
+		if (final_exists) {
+			//新引用和群头像写回之间也享有完整的回收宽限期。
+			boost::filesystem::last_write_time(final_path, std::time(nullptr));
+			boost::system::error_code error;
+			boost::filesystem::remove(file_path, error);
+		} else {
 			//头像目录按uid分层，第一次上传时目录通常还不存在
 			auto dir_path = file_path.parent_path(); //父目录
 			if (!dir_path.empty() && !boost::filesystem::exists(dir_path)) {
@@ -135,8 +175,13 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 				FinishTask(task, ResourceError::FileWritePermissionFailed);
 				return;
 			}
-			if (task->_last)
+			if (task->_last) {
+				if (!DigestMatches(file_path, task->_digest)) {
+					FinishTask(task, ResourceError::FileDataInvalid);
+					return;
+				}
 				boost::filesystem::rename(file_path, final_path);
+			}
 		}
 	}
 	catch (std::exception& e) { //文件系统异常不能逃出线程
@@ -145,13 +190,14 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 		return;
 	}
 
-	if (task->_last && task->_avatar) {
+	const bool complete = task->_last || reused;
+	if (complete && task->_avatar) {
 		if (!UpdateAvatarInfo(task->_uid, task->_name)) {
 			FinishTask(task, ErrorCodes::ServiceUnavailable);
 			return;
 		}
 	}
-	else if (task->_last && task->_chat_msg_id > 0) { //聊天图片全部落盘
+	else if (complete && task->_chat_msg_id > 0) {
 		//先尝试通知接收方所在的 ChatServer：它会回写消息状态并推送下载通知；
 		//接收方离线或 RPC 不可用时直接写库，保证下次登录仍能看到“已上传”
 		const bool notified = ChatGrpcClient::GetInstance()->NotifyImageReady(
@@ -170,13 +216,14 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 
 	file_info->_seq = task->_seq;
 	file_info->_trans_size = task->_trans_size;
+	file_info->_remaining.store(complete ? 0 : task->_total_size - task->_trans_size);
 	file_info->_last_progress.store(std::chrono::steady_clock::now());
-	if (task->_last)
+	if (complete)
 		LogicSystem::GetInstance()->RemoveFileInfo(file_info);
 	else if (task->_seq == 1 || task->_seq % 16 == 0)
 		LogicSystem::GetInstance()->SaveFileInfo(file_info);
 
-	FinishTask(task, ErrorCodes::Success); //通知逻辑线程回包
+	FinishTask(task, ErrorCodes::Success, reused);
 }
 
 bool FileWorker::UpdateAvatarInfo(int uid, const std::string& name)

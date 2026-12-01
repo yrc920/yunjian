@@ -40,6 +40,7 @@ public:
     bool UpdateFriendRelation(int uid, const QString &remark, const QStringList &tags);
     //好友文字资料刷新成功: 昵称、签名与性别随时会变；sex<0 表示这次没有性别信息
     bool UpdateFriendProfile(int uid, const QString &nick, const QString &desc, int sex = -1);
+    void MarkFriendAccountClosed(int uid);
     //所有好友标签的并集，按名称排序，供联系人页筛选条使用
     QStringList AllTags() const;
     int GetUid(); //获取用户ID
@@ -144,10 +145,10 @@ public:
     void UpdateChatMessage(const ConversationRef &conv, const QString &msg_id, qint64 message_id,
                            ChatMessageStatus status); //回执补 ID/状态并重新排序
     //上传进度按资源名回写：同一资源的多条消息一起更新，完成/失败同时改消息状态
-    void UpdateResourceUploadProgress(const QString &resource_name, qint64 trans, qint64 total);
-    void FinishResourceUpload(const QString &resource_name);
-    void FailResourceUpload(const QString &resource_name);
-    std::shared_ptr<UploadFileInfo> GetUploadFileByName(const QString &name) const;
+    void UpdateResourceUploadProgress(const QString &uniqueId, qint64 trans, qint64 total);
+    void FinishResourceUpload(const QString &uniqueId);
+    void FailResourceUpload(const QString &uniqueId);
+    std::shared_ptr<UploadFileInfo> GetUploadFileByMessage(const QString &uniqueId) const;
     //接收方收到图片/视频/文件通知：按 msgid 合并或追加，避免与历史同步重复
     void UpsertResourceMessage(const ConversationRef &conv, std::shared_ptr<TextChatData> message);
     //下载进度与结果：按资源名更新所有引用该资源的消息

@@ -11,6 +11,7 @@ Item {
 
     //系统通知点击时由 Main.qml 调进来，避免再复制一份导航状态
     readonly property var chatBridge: bridge
+    function closeAccountDialog() { userInfoPage.closeAccountConfirmation() }
 
     readonly property int sidebarWidth: Theme.sidebarWidth
 
@@ -55,11 +56,6 @@ Item {
         id: indexAnimTimer
         interval: 240
         onTriggered: root.indexAnimating = false
-    }
-    Timer {
-        id: compactAddTimer
-        interval: 280
-        onTriggered: bridge.openAddFriend()
     }
     function toggleIndex() {
         indexDragging = false
@@ -108,11 +104,11 @@ Item {
     // 拖窗口跨过阈值时也给一次短动画；拖动分隔条时由指针直接决定宽度
     onCompactIndexChanged: {
         if (compactIndex) {
-            // 收起后没有搜索框，浮层要一起收掉，避免挂在头像条上
-            bridge.closeAddFriend()
             root.closeFunctionMenu()
             tagFilterOpen = false
         }
+        if (bridge.addFriendOpen || root.localLookupActive)
+            Qt.callLater(root.restoreLookupFocus)
         if (root.indexDragging)
             return
         root.indexAnimating = true
@@ -120,19 +116,56 @@ Item {
     }
 
 
-    // 搜索快捷键：聊天与联系人共用一套入口，设置页不响应
+    property bool localLookupActive: false
+    readonly property bool localLookupFloating: compactIndex && localLookupActive
+    readonly property bool lookupForGroups: bridge.mode === ChatBridge.ContactMode && groupTab
+    readonly property bool lookupAvailable: bridge.mode === ChatBridge.ChatMode || bridge.mode === ChatBridge.ContactMode
+    readonly property real lookupLeft: sidebarWidth
+        + (indexDragging ? indexPanelWidth : Theme.compactIndexWidth) + 10
+    readonly property real lookupWidth: Math.max(1, Math.min(350, width - lookupLeft - 14))
+
+    function restoreLookupFocus() {
+        if (root.modalOpen || !root.lookupAvailable)
+            return
+        if (bridge.addFriendOpen && bridge.mode === ChatBridge.ContactMode && !root.groupTab)
+            addSearch.forceInputFocus()
+        else if (root.localLookupActive && root.lookupForGroups)
+            groupSearch.forceInputFocus()
+        else if (root.localLookupActive && bridge.mode === ChatBridge.ChatMode)
+            chatSearch.forceInputFocus()
+    }
+
+    function openWorkspaceLookup() {
+        closeFunctionMenu()
+        if (bridge.mode === ChatBridge.ContactMode && !groupTab)
+            bridge.openAddFriend()
+        else
+            localLookupActive = true
+        Qt.callLater(restoreLookupFocus)
+    }
+
+    function closeLocalLookup() {
+        if (lookupForGroups) {
+            groupSearch.setText("")
+            bridge.groups.setFilter("")
+            groupSearch.clearInputFocus()
+        } else {
+            clearConversationFilter()
+            chatSearch.clearInputFocus()
+        }
+        localLookupActive = false
+    }
+
     Shortcut {
         sequences: [StandardKey.Find]
-        enabled: root.enabled && !root.modalOpen && !root.compactIndex && (bridge.mode === ChatBridge.ContactMode
-            || (bridge.mode === ChatBridge.ChatMode && root.visiblePane !== ChatBridge.ChatPage))
-        onActivated: {
-            if (bridge.mode === ChatBridge.ChatMode)
-                chatSearch.forceInputFocus()
-            else if (root.groupTab)
-                groupSearch.forceInputFocus()
-            else
-                addSearch.forceInputFocus()
-        }
+        enabled: root.enabled && !root.modalOpen && root.lookupAvailable
+            && (bridge.mode !== ChatBridge.ChatMode || root.visiblePane !== ChatBridge.ChatPage)
+        onActivated: root.openWorkspaceLookup()
+    }
+    Shortcut {
+        sequence: "Ctrl+K"
+        enabled: root.enabled && !root.modalOpen && root.lookupAvailable
+        onActivated: root.openWorkspaceLookup()
     }
 
     readonly property int listHeaderHeight: Theme.toolbarHeight
@@ -167,6 +200,7 @@ Item {
         if (q.length === 0)
             return
         bridge.showContactMode()
+        root.switchContactTab(0)
         bridge.openAddFriend()
         bridge.searchText = q
     }
@@ -329,23 +363,18 @@ Item {
             bridge.openCreateGroup()
             return
         }
-        // 头像条里没有搜索框：先展开列表，再打开加好友浮层
-        if (root.compactIndex) {
-            root.toggleIndex()
-            compactAddTimer.restart()
-            return
-        }
         if (bridge.addFriendOpen) {
             bridge.closeAddFriend()
             return
         }
         bridge.openAddFriend()
-        Qt.callLater(addSearch.forceInputFocus)
+        Qt.callLater(root.restoreLookupFocus)
     }
 
     function switchContactTab(index) {
         if (root.contactTab === index)
             return
+        root.localLookupActive = false
         root.contactTab = index
         root.tagFilterOpen = false
         root.closeFunctionMenu()
@@ -361,8 +390,9 @@ Item {
     function openAddFriendFromChat() {
         root.closeFunctionMenu()
         bridge.showContactMode()
+        root.switchContactTab(0)
         bridge.openAddFriend()
-        Qt.callLater(addSearch.forceInputFocus)
+        Qt.callLater(root.restoreLookupFocus)
     }
 
     // 发起群聊：先收起功能菜单，再交给桥上打开弹层。
@@ -409,6 +439,7 @@ Item {
             addSearch.setText(bridge.searchText)
         }
         function onModeChanged() {
+            root.localLookupActive = false
             root.closeFunctionMenu()
             root.clearConversationFilter()
             if (bridge.mode !== ChatBridge.ContactMode)
@@ -416,7 +447,7 @@ Item {
         }
         function onAddFriendOpenChanged() {
             if (bridge.addFriendOpen)
-                Qt.callLater(addSearch.forceInputFocus)
+                Qt.callLater(root.restoreLookupFocus)
             else
                 addSearch.clearInputFocus()
         }
@@ -705,6 +736,7 @@ Item {
 
                 SearchField {
                     id: chatSearch
+                    parent: root.localLookupFloating && !root.lookupForGroups ? localLookup.inputSlot : searchArea
                     anchors.fill: parent
                     visible: bridge.mode === ChatBridge.ChatMode
                     placeholder: "搜索会话"
@@ -714,12 +746,13 @@ Item {
                         conversationList.currentIndex = -1
                     }
                     onAccepted: root.openFirstFilteredConversation()
-                    onEscapePressed: root.clearConversationFilter()
+                    onEscapePressed: root.closeLocalLookup()
                     onClearRequested: root.clearConversationFilter()
-                    onFocusGained: root.closeFunctionMenu()
+                    onFocusGained: { root.localLookupActive = true; root.closeFunctionMenu() }
                 }
                 SearchField {
                     id: addSearch
+                    parent: root.compactIndex && bridge.addFriendOpen ? addFriendPopover.inputSlot : searchArea
                     anchors.fill: parent
                     visible: bridge.mode === ChatBridge.ContactMode && !root.groupTab
                     placeholder: "搜索用户名或 ID"
@@ -732,15 +765,15 @@ Item {
                 }
                 SearchField {
                     id: groupSearch
+                    parent: root.localLookupFloating && root.lookupForGroups ? localLookup.inputSlot : searchArea
                     anchors.fill: parent
                     visible: bridge.mode === ChatBridge.ContactMode && root.groupTab
                     placeholder: "搜索群聊"
                     inputObjectName: "groupSearchInput"
                     onTextEdited: (value) => bridge.groups.setFilter(value)
-                    onEscapePressed: {
-                        groupSearch.setText("")
-                        bridge.groups.setFilter("")
-                    }
+                    onAccepted: groupsList.openFirstMatch()
+                    onFocusGained: root.localLookupActive = true
+                    onEscapePressed: root.closeLocalLookup()
                     onClearRequested: {
                         groupSearch.setText("")
                         bridge.groups.setFilter("")
@@ -748,32 +781,19 @@ Item {
                 }
             }
 
-            // 联系人页加好友浮层，搜索框仍是上面的输入框
-            AddFriendPopover {
-                id: addFriendPopover
-                visible: bridge.addFriendOpen && !root.groupTab
-                x: searchArea.x
-                y: searchArea.y + searchArea.height
-                width: searchArea.width
-                z: 24
-                controller: bridge
-                onApplyRequested: (uid, name) => dialogs.openApplyDialog(uid, name)
-                onRetryRequested: {
-                    bridge.clearSearch()
-                    addSearch.forceInputFocus()
-                }
+            ToolIcon {
+                id: compactLookupButton
+                objectName: "compactLookupButton"
+                visible: root.compactIndex && root.lookupAvailable
+                x: (parent.width - width) / 2
+                y: listHeader.height + (compactContactTabs.visible ? 34 : 0) + 4
+                kind: "search"
+                label: bridge.mode === ChatBridge.ChatMode ? "搜索会话"
+                    : root.groupTab ? "搜索群聊" : "搜索好友"
+                usable: true
+                onClicked: root.openWorkspaceLookup()
             }
 
-            // 浮层打开时，点列表空白处只负责收起，不触发下面的条目
-            MouseArea {
-                visible: bridge.addFriendOpen && !root.groupTab
-                anchors.top: searchArea.bottom
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                z: 20
-                onClicked: bridge.closeAddFriend()
-            }
             // 联系人页的标签筛选：下划线式标签，像信纸边缘的索引签，不再用实心胶囊。
             Item {
                 id: contactTagBar
@@ -973,7 +993,7 @@ Item {
                 visible: root.compactIndex && bridge.mode === ChatBridge.ContactMode
                     && root.pendingCount > 0
                 x: 0
-                y: listHeader.height + 6 + (compactContactTabs.visible ? 34 : 0)
+                y: listHeader.height + 6 + (compactContactTabs.visible ? 34 : 0) + 38
                 width: root.indexPanelWidth
                 height: 56
 
@@ -1027,24 +1047,27 @@ Item {
             // 联系人列表仍用好友模型，两边不再共用同一个 delegate
             ConversationList {
                 id: conversationList
+                readonly property bool inLookup: root.localLookupFloating && bridge.mode === ChatBridge.ChatMode
+                parent: inLookup ? localLookup.resultsSlot : indexPanel
                 controller: bridge
-                compactIndex: root.compactIndex
+                compactIndex: root.compactIndex && !inLookup
                 indexAnimating: root.indexAnimating
                 indexDragging: root.indexDragging
                 visiblePane: root.visiblePane
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.top: root.compactIndex ? listHeader.bottom : searchArea.bottom
-                anchors.topMargin: root.compactIndex ? 6 : 17
+                anchors.top: inLookup ? parent.top : (root.compactIndex ? listHeader.bottom : searchArea.bottom)
+                anchors.topMargin: inLookup ? 0 : (root.compactIndex ? 44 : 17)
                 anchors.bottom: parent.bottom
                 visible: bridge.mode === ChatBridge.ChatMode
                     && !(chatSearch.text.trim().length > 0
                          && bridge.filteredConversations.count === 0)
                 onClearFilterRequested: {
+                    root.localLookupActive = false
                     if (chatSearch.text.length > 0)
                         root.clearConversationFilter()
                 }
-                onComposerFocusRequested: chatPage.focusComposer()
+                onComposerFocusRequested: { root.localLookupActive = false; chatPage.focusComposer() }
                 onMenuRequested: (x, y, items) => {
                     const point = conversationList.mapToItem(root, x, y)
                     friendMenu.open(point.x, point.y, items)
@@ -1054,11 +1077,13 @@ Item {
             // 会话筛选没有结果：给一条去联系人搜索的明确出口
             Rectangle {
                 id: noResultBox
-                visible: bridge.mode === ChatBridge.ChatMode && !root.compactIndex
+                readonly property bool inLookup: conversationList.inLookup
+                parent: inLookup ? localLookup.resultsSlot : indexPanel
+                visible: bridge.mode === ChatBridge.ChatMode && (!root.compactIndex || inLookup)
                     && chatSearch.text.trim().length > 0
                     && bridge.filteredConversations.count === 0
                 x: 20
-                y: searchArea.y + searchArea.height + 28
+                y: inLookup ? 12 : searchArea.y + searchArea.height + 28
                 width: parent.width - 40
                 height: 58
                 color: "transparent"
@@ -1108,38 +1133,41 @@ Item {
                 anchors.top: root.compactIndex ? listHeader.bottom
                            : (root.tagBarVisible ? contactTagBar.bottom : searchArea.bottom)
                 anchors.topMargin: root.compactIndex
-                    ? (compactNewFriend.visible ? 62 : 6) + (compactContactTabs.visible ? 34 : 0)
+                    ? (compactNewFriend.visible ? 62 : 6) + (compactContactTabs.visible ? 34 : 0) + 38
                     : (root.tagBarVisible ? 8 : 8)
                 anchors.bottom: parent.bottom
                 visible: bridge.mode === ChatBridge.ContactMode && !root.groupTab
                 newFriendEntryVisible: root.newFriendEntryVisible
-                onSearchFocusRequested: addSearch.forceInputFocus()
+                onSearchFocusRequested: root.openWorkspaceLookup()
             }
 
             // 群聊列表：按「我管理的群 / 我加入的群」分两段，段标题可收起；
             // 行本身仍与好友行同一套行高、头像、选中态
             ContactGroupList {
                 id: groupsList
+                readonly property bool inLookup: root.localLookupFloating && root.lookupForGroups
+                parent: inLookup ? localLookup.resultsSlot : indexPanel
                 controller: bridge
-                compactIndex: root.compactIndex
+                compactIndex: root.compactIndex && !inLookup
                 indexAnimating: root.indexAnimating
                 indexDragging: root.indexDragging
                 visiblePane: root.visiblePane
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.top: root.compactIndex ? listHeader.bottom : searchArea.bottom
-                anchors.topMargin: root.compactIndex
-                    ? 6 + (compactContactTabs.visible ? 34 : 0) : 10
+                anchors.top: inLookup ? parent.top : (root.compactIndex ? listHeader.bottom : searchArea.bottom)
+                anchors.topMargin: inLookup ? 0 : (root.compactIndex ? 44 + (compactContactTabs.visible ? 34 : 0) : 10)
                 anchors.bottom: parent.bottom
                 visible: bridge.mode === ChatBridge.ContactMode && root.groupTab
                     && root.groupTotal > 0
+                onGroupChosen: if (inLookup) root.closeLocalLookup()
             }
 
             Text {
+                parent: groupsList.inLookup ? localLookup.resultsSlot : indexPanel
                 visible: bridge.mode === ChatBridge.ContactMode && root.groupTab
                     && root.groupTotal > 0 && bridge.groups.count === 0
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: searchArea.y + searchArea.height + 44
+                y: groupsList.inLookup ? 24 : searchArea.y + searchArea.height + 44
                 text: "没有找到这个群"
                 color: Theme.textHint
                 font.pixelSize: Theme.fontSmall
@@ -1285,6 +1313,7 @@ Item {
                 width: Math.min(360, parent.width - 80)
                 spacing: 18
                 visible: root.visiblePane === ChatBridge.EmptyPane
+                    && !addFriendPopover.visible && !localLookup.visible
                 opacity: visible ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                 PaperCompanion {
@@ -1324,6 +1353,7 @@ Item {
             // 四个页面共用这块区域，只切 visible；聊天页负责提交，清空由外层在成功后调用
             ChatPage {
                 id: chatPage
+                objectName: "currentChatPage"
                 anchors.fill: parent
                 visible: root.visiblePane === ChatBridge.ChatPage
                 bridge: bridge
@@ -1336,6 +1366,8 @@ Item {
                 subtitle: bridge.currentSubtitle
                 messages: bridge.messages
                 blockedText: bridge.chatBlockedText
+                peerClosed: bridge.chatPeerClosed
+                canRequestFriend: bridge.chatCanRequestFriend
                 onProfileRequested: bridge.openProfileFromChat(bridge.currentUid)
                 onGroupInfoRequested: bridge.openGroupInfo()
                 onMediaViewRequested: (items, index) => viewer.openPlaylist(items, index)
@@ -1402,6 +1434,55 @@ Item {
                 Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                 controller: bridge
             }
+        }
+    }
+
+    WorkspaceLookup {
+        id: localLookup
+        objectName: "workspaceLookup"
+        visible: root.localLookupFloating && root.lookupAvailable
+        x: root.lookupLeft
+        y: Math.min(64, root.height / 5)
+        width: root.lookupWidth
+        height: Math.min(398, root.height - y - 18)
+        title: root.lookupForGroups ? "搜索群聊" : "搜索会话"
+        z: 18
+        onCloseRequested: root.closeLocalLookup()
+        onVisibleChanged: if (visible && !root.indexDragging) reveal.restart()
+        NumberAnimation {
+            id: reveal
+            target: localLookup
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: 130
+        }
+    }
+
+    AddFriendPopover {
+        id: addFriendPopover
+        objectName: "addFriendPopover"
+        visible: bridge.mode === ChatBridge.ContactMode && bridge.addFriendOpen && !root.groupTab
+        x: root.compactIndex ? root.lookupLeft : root.sidebarWidth + searchArea.x
+        y: root.compactIndex ? Math.min(64, root.height / 5) : searchArea.y + searchArea.height + 5
+        width: root.compactIndex ? root.lookupWidth : Math.min(Math.max(244, searchArea.width), root.width - x - 14)
+        maxHeight: Math.max(1, root.height - y - 14)
+        z: 18
+        floatingInput: root.compactIndex
+        controller: bridge
+        onApplyRequested: (uid, name) => dialogs.openApplyDialog(uid, name)
+        onRetryRequested: Qt.callLater(root.restoreLookupFocus)
+        Behavior on x {
+            enabled: !root.indexDragging && addFriendPopover.visible
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+        }
+        Behavior on y {
+            enabled: !root.indexDragging && addFriendPopover.visible
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+        }
+        Behavior on width {
+            enabled: !root.indexDragging && addFriendPopover.visible
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
         }
     }
 

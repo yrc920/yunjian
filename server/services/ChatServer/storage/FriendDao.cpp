@@ -38,19 +38,42 @@ std::vector<std::string> JsonToTags(const std::string& text)
 	}
 	return tags;
 }
+
+int LockFriendAccounts(MysqlSession& connection, int from, int to)
+{
+	//与注销按同一行串行，避免在注销清关系之后又写入申请或好友。
+	auto rows = connection.sql("SELECT uid, deleted_at IS NOT NULL FROM user "
+		"WHERE uid IN (?, ?) ORDER BY uid FOR UPDATE").bind(from).bind(to).execute();
+	bool sender_active = false;
+	bool target_active = false;
+	for (auto row = rows.fetchOne(); !row.isNull(); row = rows.fetchOne()) {
+		if (row[0].get<int>() == to) {
+			if (row[1].get<int>() != 0)
+				return ErrorCodes::AccountClosed;
+			target_active = true;
+		} else {
+			sender_active = row[1].get<int>() == 0;
+		}
+	}
+	return sender_active && target_active ? ErrorCodes::Success : ErrorCodes::UidInvalid;
+}
 } // namespace
 
-bool MysqlDao::AddFriendApply(const int& from, const int& to, const std::string& desc,
+int MysqlDao::AddFriendApply(const int& from, const int& to, const std::string& desc,
 	const std::string& back_name, const std::vector<std::string>& tags)
 {
 	auto con = pool_->Acquire(); //从连接池中获取一个可用的MySQL会话对象
 	//如果连接池返回空指针, 则说明连接池已停止, 直接返回false
 	if (!con)
-		return false;
-
-	//使用RAII机制确保无论函数如何退出, 都能正确归还MySQL会话对象给连接池, 避免资源泄漏
+		return ErrorCodes::RPCFailed;
 
 	try {
+		con->startTransaction();
+		const auto status = LockFriendAccounts(*con, from, to);
+		if (status != ErrorCodes::Success) {
+			con->rollback();
+			return status;
+		}
 		//申请留言、备注和分组标签都保存在申请记录里，同意时一次性复制到好友关系行；
 		//重新申请时把状态复位成 0（未处理），否则删过好友的人申请后对方看不到这条记录
 		con->sql(
@@ -59,11 +82,14 @@ bool MysqlDao::AddFriendApply(const int& from, const int& to, const std::string&
 			"ON DUPLICATE KEY UPDATE descs = VALUES(descs), back_name = VALUES(back_name), "
 			"tags = VALUES(tags), status = 0")
 			.bind(from).bind(to).bind(desc).bind(back_name).bind(TagsToJson(tags)).execute();
-		return true;
+		con->commit();
+		return ErrorCodes::Success;
 	}
 	catch (MysqlError& e) {
+		try { con->rollback(); }
+		catch (...) {}
 		LOG_ERROR << "mysql error: " << e.what();
-		return false;
+		return ErrorCodes::RPCFailed;
 	}
 }
 
@@ -79,6 +105,10 @@ bool MysqlDao::AddFriend(const int& from, const int& to, std::string back_name,
 	try {
 		//开始事务
 		con->startTransaction();
+		if (LockFriendAccounts(*con, from, to) != ErrorCodes::Success) {
+			con->rollback();
+			return false;
+		}
 
         //from是当前同意申请的用户，to是原申请人，所以查找申请时要按to到from的方向匹配
         //FOR UPDATE在事务内锁住这条申请，后面的状态修改和双向好友写入与它一起提交或回滚

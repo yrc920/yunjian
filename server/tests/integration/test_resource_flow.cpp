@@ -81,6 +81,7 @@ void ResourceFlow()
     for (std::size_t i = 0; i < bytes.size(); ++i)
         bytes[i] = static_cast<char>((i * 31 + i / chunkSize * 113) % 256);
     const std::string_view payload(bytes);
+    const std::string digest = "275f5cecc1f57584c41fc6f5f2034a88";
 
     ChatClient sender(first);
     ChatClient reader(second);
@@ -90,12 +91,30 @@ void ResourceFlow()
     const auto firstId = firstMessage["message_id"].asInt64();
     const auto secondId = secondMessage["message_id"].asInt64();
     CHECK(firstId > 0 && secondId > 0);
+    const auto thread = firstMessage["thread_id"].asInt64();
+    const auto pending = ChatHistory(reader, thread, firstId - 1)["text_array"];
+    CHECK(!pending.empty());
+    CHECK_EQ(pending[0]["message_id"].asInt64(), firstId);
+    CHECK(pending[0]["resource_ready"].isBool());
+    CHECK(!pending[0]["resource_ready"].asBool());
     auto header = [&](const Json::Value& message, std::size_t offset, std::size_t size) {
         auto result = UploadHeader(key, name, bytes.size(), offset, size);
+        result["digest"] = digest;
         for (const auto& field : message.getMemberNames())
             result[field] = message[field];
         return result;
     };
+
+    const auto group = CreateGroup(sender, reader.Uid(), "ctest-resource-" + key.substr(0, 8))["thread_id"].asInt64();
+    Defer dismiss([&] {
+        try {
+            GroupAction(sender, group, "dismiss");
+        } catch (const std::exception& error) {
+            std::cerr << "Could not dismiss test group " << group << ": " << error.what() << '\n';
+        }
+    });
+    auto groupMessage = CreateFileMessage(sender, reader, name, key, bytes.size(), group);
+    groupMessage["md5"] = RunId();
 
     StoredFiles files(name);
     files.Track(first.uid);
@@ -104,6 +123,8 @@ void ResourceFlow()
         ResourceClient left(first);
         ResourceClient right(second);
         left.Request(ID_UPLOAD_FILE_REQ, header(firstMessage, 0, chunkSize),
+                     payload.substr(0, chunkSize));
+        left.Request(ID_UPLOAD_FILE_REQ, header(groupMessage, 0, chunkSize),
                      payload.substr(0, chunkSize));
         right.Request(ID_UPLOAD_FILE_REQ, header(secondMessage, 0, chunkSize),
                       payload.substr(0, chunkSize));
@@ -115,7 +136,7 @@ void ResourceFlow()
     ResourceClient left(first);
     ResourceClient right(second);
     auto resume = [&](ResourceClient& client, const Json::Value& message, std::size_t offset) {
-        const auto state = client.Request(ID_SYNC_FILE_REQ, Object({{"md5", key}}));
+        const auto state = client.Request(ID_SYNC_FILE_REQ, Object({{"md5", message.get("md5", key)}}));
         CHECK_EQ(state.header["name"].asString(), name);
         CHECK_EQ(state.header["trans_size"].asUInt64(), offset);
         for (; offset < bytes.size(); offset += chunkSize) {
@@ -140,19 +161,10 @@ void ResourceFlow()
     left.Request(ID_DOWN_LOAD_FILE_REQ, DownloadHeader(second.uid, name, 4, secondId), {},
                  ResourceError::FileOffsetInvalid);
 
-    const auto group = CreateGroup(sender, reader.Uid(), "ctest-resource-" + key.substr(0, 8))["thread_id"].asInt64();
-    Defer dismiss([&] {
-        try {
-            GroupAction(sender, group, "dismiss");
-        } catch (const std::exception& error) {
-            std::cerr << "Could not dismiss test group " << group << ": " << error.what() << '\n';
-        }
-    });
-    const auto groupMessage = CreateFileMessage(sender, reader, name, key, bytes.size(), group);
-    for (std::size_t offset = 0; offset < bytes.size(); offset += chunkSize) {
-        const auto chunk = payload.substr(offset, chunkSize);
-        left.Request(ID_UPLOAD_FILE_REQ, header(groupMessage, offset, chunk.size()), chunk);
-    }
+    resume(left, groupMessage, chunkSize);
+    const auto reused = left.Request(ID_UPLOAD_FILE_REQ, header(groupMessage, 0, chunkSize),
+                                     payload.substr(0, chunkSize));
+    CHECK(reused.header["complete"].asBool());
     const auto groupId = groupMessage["message_id"].asInt64();
     CheckDownload(right, first.uid, name, payload, groupId);
     GroupAction(reader, group, "leave");

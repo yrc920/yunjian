@@ -10,12 +10,13 @@ Item {
     readonly property var profile: controller ? controller.myProfile : ({})
     signal editAvatarRequested()
     signal editProfileRequested(string field)
+    function closeAccountConfirmation() { closeAccountDialog.close() }
 
     property string savingField: ""
 
     // 和群资料同一套信纸版式：内容列固定上限 680，左右至少各留 48
-    readonly property real contentWidth: Math.min(width - 96, 680)
-    readonly property real inset: Math.max(48, (width - contentWidth) / 2)
+    readonly property real contentWidth: Math.max(1, Math.min(width - 2 * inset, 680))
+    readonly property real inset: Math.max(width < 440 ? 20 : 48, (width - 680) / 2)
 
     readonly property string nickText: profile.nick || ""
     readonly property int sexValue: profile.sex === undefined ? 0 : profile.sex
@@ -86,6 +87,7 @@ Item {
     }
 
     Flickable {
+        objectName: "profileScroll"
         anchors.top: header.bottom
         anchors.bottom: parent.bottom
         width: parent.width
@@ -93,6 +95,7 @@ Item {
         contentHeight: body.height + 72
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: AppScrollBar {}
 
         Item {
             id: body
@@ -257,142 +260,37 @@ Item {
                     font.pixelSize: Theme.fontCaption
                     wrapMode: Text.WordWrap
                 }
-                Item { width: 1; height: 24 }
+                Item { width: 1; height: 28 }
+                Rectangle { width: parent.width; height: 1; color: Theme.lineSoft }
+                Item { width: 1; height: 16 }
 
+                Text {
+                    width: parent.width
+                    text: "账号管理"
+                    color: Theme.textPrimary
+                    font.pixelSize: Theme.fontSmall
+                    font.weight: Font.DemiBold
+                }
+                Item { width: 1; height: 8 }
                 AppButton {
-                    width: 112
-                    height: 34
+                    id: closeAccountButton
+                    objectName: "closeAccountButton"
+                    width: Math.min(144, parent.width)
                     text: "注销账号"
                     variant: "danger"
-                    onClicked: closeAccountDialog.open()
-                }
-
-            }
-        }
-    }
-    Popup {
-        id: closeAccountDialog
-        anchors.centerIn: parent
-        modal: true
-        focus: true
-        width: Math.min(440, root.width - 48)
-        height: panel.implicitHeight + 44
-        padding: 0
-        closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
-        Overlay.modal: Rectangle { color: Theme.overlay }
-
-        property bool busy: false
-        property string errorText: ""
-        property var groups: []
-
-        onOpened: {
-            errorText = ""
-            groups = []
-            passwordInput.text = ""
-            passwordInput.forceInputFocus()
-        }
-        onClosed: passwordInput.text = ""
-
-        function submit() {
-            if (busy || !root.controller || passwordInput.text.length === 0)
-                return
-            busy = true
-            errorText = ""
-            groups = []
-            root.controller.closeAccount(passwordInput.text)
-            passwordInput.text = ""
-        }
-
-        Connections {
-            target: root.controller
-            function onAccountClosureFailed(error, ownedGroups) {
-                closeAccountDialog.busy = false
-                closeAccountDialog.groups = ownedGroups
-                closeAccountDialog.errorText = error === 1019
-                    ? "请先解散或转让以下群聊，再注销账号。"
-                    : error === 1009 ? "密码不正确，请重新输入。"
-                    : error === 1105 ? "尝试次数过多，请稍后再试。"
-                    : error === 1010 ? "登录已失效，请重新登录后再试。"
-                    : "暂时无法注销，请稍后重试。"
-            }
-        }
-
-        background: Rectangle {
-            radius: Theme.dialogRadius
-            color: Theme.surfaceFloating
-            border.width: 1
-            border.color: Theme.line
-        }
-
-        Column {
-            id: panel
-            x: 22
-            y: 22
-            width: parent.width - 44
-            spacing: 12
-
-            Text {
-                text: "注销账号"
-                color: Theme.textPrimary
-                font.pixelSize: Theme.fontTitle
-                font.weight: Font.DemiBold
-            }
-            Text {
-                width: parent.width
-                text: "注销后将退出登录并清除本机账号数据。你发送过的消息保留在其他成员的聊天记录中。"
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
-                wrapMode: Text.Wrap
-            }
-            AppInput {
-                id: passwordInput
-                width: parent.width
-                placeholder: "输入当前密码"
-                password: true
-                enabled: !closeAccountDialog.busy
-                onAccepted: closeAccountDialog.submit()
-            }
-            Text {
-                width: parent.width
-                visible: text.length > 0
-                text: closeAccountDialog.errorText
-                color: Theme.danger
-                font.pixelSize: Theme.fontSmall
-                wrapMode: Text.Wrap
-            }
-            ListView {
-                width: parent.width
-                height: Math.min(count * 34, 136)
-                clip: true
-                model: closeAccountDialog.groups
-                delegate: AppButton {
-                    width: ListView.view.width
-                    height: 34
-                    text: modelData.name
-                    variant: "secondary"
+                    enabled: root.controller !== null && root.controller !== undefined
                     onClicked: {
-                        closeAccountDialog.close()
-                        root.controller.openGroupInfoFor(modelData.thread_id)
+                        root.closeOthers("")
+                        closeAccountDialog.open()
                     }
                 }
-            }
-            Row {
-                anchors.right: parent.right
-                spacing: 8
-                AppButton {
-                    text: "取消"
-                    variant: "secondary"
-                    enabled: !closeAccountDialog.busy
-                    onClicked: closeAccountDialog.close()
-                }
-                AppButton {
-                    text: closeAccountDialog.busy ? "正在注销…" : "确认注销"
-                    variant: "danger"
-                    enabled: !closeAccountDialog.busy && passwordInput.text.length > 0
-                    onClicked: closeAccountDialog.submit()
-                }
+
             }
         }
     }
-
+    CloseAccountDialog {
+        id: closeAccountDialog
+        controller: root.controller
+        onClosed: if (root.visible) closeAccountButton.forceActiveFocus()
+    }
 }

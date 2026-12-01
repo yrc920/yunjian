@@ -37,7 +37,7 @@ public:
     bool isReady() const { return _ready; }
     ServerInfo session() const { return _current; }
 
-    void syncHistory(qint64 threadId);
+    void syncHistory(qint64 threadId, bool prioritize = false);
     bool historySyncing() const { return _history_active.thread > 0 || !_history_queue.isEmpty(); }
 
 signals:
@@ -73,6 +73,7 @@ private:
 
     // 拉会话历史；lastMessageId 为 0 表示第一页，否则从这个游标往后取
     void sendNextHistoryPage();
+    void syncThreadSnapshot(const QJsonObject &item);
     // thread_id + time 复合游标翻页：上一页最后一条的 thread_id 与活跃时间作为下一页起点
     void loadMoreThreads(qint64 lastThreadId, qint64 lastTime);
     //会话列表全部页到齐：用差集找出服务端已经没有的群（解散/被移出）
@@ -100,10 +101,15 @@ private:
         qint64 thread = 0;
         qint64 cursor = 0;
         bool changes = false;
+        bool retried = false;
     };
     QQueue<HistoryPage> _history_queue;
     HistoryPage _history_active;
     QTimer _history_timeout;
+    qint64 _history_request = 0;
+    int _sync_ticks = 0;
+    qint64 _sync_after = 0;
+    bool _thread_refresh_pending = false;
     QSet<qint64> _seen_threads; //本次登录服务端会话列表里出现过的 thread_id
     bool _threads_complete = false;
 };

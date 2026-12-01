@@ -368,6 +368,8 @@ void LogicSystem::LoadChatMessages(std::shared_ptr<CSession> session,
 	response["thread_id"] = Json::Int64(thread_id);
 	response["thread_type"] = thread_type;
 	response["changes"] = changes;
+	if (root["request_id"].isInt64())
+		response["request_id"] = root["request_id"];
 	response["load_more"] = has_more;
 	response["text_array"] = Json::arrayValue;
 	std::size_t response_size = JsonToCompact(response).size();

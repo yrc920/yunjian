@@ -29,6 +29,7 @@ Item {
     readonly property int stateDownloadPaused: 5
     readonly property int stateDone: 6
     readonly property int stateFailed: 7
+    readonly property int stateWaitingUpload: 8
 
     readonly property bool video: msgType === 2
     readonly property bool preparing: transferState === statePreparing
@@ -46,7 +47,8 @@ Item {
     readonly property real availableWidth: Math.max(1, Math.min(304, width - 102))
 
     readonly property string actionName: {
-        if (preparing) return "noop" //首帧/落库准备中，先不接受操作
+        if (preparing) return isSelf ? "toggle" : "noop"
+        if (transferState === stateWaitingUpload) return "noop"
         if (done) return "open"
         if (uploading || downloading) return "toggle"
         if (uploadPaused || downloadPaused) return "toggle"
@@ -57,6 +59,7 @@ Item {
 
     readonly property string stateText: {
         if (preparing) return "准备中"
+        if (transferState === stateWaitingUpload) return "等待对方上传"
         if (uploading) return "上传中 " + percent + "%"
         if (downloadPaused) return "已暂停 " + percent + "%"
         if (downloading) return "下载中 " + percent + "%"
@@ -190,6 +193,7 @@ Item {
             //中央操作：播放、下载、暂停/继续
             Rectangle {
                 id: playCircle
+                visible: root.actionName !== "noop"
                 anchors.centerIn: parent
                 width: 42
                 height: 42
@@ -223,6 +227,7 @@ Item {
 
             MouseArea {
                 anchors.fill: parent
+                enabled: root.actionName !== "noop"
                 cursorShape: Qt.PointingHandCursor
                 onClicked: root.actionRequested(root.actionName)
             }
@@ -401,6 +406,8 @@ Item {
                     Text {
                         anchors.centerIn: parent
                         text: {
+                            if (root.preparing) return "取消"
+                            if (root.actionName === "noop") return "等待上传"
                             if (root.uploading || root.downloading) return "暂停"
                             if (root.uploadPaused || root.downloadPaused) return "继续"
                             if (root.failed) return "重试"
@@ -413,7 +420,7 @@ Item {
                         id: primaryArea
                         anchors.fill: parent
                         hoverEnabled: true
-                        enabled: !root.preparing
+                        enabled: root.actionName !== "noop"
                         cursorShape: Qt.PointingHandCursor
                         onClicked: root.actionRequested(root.actionName)
                     }

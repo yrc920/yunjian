@@ -30,6 +30,7 @@ StoredMessage storedFromMessage(const std::shared_ptr<TextChatData> &message, qi
     stored.recalled_text = message->_recalled_text;
     stored.resource_name = message->_resource_name;
     stored.resource_md5 = message->_resource_md5;
+    stored.resource_ready = message->_resource_ready;
     stored.file_name = message->_file_name;
     stored.file_size = message->_file_size;
     stored.thumb_name = message->_thumb_name;
@@ -194,9 +195,10 @@ void UserMgr::ClearThreadUnread(qint64 thread_id)
     bool changed = _unread.remove(thread_id) > 0;
     //@提醒跟着未读一起清：会话行不该在读完消息后还挂着"[有人@我]"
     changed = _at_me_threads.remove(thread_id) || changed;
-    LocalStore::GetInstance()->SaveThreadUnread(thread_id, 0, false);
-    if (changed)
+    if (changed) {
+        LocalStore::GetInstance()->SaveThreadUnread(thread_id, 0, false);
         emit UnreadChanged();
+    }
 }
 
 int UserMgr::ThreadUnread(qint64 thread_id) const
@@ -266,8 +268,6 @@ void UserMgr::SetActiveThread(qint64 thread_id)
     if (_active_thread == thread_id)
         return;
     _active_thread = thread_id;
-    if (thread_id > 0)
-        ClearThreadUnread(thread_id);
 }
 
 //置顶只改本机顺序：会话模型收到 ConversationChanged 后重新排序
@@ -364,6 +364,9 @@ bool UserMgr::AppendChatMsgs(const ConversationRef &conv,
     //先把整页落库：内存只是当前窗口，库才是这个会话的全量历史。
     //游标与消息同事务提交，崩溃后不会出现"游标前进了、消息缺一页"
     if (thread_id > 0 && store->IsOpen()) {
+        msgs.erase(std::remove_if(msgs.begin(), msgs.end(), [&](const auto &message) {
+            return message && store->IsMessageHidden(thread_id, message->_msg_id);
+        }), msgs.end());
         QVector<StoredMessage> stored;
         stored.reserve(static_cast<int>(msgs.size()));
         for (const auto &message : msgs) {
@@ -375,10 +378,13 @@ bool UserMgr::AppendChatMsgs(const ConversationRef &conv,
                 message->_status = ChatMessageStatus::Read;
             stored.push_back(storedFromMessage(message, thread_id));
         }
-        if (!stored.isEmpty() && !store->SaveMessages(thread_id, static_cast<int>(kind), conv._peer_uid,
+        if ((!stored.isEmpty() || sync_cursor > 0)
+            && !store->SaveMessages(thread_id, static_cast<int>(kind), conv._peer_uid,
                                                        stored, sync_cursor, changes))
             return false;
     }
+    if (msgs.empty())
+        return true;
 
     //只有窗口里正在显示的会话保留整段消息；其余会话只留最新一条做列表预览。
     //这里必须用 _window_thread 而不是 _active_thread：后者在切窗口/上翻时会变成 0，

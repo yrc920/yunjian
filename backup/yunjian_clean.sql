@@ -92,6 +92,7 @@ CREATE TABLE `conversation` (
   PRIMARY KEY (`thread_id`),
   UNIQUE KEY `uk_conversation_dm` (`dm_key`),
   KEY `idx_conversation_owner` (`owner_id`,`state`),
+  KEY `idx_conversation_icon` (`icon_owner`,`icon`),
   KEY `idx_conversation_last` (`state`,`last_message_at`,`thread_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -134,6 +135,7 @@ CREATE TABLE `chat_message` (
   KEY `idx_chat_message_thread` (`thread_id`,`message_id`),
   KEY idx_chat_changes (thread_id,change_seq),
   KEY `idx_chat_created` (`created_at`,`message_id`),
+  KEY `idx_chat_sender_resource` (`sender_id`,`msg_type`),
   CONSTRAINT `fk_message_conversation` FOREIGN KEY (`thread_id`)
     REFERENCES `conversation` (`thread_id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -156,7 +158,8 @@ CREATE TABLE `chat_message_archive` (
   `archived_at`  timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`message_id`),
   KEY `idx_archive_thread` (`thread_id`,`message_id`),
-  KEY `idx_archive_time` (`created_at`)
+  KEY `idx_archive_time` (`created_at`),
+  KEY `idx_archive_sender_resource` (`sender_id`,`msg_type`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------------

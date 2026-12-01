@@ -84,9 +84,9 @@ signals:
     void sig_con_success(bool success);
     void sig_con_failed(const QString &message);
     void sig_connection_closed();
-    void sig_upload_progress(const QString &name, qint64 trans_size, qint64 total_size);
-    void sig_upload_finished(const QString &name, const QString &md5);
-    void sig_upload_failed(const QString &name, int error);
+    void sig_upload_progress(const QString &name, const QString &uniqueId, qint64 trans_size, qint64 total_size);
+    void sig_upload_finished(const QString &name, const QString &uniqueId);
+    void sig_upload_failed(const QString &name, const QString &uniqueId, int error);
     void sig_download_progress(const QString &name, qint64 current_size, qint64 total_size);
     void sig_download_finished(const QString &name, const QString &path);
     void sig_download_failed(const QString &name, int error);

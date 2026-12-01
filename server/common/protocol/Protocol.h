@@ -13,9 +13,19 @@ constexpr int kTokenTtlSeconds = 7 * 24 * 3600;
 
 //访问令牌在 Redis 里的键：StatusServer 签发、ChatServer 校验、网关在重置密码时吊销，
 //三处必须用同一种拼法
-inline std::string ClosedAccountKey(int uid)
+inline std::string RevokedSessionKey(int uid)
 {
-	return "closed_account_" + std::to_string(uid);
+	return "revoked_session_" + std::to_string(uid);
+}
+
+inline std::string UserLeaseKey(int uid)
+{
+	return "sess_" + std::to_string(uid);
+}
+
+inline std::string UserEpochKey(int uid)
+{
+	return "epoch_" + std::to_string(uid);
 }
 
 inline std::string UserTokenKey(int uid)
@@ -45,6 +55,7 @@ enum ErrorCodes {
 	GroupDenied = 1016, //当前角色没有这个操作权限
 	GroupFull = 1017, //群成员已达上限
 	OwnsActiveGroups = 1019, //注销前需解散或转让名下所有有效群
+	AccountClosed = 1020, //账号已注销
 	GroupMemberExists = 1018, //被邀请的人已经在群里
 	VerifyTooFrequent = 1022, //验证码发送超过冷却或小时配额
 	VerifySendFailed = 1023, //验证码已生成，但邮件投递失败

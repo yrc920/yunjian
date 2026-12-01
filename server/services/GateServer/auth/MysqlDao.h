@@ -22,14 +22,12 @@ class MysqlDao : public Singleton<MysqlDao>
 public:
 	//注册用户, 返回用户ID, 如果注册失败则返回-1
 	int RegUser(const std::string& name, const std::string& email, const std::string& pwd);
-	bool UpdatePwd(const std::string& name, const std::string& newpwd); //更新密码
+	int ResetPassword(const std::string& name, const std::string& email, const std::string& password,
+		int& uid, const std::function<int(int)>& revoke);
+	bool WithCurrentCredential(const UserInfo& user, const std::function<void()>& issue);
 	//连通性探测：健康检查用，失败说明连接池或数据库不可用
 	bool Ping();
 
-	//检查用户名和邮箱是否匹配；db_error 区分"不匹配"与"数据库不可用"
-	bool CheckEmail(const std::string& name, const std::string& email, bool& db_error);
-	//按用户名取 uid：重置密码后用它吊销该账号的访问令牌；不存在返回 0
-	int GetUidByName(const std::string& name);
 	//检查用户名和密码是否匹配, 如果匹配则将用户信息存储在userInfo中。
 	//db_error 区分"数据库不可用"与"密码错误"，前者不能计入登录失败次数
 	bool CheckPwd(const std::string& email, const std::string& pwd, UserInfo& userInfo,

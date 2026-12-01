@@ -16,7 +16,7 @@ public:
 	FileWorker();
 	~FileWorker();
 
-	void PostTask(std::shared_ptr<FileTask> task); //入队一个分片
+	bool PostTask(std::shared_ptr<FileTask> task); //入队一个分片
 	void Stop(); //停止并join
 
 private:

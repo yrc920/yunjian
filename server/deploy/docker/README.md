@@ -86,6 +86,7 @@ docker compose restart yunjian
 更新脚本只进行快进拉取和编译。编译成功后再执行重启，重启会应用数据库迁移。镜像内的脚本、配置模板或依赖变化时，重新构建镜像并运行 `docker compose up -d --force-recreate yunjian`。持久卷会保留。
 
 默认以 `BUILD_JOBS=1` 编译，并以 `DOWNLOAD_KIBPS=220` 限制附件下载总速率，为 3 Mbps 的连接留出聊天带宽。
+单个附件默认最多 100 MiB，由 ResourceServer 配置模板中 `[Storage]` 的 `MaxFileMiB` 控制。
 
 ## 端口
 

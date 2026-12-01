@@ -15,7 +15,7 @@ ctest --preset macos-clang
 
 | CTest 用例 | 覆盖 |
 | --- | --- |
-| `client.unit.local_store` | SQLite 双向分页、搜索通配符、同步游标、已读回放、账号隔离和发送回执合并 |
+| `client.unit.local_store` | SQLite 双向分页、只读连接搜索、同步游标、已读回放、本机删除防回放、账号隔离和发送回执合并 |
 | `client.ui.chat_timeline` | 实际聊天列表的跟随最新、前插锚点、搜索定位后继续翻页 |
 
 缓存用例使用 Qt 测试数据目录和随机应用名，结束时清理测试库。列表用例离屏运行，加载实际的 `ChatTimeline.qml`，用 C++ 构造消息模型和输入事件。Windows 使用 `windows-mingw` 预设，需要安装 Qt 的 Test 模块与 QSQLITE 驱动。
@@ -52,7 +52,7 @@ YUNJIAN_TEST_STORAGE=/path/to/test-resource-storage ctest --preset macos-clang -
 
 | CTest 用例 | 覆盖 |
 | --- | --- |
-| `server.integration.chat_flow` | 双账号登录、重新寻址、幂等重试、实时已读、撤回增量、长消息分页与登出 |
+| `server.integration.chat_flow` | 双账号登录、重新寻址、心跳同步摘要、幂等重试、实时已读、撤回增量、长消息分页与登出 |
 | `server.integration.group_flow` | 建群、改名、消息历史、群主转让与解散。可用一次性账号覆盖注销流程 |
 | `server.integration.resource_flow` | 同文件双账号交错上传、独立续传、下载令牌，以及撤回或退群后的下载权限 |
 
@@ -63,6 +63,7 @@ YUNJIAN_TEST_STORAGE=/path/to/test-resource-storage ctest --preset macos-clang -
 | `YUNJIAN_TEST_PEER_EMAIL` / `YUNJIAN_TEST_PEER_PASSWD` | `123@123.com` / `745230` |
 | `YUNJIAN_TEST_STORAGE` | 本机运行时可填测试 ResourceServer 的资源根目录，用于清理用例生成的文件 |
 | `YUNJIAN_TEST_CLOSE_DISPOSABLE_USER` | 默认关闭。设置为 `1` 后，群聊用例会验证群主被拦截、转让后注销，以及旧令牌失效。仅对隔离测试库中的一次性 `YUNJIAN_TEST_EMAIL` 账号启用 |
+| `YUNJIAN_TEST_RESET_CODE` / `YUNJIAN_TEST_RESET_NAME` | 可选。为一次性账号在隔离 Redis 准备验证码后，群聊用例还会验证改密踢下线、旧令牌和已用验证码失效 |
 
 密码参数沿用客户端发送的 XOR 形式。启用集成测试后，连接或登录失败会记为失败。同一套 CTest 中共用账号的用例会串行运行。测试群结束时解散，测试消息等数据随专用库一起清理。
 

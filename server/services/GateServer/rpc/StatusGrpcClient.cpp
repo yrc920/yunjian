@@ -40,17 +40,18 @@ GetChatServerRsp StatusGrpcClient::GetChatServer(int uid, const std::string& res
 }
 
 
-void StatusGrpcClient::DisconnectClosedAccount(int uid)
+void StatusGrpcClient::DisconnectRevokedSession(int uid, int reason)
 {
 	auto stub = pool_->getConnection();
 	if (!stub)
 		return;
 	ClientContext context;
 	context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds(2));
-	message::LookupRouteReq request;
+	message::DisconnectRevokedSessionReq request;
 	message::LogoutSessionRsp reply;
 	request.set_uid(uid);
-	stub->DisconnectClosedAccount(&context, request, &reply);
+	request.set_reason(reason);
+	stub->DisconnectRevokedSession(&context, request, &reply);
 	pool_->returnConnection(std::move(stub));
 }
 

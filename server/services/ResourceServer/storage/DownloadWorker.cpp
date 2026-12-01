@@ -66,8 +66,13 @@ DownloadWorker::DownloadWorker()
 			if (_b_stop.load())
 				break;
 
-			auto task = _task_que.front(); //取下载请求
-			_task_que.pop();
+			auto selected = std::find_if(_task_que.begin(), _task_que.end(),
+				[this](const auto& task) { return task->_small != _last_small; });
+			if (selected == _task_que.end())
+				selected = _task_que.begin();
+			auto task = std::move(*selected);
+			_last_small = task->_small;
+			_task_que.erase(selected);
 			lock.unlock(); //读文件不占队列锁
 
 			TaskCallback(task); //按seq读一片
@@ -80,15 +85,16 @@ DownloadWorker::~DownloadWorker()
 	Stop();
 }
 
-void DownloadWorker::PostTask(std::shared_ptr<DownloadTask> task)
+bool DownloadWorker::PostTask(std::shared_ptr<DownloadTask> task)
 {
 	{
 		std::lock_guard<std::mutex> lock(_mtx);
-		if (_b_stop.load())
-			return; //停服后不再接收
-		_task_que.push(std::move(task)); //转移所有权
+		if (_b_stop.load() || _task_que.size() >= 16)
+			return false;
+		_task_que.push_back(std::move(task));
 	}
 	_cv.notify_one(); //唤醒下载线程
+	return true;
 }
 
 void DownloadWorker::Stop()

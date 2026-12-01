@@ -176,6 +176,52 @@ long long ReadCounter(const std::string& key)
 	return std::strtoll(value.c_str(), nullptr, 10);
 }
 
+int CheckVerification(const std::string& email, const std::string& entered, bool consume)
+{
+	auto* reply = RedisMgr::GetInstance()->Eval(R"lua(
+local code = redis.call('GET', KEYS[1])
+if not code then return 1003 end
+if code == ARGV[1] then
+  if ARGV[2] == '1' then redis.call('DEL', KEYS[1], KEYS[2]) end
+  return 0
+end
+local ttl = redis.call('PTTL', KEYS[1])
+local attempts = redis.call('INCR', KEYS[2])
+if attempts == 1 then redis.call('PEXPIRE', KEYS[2], math.max(ttl, 1)) end
+if attempts >= 5 then
+  redis.call('DEL', KEYS[1], KEYS[2])
+  return 1105
+end
+return 1004
+)lua", {CODEPREFIX + email, "verify_attempt_" + email}, {entered, consume ? "1" : "0"});
+	const int error = reply && reply->type == REDIS_REPLY_INTEGER
+		? static_cast<int>(reply->integer) : ErrorCodes::ServiceUnavailable;
+	freeReplyObject(reply);
+	return error;
+}
+
+bool RevokeAccountAccess(int uid, const std::string& token = {}, const std::string& name = {})
+{
+	auto* reply = RedisMgr::GetInstance()->Eval(R"lua(
+if ARGV[1] ~= '' and redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+local sid = redis.call('HGET', KEYS[2], 'sid')
+if sid then redis.call('SET', KEYS[3], sid, 'EX', 180) end
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local epoch = math.max(now, tonumber(redis.call('GET', KEYS[4]) or '0') + 1)
+redis.call('SET', KEYS[4], epoch, 'EX', 86400)
+redis.call('DEL', KEYS[1])
+if #KEYS == 6 then redis.call('DEL', KEYS[5], KEYS[6]) end
+return 1
+)lua", name.empty()
+		? std::vector<std::string>{UserTokenKey(uid), UserLeaseKey(uid), RevokedSessionKey(uid), UserEpochKey(uid)}
+		: std::vector<std::string>{UserTokenKey(uid), UserLeaseKey(uid), RevokedSessionKey(uid), UserEpochKey(uid),
+			"ubaseinfo_" + std::to_string(uid), "nameinfo_" + name}, {token});
+	const bool revoked = reply && reply->type == REDIS_REPLY_INTEGER && reply->integer == 1;
+	freeReplyObject(reply);
+	return revoked;
+}
+
 } // namespace
 
 LogicSystem::LogicSystem() {
@@ -283,28 +329,20 @@ LogicSystem::LogicSystem() {
 			return true;
 		}
 
-		std::string verify_code;
-		if (!RedisMgr::GetInstance()->Get(CODEPREFIX + email, verify_code)) {
-			Fail(connection, ErrorCodes::VerifyExpired);
-			return true;
-		}
-		if (verify_code != root["verifycode"].asString()) {
-			Fail(connection, ErrorCodes::VerifyCodeErr);
-			return true;
-		}
-
 		//注册要写库并生成哈希，同样交给口令线程池
-		PostGatewayWork(connection, [name, email, pwd]() {
+		PostGatewayWork(connection, [name, email, pwd, entered = root["verifycode"].asString()] {
 			Json::Value result;
+			const int verified = CheckVerification(email, entered, true);
+			if (verified != ErrorCodes::Success) {
+				result["error"] = verified;
+				return result;
+			}
 			const int uid = MysqlDao::GetInstance()->RegUser(name, email, pwd);
 			if (uid == 0 || uid == -1) {
 				LOG_WARN << " account already exists: " << MaskEmail(email);
 				result["error"] = ErrorCodes::UserExist;
 				return result;
 			}
-
-			//验证码一次性使用：注册成功后立即删除，避免同一码再用于改密
-			RedisMgr::GetInstance()->Del(CODEPREFIX + email);
 
 			spdlog::info("register ok uid={} account={} name={}", uid, MaskEmail(email), name);
 			result["error"] = 0;
@@ -331,38 +369,24 @@ LogicSystem::LogicSystem() {
 			return true;
 		}
 
-		std::string verify_code;
-		if (!RedisMgr::GetInstance()->Get(CODEPREFIX + email, verify_code)) {
-			Fail(connection, ErrorCodes::VerifyExpired);
-			return true;
-		}
-		if (verify_code != root["verifycode"].asString()) {
-			Fail(connection, ErrorCodes::VerifyCodeErr);
-			return true;
-		}
-
-		PostGatewayWork(connection, [name, email, pwd]() {
+		PostGatewayWork(connection, [name, email, pwd, entered = root["verifycode"].asString()] {
 			Json::Value result;
-			bool db_error = false;
-			const bool matched = MysqlDao::GetInstance()->CheckEmail(name, email, db_error);
-			if (db_error) {
-				result["error"] = ErrorCodes::RPCFailed;
+			const int verified = CheckVerification(email, entered, false);
+			if (verified != ErrorCodes::Success) {
+				result["error"] = verified;
 				return result;
 			}
-			if (!matched) {
-				result["error"] = ErrorCodes::EmailNotMatch;
+			int uid = 0;
+			const auto updated = MysqlDao::GetInstance()->ResetPassword(name, email, pwd, uid, [&](int user) {
+				const int verified = CheckVerification(email, entered, true);
+				if (verified != ErrorCodes::Success)
+					return verified;
+				return RevokeAccountAccess(user) ? int(ErrorCodes::Success) : int(ErrorCodes::ServiceUnavailable);
+			});
+			result["error"] = updated;
+			if (updated != ErrorCodes::Success)
 				return result;
-			}
-			if (!MysqlDao::GetInstance()->UpdatePwd(name, pwd)) {
-				result["error"] = ErrorCodes::PasswdUpFailed;
-				return result;
-			}
-
-			RedisMgr::GetInstance()->Del(CODEPREFIX + email);
-			//改密后旧令牌立即失效：否则自动登录与已泄露的令牌可以绕过这次重置
-			const int uid = MysqlDao::GetInstance()->GetUidByName(name);
-			if (uid > 0)
-				RedisMgr::GetInstance()->Del(UserTokenKey(uid));
+			StatusGrpcClient::GetInstance()->DisconnectRevokedSession(uid, 2);
 			spdlog::info("password reset ok account={} name={} token revoked uid={}",
 				MaskEmail(email), name, uid);
 			result["error"] = 0;
@@ -423,21 +447,11 @@ LogicSystem::LogicSystem() {
 
 			std::vector<std::pair<long long, std::string>> groups;
 			const int result = MysqlDao::GetInstance()->CloseAccount(uid, pwd, groups,
-				[&](const std::string& name) {
-					auto* reply = redis->Eval(
-						"if redis.call('GET',KEYS[1]) ~= ARGV[1] then return 0 end "
-						"redis.call('SET',KEYS[2],'1','EX',ARGV[2]); "
-						"redis.call('DEL',KEYS[1],KEYS[3],KEYS[4]); return 1",
-						{token_key, ClosedAccountKey(uid), "ubaseinfo_" + std::to_string(uid), "nameinfo_" + name},
-						{token, std::to_string(kTokenTtlSeconds)});
-					const bool ok = reply && reply->type == REDIS_REPLY_INTEGER && reply->integer == 1;
-					freeReplyObject(reply);
-					return ok;
-				});
+				[&](const std::string& name) { return RevokeAccountAccess(uid, token, name); });
 			response["error"] = result;
 			response["uid"] = uid;
 			if (result == ErrorCodes::Success) {
-				StatusGrpcClient::GetInstance()->DisconnectClosedAccount(uid);
+				StatusGrpcClient::GetInstance()->DisconnectRevokedSession(uid, 4);
 			} else if (result == ErrorCodes::OwnsActiveGroups) {
 				response["groups"] = Json::arrayValue;
 				for (const auto& [id, name] : groups) {
@@ -505,8 +519,11 @@ LogicSystem::LogicSystem() {
 			if (!ip_key.empty())
 				RedisMgr::GetInstance()->Del(ip_key);
 
-			const auto reply = StatusGrpcClient::GetInstance()->GetChatServer(user_info.uid);
-			if (reply.error()) {
+			message::GetChatServerRsp reply;
+			const bool current = MysqlDao::GetInstance()->WithCurrentCredential(user_info, [&] {
+				reply = StatusGrpcClient::GetInstance()->GetChatServer(user_info.uid);
+			});
+			if (!current || reply.error()) {
 				LOG_ERROR << "grpc get chat server failed, error is " << reply.error();
 				result["error"] = ErrorCodes::RPCFailed;
 				return result;

@@ -44,10 +44,6 @@ void LogicSystem::LoginHandler(std::shared_ptr<CSession> session,
 		return;
 	}
 
-	//令牌按最近一次成功登录续期：连续一周没登录才需要重新输密码。
-	//续期失败不影响本次登录，只是令牌仍按原过期时间失效
-	RedisMgr::GetInstance()->Expire(token_key, kTokenTtlSeconds);
-
 	rtvalue["error"] = ErrorCodes::Success;
 
 	UserInfo user_info;
@@ -163,12 +159,19 @@ void LogicSystem::LoginHandler(std::shared_ptr<CSession> session,
 }
 
 void LogicSystem::HeartBeatHandler(std::shared_ptr<CSession> session,
-    const short&, const Json::Value&)
+    const short&, const Json::Value& root)
 {
-    //心跳的身份与字段已由 ValidateChatRequest 校验；这里不再解析 JSON，
-    //3000 在线、10 秒一次心跳时，每秒 300 次无意义的解析与日志会被省掉
     Json::Value rtvalue;
     rtvalue["error"] = ErrorCodes::Success;
+    if (root["sync_after"].isInt64() && root["sync_after"].asInt64() >= 0) {
+        Json::Value items;
+        long long next = 0;
+        if (MysqlDao::GetInstance()->GetThreadSyncState(
+                session->GetUserId(), root["sync_after"].asInt64(), items, next)) {
+            rtvalue["sync_threads"] = std::move(items);
+            rtvalue["sync_next"] = Json::Int64(next);
+        }
+    }
     session->Send(JsonToCompact(rtvalue), ID_HEARTBEAT_RSP);
 }
 

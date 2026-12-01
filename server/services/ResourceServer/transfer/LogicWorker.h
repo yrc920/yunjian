@@ -21,7 +21,7 @@ public:
 	LogicWorker();
 	~LogicWorker();
 
-	void PostTask(std::shared_ptr<LogicNode> task); //投递一帧到本线程
+	bool PostTask(std::shared_ptr<LogicNode> task); //投递一帧到本线程
 	void Stop(); //停止并join
 
 private:

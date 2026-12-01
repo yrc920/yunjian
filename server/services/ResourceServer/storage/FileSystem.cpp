@@ -16,20 +16,20 @@ FileSystem::~FileSystem()
 	Stop(); //析构时join所有线程
 }
 
-void FileSystem::PostUploadTask(std::shared_ptr<FileTask> task)
+bool FileSystem::PostUploadTask(std::shared_ptr<FileTask> task)
 {
 	if (_file_workers.empty())
-		return; //理论上不会发生，防御空池
+		return false;
 	auto index = std::hash<std::string>{}(task->_name) % _file_workers.size(); //同名固定同一线程
-	_file_workers[index]->PostTask(std::move(task)); //移动所有权入队
+	return _file_workers[index]->PostTask(std::move(task)); //移动所有权入队
 }
 
-void FileSystem::PostDownloadTask(std::shared_ptr<DownloadTask> task)
+bool FileSystem::PostDownloadTask(std::shared_ptr<DownloadTask> task)
 {
 	if (_download_workers.empty())
-		return;
+		return false;
 	auto index = std::hash<std::string>{}(task->_name) % _download_workers.size(); //同一文件顺序读
-	_download_workers[index]->PostTask(std::move(task));
+	return _download_workers[index]->PostTask(std::move(task));
 }
 
 void FileSystem::Stop()

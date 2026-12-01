@@ -24,7 +24,9 @@ void LogicSystem::PostMsgToQue(std::shared_ptr<LogicNode> msg)
 	if (_workers.empty() || !msg || !msg->_session)
 		return; //没有worker或消息不完整
 	auto index = std::hash<std::string>{}(msg->_session->GetSessionId()) % _workers.size(); //同一会话固定同一线程
-	_workers[index]->PostTask(std::move(msg)); //入该线程队列
+	auto session = msg->_session;
+	if (!_workers[index]->PostTask(std::move(msg)))
+		session->Close();
 }
 
 void LogicSystem::Stop()
@@ -69,6 +71,19 @@ std::shared_ptr<FileInfo> LogicSystem::GetFileInfo(int uid, const std::string& m
 	return iter->second;
 }
 
+long long LogicSystem::ReservedUploadBytes(int uid, const std::string& except)
+{
+	std::lock_guard<std::mutex> lock(_file_mtx);
+	const auto now = std::chrono::steady_clock::now();
+	long long reserved = 0;
+	for (const auto& [key, info] : _file_infos) {
+		if (info->_uid == uid && info->_md5 != except
+			&& now - info->_last_progress.load() < std::chrono::seconds(FILE_INFO_EXPIRE))
+			reserved += info->_remaining.load();
+	}
+	return reserved;
+}
+
 bool LogicSystem::LoadFileInfo(int uid, const std::string& md5, std::shared_ptr<FileInfo>& info)
 {
 	if (auto existing = GetFileInfo(uid, md5)) {
@@ -86,6 +101,8 @@ bool LogicSystem::LoadFileInfo(int uid, const std::string& md5, std::shared_ptr<
 
 	auto loaded = std::make_shared<FileInfo>();
 	loaded->_md5 = md5;
+	loaded->_digest = root.get("digest", md5).asString();
+	loaded->_message_id = root.get("message_id", Json::Int64(0)).asInt64();
 	loaded->_file_path = root["file_path"].asString(); //首次上传时确定的路径
 	loaded->_name = root["name"].asString(); //文件名
 	loaded->_uid = uid;
@@ -120,6 +137,7 @@ bool LogicSystem::LoadFileInfo(int uid, const std::string& md5, std::shared_ptr<
 		loaded->_accepted_seq = loaded->_seq;
 	}
 
+	loaded->_remaining.store(std::max(0LL, loaded->_total_size - loaded->_trans_size));
 	std::lock_guard<std::mutex> lock(_file_mtx);
 	info = _file_infos.try_emplace(UploadKey(uid, md5), std::move(loaded)).first->second;
 	return true;
@@ -133,6 +151,8 @@ void LogicSystem::SaveFileInfo(const std::shared_ptr<FileInfo>& info)
 	Json::Value root;
 	root["file_path"] = info->_file_path; //续传时沿用首次路径
 	root["name"] = info->_name; //文件名
+	root["digest"] = info->_digest;
+	root["message_id"] = Json::Int64(info->_message_id);
 	root["seq"] = info->_seq; //已落盘分片
 	root["total_size"] = Json::Int64(info->_total_size); //总大小
 	root["trans_size"] = Json::Int64(info->_trans_size); //已落盘大小

@@ -200,7 +200,7 @@ long long MysqlDao::ArchiveChatMessages(int retention_days, int batch_size)
 		for (int batch = 0; batch < 20; ++batch) {
 			con->startTransaction();
 			auto records = con->sql("SELECT message_id FROM chat_message "
-				"WHERE created_at < ? ORDER BY message_id LIMIT ? FOR UPDATE")
+				"WHERE created_at < ? ORDER BY created_at, message_id LIMIT ? FOR UPDATE")
 				.bind(date).bind(batch_size).execute();
 			std::vector<long long> ids;
 			std::string placeholders;
@@ -244,6 +244,48 @@ long long MysqlDao::ArchiveChatMessages(int retention_days, int batch_size)
 	}
 }
 
+bool MysqlDao::GetThreadSyncState(int uid, long long after, Json::Value& items, long long& next)
+{
+	constexpr int page_size = 80;
+	auto con = pool_->Acquire();
+	if (!con)
+		return false;
+
+	try {
+		auto rows = con->sql(
+			"SELECT c.thread_id, IF(c.last_message_at >= DATE_SUB(NOW(), INTERVAL 365 DAY),"
+			" c.last_message_id, 0), c.change_revision, COALESCE(peer.last_read_message_id, 0), "
+			"IF(u.deleted_at IS NULL, 0, u.uid) "
+			"FROM conversation_member cm JOIN conversation c ON c.thread_id=cm.thread_id "
+			"LEFT JOIN conversation_member peer ON c.thread_type=1 AND peer.thread_id=c.thread_id "
+			"AND peer.uid<>cm.uid LEFT JOIN user u ON u.uid=peer.uid "
+			"WHERE cm.uid=? AND cm.thread_id>? AND c.state=0 "
+			"ORDER BY cm.thread_id LIMIT ?").bind(uid).bind(after).bind(page_size + 1).execute();
+		items = Json::arrayValue;
+		next = 0;
+		for (auto row = rows.fetchOne(); !row.isNull(); row = rows.fetchOne()) {
+			if (items.size() == page_size) {
+				next = items[page_size - 1]["thread_id"].asInt64();
+				break;
+			}
+			Json::Value item;
+			item["thread_id"] = Json::Int64(row[0].get<int64_t>());
+			item["message_id"] = Json::Int64(row[1].get<int64_t>());
+			item["change_seq"] = Json::Int64(row[2].get<int64_t>());
+			item["peer_read"] = Json::Int64(row[3].get<int64_t>());
+			const int closed_uid = row[4].get<int>();
+			if (closed_uid > 0)
+				item["closed_peer"] = closed_uid;
+			items.append(std::move(item));
+		}
+		return true;
+	}
+	catch (const MysqlError& error) {
+		LOG_ERROR << "mysql error querying thread sync state: " << error.what();
+		return false;
+	}
+}
+
 bool MysqlDao::GetChatThreads(int uid, long long last_thread_id, int limit,
 	std::vector<ChatThreadInfo>& threads, bool& has_more, long long last_time)
 {
@@ -263,26 +305,29 @@ bool MysqlDao::GetChatThreads(int uid, long long last_thread_id, int limit,
 			"peer.uid, "
 			"u.name, u.nick, u.icon, u.sex, "
 			"c.name, c.owner_id, cm.role, cm.nickname, cm.muted, "
-			"(SELECT COUNT(*) FROM conversation_member g WHERE g.thread_id = c.thread_id), "
-			"(SELECT COUNT(*) FROM chat_message m WHERE m.thread_id = c.thread_id "
-			"   AND m.message_id > cm.last_read_message_id AND m.sender_id <> ? "
-			"   AND m.upload_state = 1), "
-			"(c.thread_type = 2 AND EXISTS (SELECT 1 FROM chat_message m2 "
-			"   WHERE m2.thread_id = c.thread_id AND m2.message_id > cm.last_read_message_id "
-			"   AND m2.sender_id <> ? AND FIND_IN_SET(?, m2.mentions))), c.icon, c.icon_owner, "
-			"peer.last_read_message_id, (SELECT MIN(um.message_id) FROM chat_message um "
-			"WHERE um.thread_id = c.thread_id AND um.message_id > cm.last_read_message_id "
-			"AND um.sender_id <> cm.uid AND um.upload_state = 1) "
+			"IF(c.thread_type = 2, (SELECT COUNT(*) FROM conversation_member g WHERE g.thread_id = c.thread_id), 0), "
+			"unread.total, IF(c.thread_type = 2, COALESCE(unread.at_me, 0), 0), c.icon, c.icon_owner, "
+			"peer.last_read_message_id, unread.first_id, "
+			"IF(c.last_message_at >= DATE_SUB(NOW(), INTERVAL 365 DAY), c.last_message_id, 0), "
+			"c.change_revision, tail.msg_type, tail.sender_id, tail.state, "
+			"IF(tail.msg_type IN (0, 4), LEFT(tail.content, 96), '') "
 			"FROM conversation c "
 			"JOIN conversation_member cm ON cm.thread_id = c.thread_id AND cm.uid = ? "
 			"LEFT JOIN conversation_member peer ON c.thread_type = 1 "
 			"AND peer.thread_id = c.thread_id AND peer.uid <> cm.uid "
 			"LEFT JOIN user u ON u.uid = peer.uid "
+			"LEFT JOIN chat_message tail ON tail.message_id=c.last_message_id AND tail.upload_state=1 "
+			"AND tail.created_at >= DATE_SUB(NOW(), INTERVAL 365 DAY) "
+			"LEFT JOIN LATERAL (SELECT COUNT(*) AS total, MIN(m.message_id) AS first_id, "
+			"MAX(FIND_IN_SET(CAST(cm.uid AS BINARY), CAST(m.mentions AS BINARY)) > 0) AS at_me FROM chat_message m "
+			"WHERE m.thread_id = cm.thread_id AND m.message_id > cm.last_read_message_id "
+			"AND m.sender_id <> cm.uid AND m.upload_state = 1 AND m.state = 0 "
+			"AND m.created_at >= DATE_SUB(NOW(), INTERVAL 365 DAY)) unread ON TRUE "
 			"WHERE c.state = 0"; //已解散的群不再出现在会话列表里
 
 		//三种游标分支共用未读与成员过滤
 		auto bind_common = [&](MysqlStatement& stmt) {
-			stmt.bind(uid).bind(uid).bind(std::to_string(uid)).bind(uid);
+			stmt.bind(uid);
 		};
 		auto parse_rows = [&](MysqlResult& res) {
 			auto row = res.fetchOne();
@@ -315,6 +360,14 @@ bool MysqlDao::GetChatThreads(int uid, long long last_thread_id, int limit,
 					info.group_icon_owner = row[18].isNull() ? 0 : row[18].get<int>();
 				}
 				info.first_unread_id = row[20].isNull() ? 0 : row[20].get<int64_t>();
+				info.latest_message_id = row[21].get<int64_t>();
+				info.change_seq = row[22].get<int64_t>();
+				if (!row[23].isNull()) {
+					info.preview_type = row[23].get<int>();
+					info.preview_sender = row[24].get<int>();
+					info.preview_recalled = row[25].get<int>() != 0;
+					info.preview_text = row[26].get<std::string>();
+				}
 				info.unread = row[15].isNull() ? 0 : row[15].get<int>();
 				info.at_me = !row[16].isNull() && row[16].get<int>() != 0;
 				threads.push_back(std::move(info));
@@ -525,9 +578,6 @@ bool MysqlDao::SaveChatMessages(int sender_id, int recv_id, long long thread_id,
 			messages.push_back(iter->second);
 		}
 
-		con->commit();
-
-		//会话行锁保证同一会话按消息编号提交。提交后按最大编号更新列表排序。
 		long long newest_id = 0;
 		long long newest_time = 0;
 		for (const auto& message : messages) {
@@ -536,16 +586,12 @@ bool MysqlDao::SaveChatMessages(int sender_id, int recv_id, long long thread_id,
 				newest_time = message.created_at;
 			}
 		}
-		try {
-			con->sql(
-				"UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
-				"WHERE thread_id = ? AND last_message_id < ?")
-				.bind(static_cast<int64_t>(newest_id)).bind(newest_time)
-				.bind(thread_id).bind(static_cast<int64_t>(newest_id)).execute();
-		}
-		catch (MysqlError& e) {
-			LOG_ERROR << "mysql error updating conversation time: " << e.what();
-		}
+		con->sql(
+			"UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
+			"WHERE thread_id = ? AND last_message_id < ?")
+			.bind(static_cast<int64_t>(newest_id)).bind(newest_time)
+			.bind(thread_id).bind(static_cast<int64_t>(newest_id)).execute();
+		con->commit();
 		return true;
 	}
 	catch (MysqlError& e) {
@@ -609,19 +655,12 @@ bool MysqlDao::SaveResourceMessage(int sender_id, int recv_id, long long thread_
 			"SELECT UNIX_TIMESTAMP(created_at) FROM chat_message WHERE message_id = ?")
 			.bind(static_cast<int64_t>(message_id)).execute().fetchOne();
 		const long long created_at = time_row.isNull() ? 0 : time_row[0].get<int64_t>();
+		con->sql(
+			"UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
+			"WHERE thread_id = ? AND last_message_id < ?")
+			.bind(static_cast<int64_t>(message_id)).bind(created_at)
+			.bind(thread_id).bind(static_cast<int64_t>(message_id)).execute();
 		con->commit();
-
-		//会话时间放在事务外，避免与并发文本消息在会话行上形成锁顺序问题
-		try {
-			con->sql(
-				"UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
-				"WHERE thread_id = ? AND last_message_id < ?")
-				.bind(static_cast<int64_t>(message_id)).bind(created_at)
-				.bind(thread_id).bind(static_cast<int64_t>(message_id)).execute();
-		}
-		catch (MysqlError& e) {
-			LOG_ERROR << "mysql error updating conversation time: " << e.what();
-		}
 
 		message.message_id = message_id;
 		message.thread_id = thread_id;

@@ -86,6 +86,7 @@ private:
 };
 
 void EnsureFriends(ChatClient& user, ChatClient& peer);
+Json::Value ChatHistory(ChatClient& user, Json::Int64 thread, Json::Int64 after, bool changes = false);
 Json::Value CreateGroup(ChatClient& owner, int member, const std::string& name);
 void GroupAction(ChatClient& user, Json::Int64 group, const std::string& action, int error = 0);
 Json::Value CreateFileMessage(ChatClient& sender, ChatClient& reader, const std::string& name,

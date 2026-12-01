@@ -214,7 +214,7 @@
 **上传请求头**
 
 ```json
-{"uid":1003,"token":"...","md5":"32 位","name":"<md5>.jpg",
+{"uid":1003,"token":"...","md5":"32 位续传键","digest":"32 位内容摘要","name":"<uid>-<digest>.jpg",
  "seq":1,"trans_size":65536,"total_size":150000,"last":0,
  "message_id":12,"touid":1004,"thread_id":1,"thread_type":1,
  "unique_id":"...","msg_type":1}
@@ -229,7 +229,7 @@
  "trans_size":65536,"last":0,"uid":1003}
 ```
 
-**同步进度 6003**：`{md5,uid,token}` → `{error,md5,name,seq,trans_size,total_size}`。
+**同步进度 6003**：`{md5,uid,token}` → `{error,md5,name,seq,trans_size,total_size}`。上传按续传键独立计进度。首次分片确认带 `complete=true` 时，文件已校验并复用，客户端结束本次发送。
 
 **下载请求 6005**：`{uid,token,owner_uid,name,seq}`；响应同为 2+4 帧，JSON 头 `{error,name,seq,is_last,current_size,total_size}` 后跟该片原始字节。
 
@@ -237,7 +237,7 @@
 | --- | --- |
 | 分片大小 | 64 KB |
 | 单帧上限 | 128 KB |
-| 单文件上限 | 4 GB |
+| 单文件上限 | 默认 100 MiB，可用 ResourceServer 的 `[Storage] MaxFileMiB` 配置 |
 | 续传进度 TTL | 1 小时 |
 | 错误码 | 12xx（见 3.11） |
 
@@ -248,7 +248,7 @@
 | GET | `/healthz` | 无 | `{status,redis,mysql,uptime_seconds}` |
 | POST | `/get_verifycode` | `{email}` | `{error,email}` |
 | POST | `/user_register` | `{email,user,passwd,confirm,verifycode}` | `{error,uid,email,user}` |
-| POST | `/reset_pwd` | `{email,user,passwd,verifycode}` | `{error,email,user}`；同时吊销旧令牌 |
+| POST | `/reset_pwd` | `{email,user,passwd,verifycode}` | `{error,email,user}`，同时撤销旧令牌和租约 |
 | POST | `/user_login` | `{email,passwd}` | `{error,uid,email,token,host,port,res_host,res_port}` |
 
 - `passwd` 是客户端 XOR 变形后的字符串（`123456` → `745230`），服务端直接对它做 Argon2id。
@@ -307,7 +307,7 @@ proto 文件：`server/proto/message.proto`。服务间 gRPC 全部使用 `Insec
 | 1203 | FileWritePermissionFailed | 目标文件不可写 |
 | 1204 | FileDataInvalid | 分片数据与偏移不一致 |
 | 1205 | FileNameInvalid | 文件名非法 |
-| 1206 | FileTooLarge | 超过 4 GB |
+| 1206 | FileTooLarge | 超过配置的上传上限 |
 | 1207 | FileSeqInvalid | 分片序号不连续 |
 | 1208 | FileReadPermissionFailed | 源文件不可读 |
 | 1209 | FileOffsetInvalid | 偏移越界 |

@@ -19,6 +19,7 @@ Item {
     readonly property var tags: profile.tags || []
     readonly property string remark: profile.remark || ""
     readonly property bool friend: profile.friend !== false
+    readonly property bool accountClosed: profile.accountClosed === true
     readonly property string sexText: sex === 1 ? "男" : (sex === 2 ? "女" : "不公开")
     readonly property string descText: profile.desc || ""
 
@@ -116,7 +117,8 @@ Item {
                             elide: Text.ElideRight
                         }
                         Text {
-                            text: root.profile.uid ? "ID  " + root.profile.uid : ""
+                            text: root.profile.uid ? (root.accountClosed ? "账号已注销 · ID  " : "ID  ")
+                                + root.profile.uid : ""
                             color: Theme.textSecondary
                             font.pixelSize: Theme.fontCaption
                             font.letterSpacing: 1
@@ -152,9 +154,9 @@ Item {
                         spacing: 12
 
                         AppButton {
-                            width: 92
+                            width: root.accountClosed ? 120 : 92
                             height: 32
-                            text: "发消息"
+                            text: root.accountClosed ? "查看聊天记录" : "发消息"
                             onClicked: root.chatRequested()
                         }
                         AppLink {
@@ -235,6 +237,7 @@ Item {
 
                 EditableField {
                     label: "用户名"
+                    visible: !root.accountClosed
                     value: root.profile.name || ""
                     placeholder: "未设置"
                     editable: false

@@ -24,13 +24,14 @@ public:
 	// 申请租约：session_id 相同视为重复请求，直接返回原 epoch
 	// 返回 false 表示 Redis 不可用；rate_limited 单独标记，便于调用方区分错误码
 	bool Allocate(int uid, const std::string& session_id, const std::string& instance,
+		const std::string& token,
 		long long& epoch, std::string& kicked_instance, std::string& kicked_session_id,
 		bool& rate_limited);
 
 	// 续租：租约不存在时重新授予（控制面短暂故障后不让用户掉线）
 	// status 0 正常 / 1 重新授予 / 2 已被更高 epoch 顶替 / 3 内部错误
 	int Renew(int uid, const std::string& session_id, const std::string& instance,
-		long long& epoch);
+		long long previous_epoch, long long& epoch);
 
 	// 释放：只有 session_id 与 epoch 都匹配才删除，旧连接的清理不会误删新会话
 	bool Release(int uid, const std::string& session_id, long long epoch, bool& released);

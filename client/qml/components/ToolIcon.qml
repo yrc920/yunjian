@@ -5,10 +5,11 @@ Rectangle {
     id: root
 
     property string kind: "emoji"
+    property string label: ""
     property bool usable: false
     signal clicked()
 
-    readonly property string tipText: kind === "emoji" ? "表情"
+    readonly property string tipText: label.length > 0 ? label : kind === "emoji" ? "表情"
         : kind === "image" ? "插入图片"
         : kind === "video" ? "发送视频"
         : kind === "folder" ? "发送文件"
@@ -21,7 +22,7 @@ Rectangle {
     color: usable && (area.containsMouse || activeFocus) ? Theme.panelAlt : "transparent"
     opacity: usable ? 1 : 0.42
     Accessible.role: Accessible.Button
-    Accessible.name: kind === "emoji" ? "表情" : "文件"
+    Accessible.name: root.tipText
     Accessible.onPressAction: if (root.usable) root.clicked()
     Keys.onSpacePressed: if (usable) clicked()
     Keys.onReturnPressed: if (usable) clicked()

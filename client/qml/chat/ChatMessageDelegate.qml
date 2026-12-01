@@ -4,6 +4,7 @@ import YunJian
 Item {
     id: messageRow
     required property var model
+    readonly property double anchorMessageId: model.messageId
     property double unreadDividerId: 0
     property double highlightMessageId: 0
     property bool selecting: false

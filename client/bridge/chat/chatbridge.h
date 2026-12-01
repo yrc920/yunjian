@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QString>
 #include <QStringList>
+#include <QThreadPool>
 #include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
@@ -16,6 +17,7 @@
 #include "friendlistmodel.h"
 #include "grouplistmodel.h"
 #include "messagemodel.h"
+struct MessageSearchHit;
 
 /**
  * @brief 聊天主界面的桥接对象
@@ -66,6 +68,8 @@ class ChatBridge : public QObject
     Q_PROPERTY(QString chatNotice READ chatNotice NOTIFY chatNoticeChanged)
     //单聊被关系问题挡住时的常驻提示；为空表示可以正常发送
     Q_PROPERTY(QString chatBlockedText READ chatBlockedText NOTIFY chatBlockedChanged)
+    Q_PROPERTY(bool chatPeerClosed READ chatPeerClosed NOTIFY chatBlockedChanged)
+    Q_PROPERTY(bool chatCanRequestFriend READ chatCanRequestFriend NOTIFY chatBlockedChanged)
     //清除聊天记录的二次确认：标题里带上会话名，避免误清别的会话
     Q_PROPERTY(bool clearConfirmVisible READ clearConfirmVisible NOTIFY clearConfirmChanged)
     Q_PROPERTY(QString clearConfirmTitle READ clearConfirmTitle NOTIFY clearConfirmChanged)
@@ -86,6 +90,7 @@ class ChatBridge : public QObject
     //本地消息搜索：结果项带会话名、发送者、摘要与时间；点击后定位到原消息
     Q_PROPERTY(QVariantList messageSearchResults READ messageSearchResults NOTIFY messageSearchChanged)
     Q_PROPERTY(int messageSearchCount READ messageSearchCount NOTIFY messageSearchChanged)
+    Q_PROPERTY(bool messageSearchPending READ messageSearchPending NOTIFY messageSearchChanged)
     Q_PROPERTY(qint64 scrollToMessageId READ scrollToMessageId NOTIFY scrollToMessageChanged)
     Q_PROPERTY(bool addFriendOpen READ addFriendOpen NOTIFY addFriendOpenChanged)
     Q_PROPERTY(int applyState READ applyState NOTIFY applyStateChanged)
@@ -188,6 +193,8 @@ public:
     Q_INVOKABLE void clearMediaCache();
     // 单聊关系断开时的常驻提示：已删除对方、被删除后发送失败、验证已发出
     QString chatBlockedText() const;
+    bool chatPeerClosed() const;
+    bool chatCanRequestFriend() const;
     bool clearConfirmVisible() const { return _clearConfirmVisible; }
     QString clearConfirmTitle() const { return _clearConfirmTitle; }
     bool clearConfirmDelete() const { return _clearConfirmDelete; }
@@ -197,6 +204,7 @@ public:
     //否则新消息要正常计未读，不能因为会话页还开着就当成已读
     Q_INVOKABLE void setWindowActive(bool active);
     Q_INVOKABLE void setChatAtBottom(bool atBottom);
+    Q_INVOKABLE void reportVisibleMessage(qint64 messageId);
     // 在当前会话里直接发一条朋友验证（不切换区域），验证内容由弹层传入
     Q_INVOKABLE void sendReAdd(const QString &text);
 
@@ -215,6 +223,7 @@ public:
     QString searchMessage() const { return _searchMessage; }
     QVariantList messageSearchResults() const { return _messageSearchResults; }
     int messageSearchCount() const { return _messageSearchResults.size(); }
+    bool messageSearchPending() const { return _messageSearchPending; }
     qint64 scrollToMessageId() const { return _scrollToMessageId; }
 
     // 联系人页的加好友浮层；打开时搜索框保持焦点
@@ -476,6 +485,10 @@ private:
     QVariantMap _searchResult;
     QString _searchMessage;
     QVariantList _messageSearchResults;
+    void showMessageSearchResults(const QVector<MessageSearchHit> &hits);
+    quint64 _messageSearchGeneration = 0;
+    bool _messageSearchPending = false;
+    QThreadPool _messageSearchPool;
     qint64 _scrollToMessageId = 0;
     QString _pendingQuery; // 本次在途搜索的关键词，用于丢弃改词后回来的旧结果
     QString _pendingGroupIcon; //正在上传的群头像资源名

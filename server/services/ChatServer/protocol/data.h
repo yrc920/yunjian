@@ -73,6 +73,12 @@ struct ChatThreadInfo {
 	//会话最后活动时间(UNIX 秒), 客户端登录首屏排序用; 打开会话拉历史后以消息时间为准
 	long long updated_at = 0;
 	long long first_unread_id = 0;
+	long long latest_message_id = 0;
+	long long change_seq = 0;
+	int preview_type = -1;
+	int preview_sender = 0;
+	bool preview_recalled = false;
+	std::string preview_text;
 	int unread = 0; //该会话里发给自己的未读消息条数, 登录时一起下发
 };
 

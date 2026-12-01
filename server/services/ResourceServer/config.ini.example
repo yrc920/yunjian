@@ -13,8 +13,10 @@ SslReloadSeconds = 60
 Path = storage
 # 每用户存储上限（MB），0 表示不限制；上传首片时按用户目录已用空间校验
 QuotaMB = 1024
+MaxFileMiB = 100
 # 上传中断留下的 .part 多久算放弃（小时），超过即被清理线程删除
 StaleUploadHours = 24
+OrphanGraceHours = 48
 # 清理线程的巡检间隔（分钟）
 SweepMinutes = 60
 

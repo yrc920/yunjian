@@ -6,6 +6,7 @@
 #include "storage/MysqlDao.h"
 #include "cache/RedisMgr.h"
 #include "protocol/const.h"
+#include <array>
 #include <boost/filesystem.hpp>
 #include <json/json.h>
 #include <chrono>
@@ -75,7 +76,7 @@ long long StorageUsage(int uid)
 }
 
 //上传前检查配额：0 表示不限制；配置缺失时用默认值
-bool CheckQuota(int uid, const std::string& name, long long incoming)
+bool CheckQuota(int uid, const std::string& name, const std::string& key, long long incoming)
 {
 	const std::string configured = ConfigMgr::Inst().GetValue("Storage", "QuotaMB");
 	const long long quota_mb = configured.empty()
@@ -84,18 +85,20 @@ bool CheckQuota(int uid, const std::string& name, long long incoming)
 		return true;
 
 	const long long limit = quota_mb * 1024 * 1024;
+	const long long reserved = LogicSystem::GetInstance()->ReservedUploadBytes(uid, key);
 	long long used = StorageUsage(uid);
 
 	//同名文件会被覆盖，重传前先把它已占的空间扣掉，否则重发同一张大图会被配额挡住
 	boost::system::error_code ec;
 	auto dir = ConfigMgr::Inst().GetStoragePath() / std::to_string(uid);
-	for (const std::string& candidate : { name, name + UPLOAD_PART_SUFFIX }) {
+	for (const std::string& candidate : { name, name + "." + key + UPLOAD_PART_SUFFIX }) {
 		const auto path = dir / candidate;
 		if (boost::filesystem::is_regular_file(path, ec))
 			used -= static_cast<long long>(boost::filesystem::file_size(path, ec));
 	}
 	if (used < 0)
 		used = 0;
+	used += reserved;
 
 	if (used + incoming <= limit)
 		return true;
@@ -159,6 +162,7 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 	const int thread_type = root.get("thread_type", 1).asInt() == 2 ? 2 : 1;
 
 	const std::string md5 = root["md5"].asString(); //资源内容ID，也是续传键
+	const std::string digest = root["digest"].isString() ? root["digest"].asString() : md5;
 	const std::string name = root["name"].asString(); //落盘文件名
 	const std::string token = root["token"].asString(); //首片校验用
 	const int uid = root["uid"].asInt(); //上传者
@@ -167,13 +171,18 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 	const long long trans_size = root["trans_size"].asInt64(); //本片结束后的偏移
 	const int last = root["last"].asInt(); //是否最后一片
 
-	if (!IsMd5(md5) || !IsSafeName(name)) { //资源名或文件名不合法
+	if (!IsMd5(md5) || !IsMd5(digest) || !IsSafeName(name)) {
 		SendUploadResponse(session, avatar, ResourceError::FileNameInvalid, md5, name, seq,
 			total_size, trans_size, last, uid);
 		return;
 	}
 
-	if (total_size <= 0 || total_size > MAX_FILE_SIZE) { //空文件或超过4GB
+	static const auto maxFileBytes = [] {
+		const auto value = ConfigMgr::Inst().GetValue("Storage", "MaxFileMiB");
+		const auto mib = std::atoll(value.c_str());
+		return (mib > 0 && mib <= 4096 ? mib : 100LL) * 1024 * 1024;
+	}();
+	if (total_size <= 0 || total_size > maxFileBytes) {
 		SendUploadResponse(session, avatar, ResourceError::FileTooLarge, md5, name, seq,
 			total_size, trans_size, last, uid);
 		return;
@@ -199,25 +208,28 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 	//上传期间先写 .part，最后一片落盘后由文件线程改名，中断的上传不会变成正式资源
 	auto storage = ConfigMgr::Inst().GetStoragePath();
 	boost::filesystem::path file_path =
-		storage / std::to_string(uid) / (name + UPLOAD_PART_SUFFIX);
-
-	//配额只在首片检查：按用户目录已用空间判断，避免传完才发现放不下
-	if (seq == 1 && !CheckQuota(uid, name, total_size)) {
-		SendUploadResponse(session, avatar, ResourceError::FileQuotaExceeded, md5, name, seq,
-			total_size, trans_size, last, uid);
-		return;
-	}
+		storage / std::to_string(uid) / (name + "." + md5 + UPLOAD_PART_SUFFIX);
 
 	//第一片建立进度记录：路径、总大小、是否头像都在此时固定下来
 	std::shared_ptr<FileInfo> file_info;
 	std::unique_lock<std::mutex> progress_lock;
 	if (seq == 1) {
+		static std::array<std::mutex, 64> quota_locks;
+		std::lock_guard<std::mutex> quota_lock(quota_locks[static_cast<unsigned int>(uid) % quota_locks.size()]);
+		if (!CheckQuota(uid, name, md5, total_size)) {
+			SendUploadResponse(session, avatar, ResourceError::FileQuotaExceeded, md5, name, seq,
+				total_size, trans_size, last, uid);
+			return;
+		}
 		auto previous = LogicSystem::GetInstance()->GetFileInfo(uid, md5);
 		std::unique_lock<std::mutex> previous_lock;
 		if (previous)
 			previous_lock = std::unique_lock(previous->_mutex);
 		file_info = std::make_shared<FileInfo>();
 		file_info->_md5 = md5; //续传键
+		file_info->_digest = digest;
+		file_info->_message_id = chat_msg_id;
+		file_info->_remaining.store(total_size);
 		file_info->_name = name; //落盘文件名
 		file_info->_file_path = file_path.string(); //绝对或相对存储路径
 		file_info->_uid = uid; //归属用户
@@ -230,21 +242,6 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 	else {
 		//内存没有就查Redis；换连接续传依赖这份记录
 		if (!LogicSystem::GetInstance()->LoadFileInfo(uid, md5, file_info)) {
-			//末片回包丢失后客户端会重发：文件已按同名同大小就位时按成功返回，
-			//不让一次丢包把整个上传判成失败（完成时进度记录已删除，这里必须兜底）
-			boost::system::error_code ec;
-			const auto final_path = storage / std::to_string(uid) / name;
-			const bool already_done = last == 1 && trans_size == total_size
-				&& boost::filesystem::exists(final_path, ec)
-				&& boost::filesystem::file_size(final_path, ec)
-					== static_cast<boost::uintmax_t>(total_size);
-			if (already_done && (avatar ? MysqlDao::GetInstance()->UpdateUserIcon(uid, name)
-				: chat_msg_id == 0 || MysqlDao::GetInstance()->UpdateChatMessageStatus(chat_msg_id, uid, name))) {
-				SendUploadResponse(session, avatar, ErrorCodes::Success, md5, name, seq,
-					total_size, trans_size, last, uid);
-				return;
-			}
-
 			SendUploadResponse(session, avatar, ResourceError::FileNotExists, md5, name, seq,
 				total_size, trans_size, last, uid);
 			return;
@@ -258,7 +255,8 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 		}
 		//续传必须沿用第一次请求确定的路径与总大小，防止同名请求覆盖别的文件
 		if (file_info->_name != name || file_info->_uid != uid ||
-			file_info->_total_size != total_size || file_info->_avatar != avatar) {
+			file_info->_total_size != total_size || file_info->_avatar != avatar
+			|| file_info->_message_id != chat_msg_id || file_info->_digest != digest) {
 			SendUploadResponse(session, avatar, ResourceError::FileDataInvalid, md5, name, seq,
 				total_size, trans_size, last, uid);
 			return;
@@ -293,12 +291,19 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 		session, uid, file_path.string(), name, md5, seq, total_size, trans_size, last,
 		std::string(payload, payload_len), avatar, std::move(callback));
 	task->_progress = file_info;
+	task->_digest = digest;
 	task->_chat_msg_id = chat_msg_id;
 	task->_touid = touid;
 	task->_thread_id = chat_thread_id;
 	task->_thread_type = thread_type;
 	task->_unique_id = unique_id;
-	FileSystem::GetInstance()->PostUploadTask(std::move(task));
+	if (!FileSystem::GetInstance()->PostUploadTask(std::move(task))) {
+		file_info->_accepted_seq = seq - 1;
+		if (seq == 1)
+			LogicSystem::GetInstance()->RemoveFileInfo(file_info);
+		SendUploadResponse(session, avatar, ErrorCodes::ServiceUnavailable, md5, name, seq,
+			total_size, trans_size, last, uid);
+	}
 }
 
 void resource::HandleSync(std::shared_ptr<CSession> session, const std::string& data)
@@ -432,6 +437,10 @@ void resource::HandleDownload(std::shared_ptr<CSession> session, const std::stri
 			ID_DOWN_LOAD_FILE_RSP);
 	};
 
-	FileSystem::GetInstance()->PostDownloadTask(std::make_shared<DownloadTask>(
-		session, path.string(), name, seq, std::move(callback)));
+	auto task = std::make_shared<DownloadTask>(session, path.string(), name, seq, std::move(callback));
+	boost::system::error_code size_error;
+	const auto bytes = boost::filesystem::file_size(path, size_error);
+	task->_small = !size_error && bytes <= 2 * MAX_FILE_LEN;
+	if (!FileSystem::GetInstance()->PostDownloadTask(std::move(task)))
+		SendDownloadError(session, ErrorCodes::ServiceUnavailable, name, seq, key);
 }

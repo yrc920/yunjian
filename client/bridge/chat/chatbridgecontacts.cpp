@@ -15,9 +15,16 @@ void ChatBridge::setSearchText(const QString &text)
     _searchText = text;
     emit searchTextChanged();
 
-    //输入框被清空时顺手回到空闲态，浮层里的旧结果一起收掉
-    if (text.trimmed().isEmpty())
+    if (text.trimmed().isEmpty()) {
         clearSearch();
+    } else if (_searchState != SearchSearching) {
+        _searchResult.clear();
+        _searchMessage.clear();
+        _searchState = SearchIdle;
+        setApplyState(ApplyIdle);
+        emit searchResultChanged();
+        emit searchStateChanged();
+    }
 }
 
 void ChatBridge::search()
@@ -95,6 +102,11 @@ void ChatBridge::applyTo(int uid, const QString &name, const QString &nick,
 {
     if (uid <= 0)
         return;
+    const auto target = UserMgr::GetInstance()->GetFriendById(uid);
+    if (target && target->isAccountClosed()) {
+        setApplyState(ApplyFailed, tr("对方账号已注销，无法发送好友申请"));
+        return;
+    }
     if (!SessionService::GetInstance()->isReady()) {
         setApplyState(ApplyFailed, tr("聊天服务尚未连接，请稍后再试"));
         return;
@@ -219,6 +231,8 @@ QString ChatBridge::chatBlockedText() const
     if (_currentUid <= 0)
         return {};
     auto info = UserMgr::GetInstance()->GetFriendById(_currentUid);
+    if (info && info->isAccountClosed())
+        return tr("对方账号已注销，只能查看历史消息");
     const bool sent = _reAddSentUid == _currentUid;
     if (info && !info->_is_friend)
         return sent ? tr("朋友验证已发送，等待对方通过")
@@ -229,11 +243,27 @@ QString ChatBridge::chatBlockedText() const
     return {};
 }
 
+bool ChatBridge::chatPeerClosed() const
+{
+    if (isGroup() || _currentUid <= 0)
+        return false;
+    const auto info = UserMgr::GetInstance()->GetFriendById(_currentUid);
+    return info && info->isAccountClosed();
+}
+
+bool ChatBridge::chatCanRequestFriend() const
+{
+    if (isGroup() || _currentUid <= 0 || _reAddSentUid == _currentUid)
+        return false;
+    const auto info = UserMgr::GetInstance()->GetFriendById(_currentUid);
+    return info && !info->isAccountClosed() && (!info->_is_friend || _notFriendUid == _currentUid);
+}
+
 //不离开当前聊天，直接补一条验证：弹层收集一句话，这里负责按当前会话对象发出去。
 //走联系人页的加好友浮层会强制切换左栏，聊天上下文被打断，这是之前"割裂"的来源
 void ChatBridge::sendReAdd(const QString &text)
 {
-    if (isGroup() || _currentUid <= 0)
+    if (!chatCanRequestFriend())
         return;
     auto info = UserMgr::GetInstance()->GetFriendById(_currentUid);
     if (!info)
@@ -399,7 +429,7 @@ void ChatBridge::rebuildProfile(const std::shared_ptr<FriendInfo> &info)
     const QString display = DisplayName(info->_back, info->_nick, info->_name);
     _profile = {
         {QStringLiteral("uid"), info->_uid},
-        {QStringLiteral("name"), info->_name},
+        {QStringLiteral("name"), info->isAccountClosed() ? QString() : info->_name},
         {QStringLiteral("icon"), info->_icon},
         {QStringLiteral("nick"), info->_nick},
         {QStringLiteral("remark"), info->_back},
@@ -407,6 +437,7 @@ void ChatBridge::rebuildProfile(const std::shared_ptr<FriendInfo> &info)
         {QStringLiteral("sex"), info->_sex},
         {QStringLiteral("tags"), QVariant::fromValue(info->_tags)},
         {QStringLiteral("friend"), info->_is_friend},
+        {QStringLiteral("accountClosed"), info->isAccountClosed()},
         {QStringLiteral("displayName"), display},
         {QStringLiteral("initial"), display.isEmpty() ? QStringLiteral("?") : display.left(1)},
     };
@@ -424,6 +455,7 @@ void ChatBridge::refreshFriendSnapshot(int uid)
         _currentName = DisplayName(info->_back, info->_nick, info->_name);
         _currentSubtitle = info->_desc;
         emit currentChanged();
+        emit chatBlockedChanged();
     }
     if (_pane == FriendInfoPage && _profile.value(QStringLiteral("uid")).toInt() == uid)
         rebuildProfile(info);

@@ -1,4 +1,10 @@
 #include "userdata.h"
+#include "protocol/AccountState.h"
+
+bool FriendInfo::isAccountClosed() const
+{
+    return _name == QString::fromStdString(ClosedAccountName(_uid));
+}
 #include <algorithm>
 
 SearchInfo::SearchInfo(int uid, QString name, QString nick, QString desc, int sex, QString icon,
@@ -54,6 +60,13 @@ void ChatThreadData::AppendMsgs(const std::vector<std::shared_ptr<TextChatData>>
             } else if (!(*existing)->_recalled) {
                 (*existing)->_msg_content = text->_msg_content;
                 (*existing)->_mentions = text->_mentions;
+                if (!(*existing)->_resource_ready && text->_resource_ready) {
+                    (*existing)->_resource_ready = true;
+                    (*existing)->_transfer_state = text->_transfer_state;
+                    (*existing)->_transferProgress = text->_transferProgress;
+                    if (!text->_imageSource.isEmpty())
+                        (*existing)->_imageSource = text->_imageSource;
+                }
             }
             //回执带服务端落库时间，覆盖发送时用的本地时间；为 0 时保留原值
             if (text->_time > 0)

@@ -15,8 +15,8 @@ class FileSystem : public Singleton<FileSystem>
 public:
 	~FileSystem();
 
-	void PostUploadTask(std::shared_ptr<FileTask> task); //按文件名分派到落盘线程
-	void PostDownloadTask(std::shared_ptr<DownloadTask> task); //按文件名分派到下载线程
+	bool PostUploadTask(std::shared_ptr<FileTask> task); //按文件名分派到落盘线程
+	bool PostDownloadTask(std::shared_ptr<DownloadTask> task); //按文件名分派到下载线程
 	void Stop(); //停止所有文件线程
 
 private:

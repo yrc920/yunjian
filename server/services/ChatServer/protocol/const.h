@@ -7,7 +7,8 @@
 
 #include "util/Defer.h"
 
-#define MAX_LENGTH (1024 * 8) //客户端请求体最大字节数；4 字节包头单独读取
+#include "protocol/WireLimits.h"
+constexpr int MAX_LENGTH = wire::chatRequestBytes; //客户端请求体最大字节数；4 字节包头单独读取
 
 //消息可撤回时间：超过这个秒数只能留在记录里，与常见 IM 的 2 分钟一致
 constexpr int RECALL_WINDOW_SECONDS = 120;
@@ -30,7 +31,7 @@ constexpr int RECALL_WINDOW_SECONDS = 120;
 //连接池等待上限：数据库/缓存故障时快速失败，避免业务线程被永久挂住
 constexpr int MYSQL_POOL_WAIT_MS = 2000;
 //2 字节长度字段的上限；发送缓冲里还要放 4 字节包头，所以再减 4
-constexpr std::size_t MAX_RESPONSE_LEN = 65535 - 4;
+constexpr std::size_t MAX_RESPONSE_LEN = wire::chatResponseBytes;
 
 //按 UTF-8 编码统计字符数: 只数首字节, 后续的 10xxxxxx 续字节跳过
 //数据库列宽以字符为单位, 直接比较 std::string 的 size() 会把一个汉字算成 3 个

@@ -178,6 +178,7 @@ enum class ResourceTransferState : int {
     DownloadPaused = 5,
     Done = 6,
     Failed = 7,
+    WaitingUpload = 8,
 };
 
 //一个单聊会话：thread_id 来自服务端，_chat_msgs 始终按 message_id 排序
@@ -262,6 +263,7 @@ struct GroupInfo {
 };
 
 struct FriendInfo {
+    bool isAccountClosed() const;
     FriendInfo(int uid, QString name, QString nick, QString icon,
                int sex, QString desc, QString back, QString last_msg=""):_uid(uid),
         _name(name),_nick(nick),_icon(icon),_sex(sex),_desc(desc),
@@ -356,6 +358,7 @@ struct TextChatData{
     ChatMsgType _msg_type = ChatMsgType::Text; //消息类型，历史同步与发送时确定
     QString _resource_name; //图片/视频/文件在资源服务器上的名字，文本为空
     QString _resource_md5; //资源内容的 md5，上传重试时直接复用
+    bool _resource_ready = true;
     QString _file_name; //文件/视频的原始显示名
     qint64 _file_size = 0; //文件/视频的字节数
     QString _thumb_name; //视频首帧资源名，接收方先下载它做预览
@@ -409,6 +412,7 @@ struct TextChatMsg{
 
 //一次在途的头像/文件上传：窗口里的分片已发出，等待服务器逐片确认
 struct UploadFileInfo {
+    QString _upload_key;
     QString _md5;
     QString _name;
     QString _path;

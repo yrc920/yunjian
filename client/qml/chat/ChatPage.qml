@@ -25,7 +25,9 @@ Item {
     //已离开的群只剩历史：不再提供资料入口，也不展示公告
     readonly property int groupLeftState: isGroup && groupInfo ? (groupInfo.leftState || 0) : 0
     //被移出或解散后输入区整体关闭，避免"还能打字但发不出去"的假交互
-    readonly property bool inputLocked: isGroup && groupLeftState > 0
+    property bool peerClosed: false
+    property bool canRequestFriend: false
+    readonly property bool inputLocked: peerClosed || (isGroup && groupLeftState > 0)
     readonly property bool hasNotice: isGroup && groupLeftState === 0 && groupInfo
         && String(groupInfo.notice || "").length > 0
     signal sendRequested(var parts)
@@ -140,13 +142,23 @@ Item {
     onInputLockedChanged: {
         if (inputLocked) {
             root.emojiOpen = false
+            root.reAddOpen = false
             input.focus = false
         }
     }
+    onCanRequestFriendChanged: if (!canRequestFriend) reAddOpen = false
     function goToLatest() {
         if (root.bridge)
             root.bridge.loadLatestMessages()
         messageList.followLatest()
+    }
+
+    Connections {
+        target: root.Window.window
+        function onActiveChanged() {
+            if (root.visible && root.Window.window.active)
+                Qt.callLater(messageList.reportLatestDisplayed)
+        }
     }
 
     // 输入区、消息气泡与媒体卡片共用一套右键菜单，父项是整页，坐标直接是页面坐标
@@ -299,7 +311,7 @@ Item {
             }
             MouseArea {
                 id: titleHover
-                enabled: !root.inputLocked
+                enabled: !root.isGroup || !root.inputLocked
                 anchors.left: titleStack.left
                 anchors.right: titleStack.right
                 anchors.top: titleStack.top
@@ -444,8 +456,8 @@ Item {
         }
         Rectangle {
             id: blockedAction
-            //只有单聊关系断了才需要"发送好友申请"；群被移出/解散时这个按钮没有意义
-            visible: !root.isGroup
+            objectName: "chatRequestFriendAction"
+            visible: root.canRequestFriend
             anchors.right: parent.right
             anchors.rightMargin: root.columnInset
             anchors.verticalCenter: parent.verticalCenter
@@ -468,7 +480,6 @@ Item {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                enabled: root.blockedText.indexOf("已发送") < 0
                 onClicked: {
                     root.reAddDraft = "你好，我是" + (root.bridge ? root.bridge.myName : "")
                     root.reAddOpen = true
@@ -578,7 +589,13 @@ Item {
         hasOlder: root.bridge ? root.bridge.hasOlderMessages : false
         hasNewer: root.bridge ? root.bridge.hasNewerMessages : false
         onPageRequested: (older) => { if (root.bridge) root.bridge.loadHistoryPage(older) }
-        onReadingLatestChanged: if (root.bridge) root.bridge.setChatAtBottom(readingLatest)
+        onReadingLatestChanged: {
+            if (root.bridge)
+                root.bridge.setChatAtBottom(readingLatest)
+            if (readingLatest)
+                Qt.callLater(reportLatestDisplayed)
+        }
+        onLatestDisplayed: (id) => { if (root.bridge) root.bridge.reportVisibleMessage(id) }
         onCountChanged: if (root.waitingForBookmark) Qt.callLater(root.positionOnEntry)
         anchors.left: parent.left
         anchors.right: parent.right
@@ -698,40 +715,17 @@ Item {
         }
     }
 
-    // 回到最新：上滑看历史时出现，点一下回到底部并恢复自动跟随
-    Rectangle {
-        id: toLatest
+    ChatJumpControls {
+        anchors.left: parent.left
         anchors.right: parent.right
+        anchors.bottom: root.inputLocked ? readOnlyBar.top : composer.top
+        anchors.leftMargin: root.columnInset
         anchors.rightMargin: root.columnInset
-        anchors.bottom: composer.top
         anchors.bottomMargin: 12
-        width: 40
-        height: 40
-        radius: 20
-        z: 20
-        visible: !messageList.following && messageList.pendingNew === 0 && messageList.count > 0
-            && !root.selecting && !root.inputLocked
-        color: toLatestArea.containsMouse ? Theme.panelAlt : Theme.panelBg
-        border.width: 1
-        border.color: Theme.line
-
-        AppIcon {
-            anchors.centerIn: parent
-            name: "chevronRight"
-            size: 16
-            rotation: 90
-            color: Theme.textSecondary
-        }
-
-        MouseArea {
-            id: toLatestArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-                root.goToLatest()
-            }
-        }
+        visible: !root.selecting && !root.messageSearchOpen
+        newCount: messageList.pendingNew
+        canJump: !messageList.following && messageList.count > 0
+        onActivated: root.goToLatest()
     }
 
     // 输入区：编辑区在上、工具与发送在下，附件逐条排在最上方。
@@ -792,98 +786,29 @@ Item {
             anchors.rightMargin: 14
             anchors.bottom: bottomBar.top
             anchors.bottomMargin: 2
-            text: composerBridge.errorText
+            text: composerBridge.errorText.length > 0 ? composerBridge.errorText
+                : composerBridge.preparingImages ? "正在处理图片…" : ""
             visible: text.length > 0
             elide: Text.ElideRight
-            color: Theme.danger
+            color: composerBridge.errorText.length > 0 ? Theme.danger : Theme.textSecondary
             font.pixelSize: Theme.fontCaption
         }
 
-        // 底部工具条：左边工具、右边发送
-        Item {
+        ChatComposerTools {
             id: bottomBar
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: 46
-
-            Row {
-                id: tools
-                x: 6
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 2
-                ToolIcon {
-                    kind: "emoji"
-                    usable: true
-                    Accessible.name: "表情"
-                    onClicked: root.emojiOpen = !root.emojiOpen
-                }
-                ToolIcon {
-                    kind: "image"
-                    usable: true
-                    Accessible.name: "插入图片"
-                    onClicked: imageDialog.open()
-                }
-                ToolIcon {
-                    kind: "video"
-                    usable: true
-                    Accessible.name: "发送视频"
-                    onClicked: videoDialog.open()
-                }
-                ToolIcon {
-                    kind: "folder"
-                    usable: true
-                    Accessible.name: "发送文件"
-                    onClicked: fileDialog.open()
-                }
-            }
-
-            Rectangle {
-                id: sendButton
-                Accessible.role: Accessible.Button
-                Accessible.name: "发送消息"
-                anchors.right: parent.right
-                anchors.rightMargin: 8
-                anchors.verticalCenter: parent.verticalCenter
-                width: 38
-                height: 38
-                radius: 19
-                enabled: (input.length > 0 || root.hasAttachment
-                          || composerBridge.hasInlineContent) && !input.inputMethodComposing
-                color: !enabled ? Theme.panelAlt
-                     : sendArea.pressed ? Theme.primaryPressed
-                     : sendArea.containsMouse ? Theme.primaryHover : Theme.primary
-                scale: sendArea.pressed && enabled ? 0.94 : 1
-                Behavior on color { ColorAnimation { duration: 120 } }
-                Behavior on scale { NumberAnimation { duration: 90 } }
-                activeFocusOnTab: enabled
-                Keys.onReturnPressed: if (enabled) { root.emojiOpen = false; root.submit(); input.forceActiveFocus() }
-                Keys.onSpacePressed: if (enabled) { root.emojiOpen = false; root.submit(); input.forceActiveFocus() }
-
-                AppIcon {
-                    anchors.centerIn: parent
-                    name: "send"
-                    size: 18
-                    color: sendButton.enabled ? Theme.primaryText : Theme.textHint
-                }
-
-                MouseArea {
-                    id: sendArea
-                    anchors.fill: parent
-                    enabled: sendButton.enabled
-                    hoverEnabled: true
-                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: {
-                        root.emojiOpen = false
-                        root.submit()
-                        input.forceActiveFocus()
-                    }
-                }
-
-                AppToolTip {
-                    text: "发送（Enter）"
-                    hovered: sendArea.containsMouse
-                }
+            canSend: (input.length > 0 || root.hasAttachment || composerBridge.hasInlineContent)
+                     && !input.inputMethodComposing && !composerBridge.preparingImages
+            onEmojiRequested: root.emojiOpen = !root.emojiOpen
+            onImageRequested: imageDialog.open()
+            onVideoRequested: videoDialog.open()
+            onFileRequested: fileDialog.open()
+            onSendRequested: {
+                root.emojiOpen = false
+                root.submit()
+                input.forceActiveFocus()
             }
         }
 
@@ -1015,7 +940,7 @@ Item {
             y: 10 + (attachmentView.visible ? attachmentView.height + 8 : 0)
             width: parent.width - 28
             height: parent.height - y - 56
-                - (composerBridge.errorText.length > 0 ? 18 : 0)
+                - (composerBridge.errorText.length > 0 || composerBridge.preparingImages ? 18 : 0)
             contentWidth: width
             contentHeight: Math.max(input.contentHeight, height)
             clip: true
@@ -1144,37 +1069,6 @@ Item {
                 text: "输入已关闭，只能查看历史消息"
                 color: Theme.textSecondary
                 font.pixelSize: Theme.fontSmall
-            }
-        }
-    }
-
-    // 上翻历史时新消息到了：不强行拉回底部，只给一张可点的浮签
-    Rectangle {
-        id: newMessagePill
-        visible: messageList.pendingNew > 0 && !root.inputLocked
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: root.inputLocked ? readOnlyBar.top : composer.top
-        anchors.bottomMargin: 12
-        width: pillLabel.implicitWidth + 30
-        height: 30
-        radius: 15
-        color: Theme.panelBg
-        border.width: 1
-        border.color: Theme.accent
-        z: 20
-
-        Text {
-            id: pillLabel
-            anchors.centerIn: parent
-            text: "↓ " + (messageList.pendingNew > 99 ? "99+" : messageList.pendingNew) + " 条新消息"
-            color: Theme.accent
-            font.pixelSize: Theme.fontCaption
-        }
-        MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-                root.goToLatest()
             }
         }
     }

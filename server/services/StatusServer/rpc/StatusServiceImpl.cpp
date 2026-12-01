@@ -49,13 +49,7 @@ bool StatusServiceImpl::IssueToken(int uid, std::string& token)
 {
 	token = GenerateToken();
 	//令牌带有效期，泄露后不会永久可用；每次登录刷新，长期不登录的会话自然失效
-		auto* result = RedisMgr::GetInstance()->Eval(
-		"if redis.call('EXISTS', KEYS[1]) ~= 0 then return 0 end "
-		"redis.call('SET', KEYS[2], ARGV[1], 'EX', ARGV[2]); return 1",
-		{ClosedAccountKey(uid), UserTokenKey(uid)}, {token, std::to_string(kTokenTtlSeconds)});
-	const bool issued = result && result->type == REDIS_REPLY_INTEGER && result->integer == 1;
-	freeReplyObject(result);
-	return issued;
+	return RedisMgr::GetInstance()->SetEx(UserTokenKey(uid), token, kTokenTtlSeconds);
 }
 
 //登录选路：实例必须存活、未下线、地址完整，负载按 sessions/capacity 计算
@@ -124,7 +118,7 @@ Status StatusServiceImpl::AllocateSession(ServerContext* context,
 	std::string kicked_session_id;
 	bool rate_limited = false;
 	if (!SessionRegistry::Inst().Allocate(uid, request->session_id(), request->instance(),
-		epoch, kicked_instance, kicked_session_id, rate_limited)) {
+		request->token(), epoch, kicked_instance, kicked_session_id, rate_limited)) {
 		reply->set_error(rate_limited ? ErrorCodes::TooManyRequests : ErrorCodes::ServiceUnavailable);
 		return Status::OK;
 	}
@@ -171,7 +165,7 @@ Status StatusServiceImpl::RenewSessions(ServerContext* context,
 		result->set_session_id(item.session_id());
 		long long epoch = 0;
 		const int status = SessionRegistry::Inst().Renew(item.uid(), item.session_id(),
-			request->instance(), epoch);
+			request->instance(), item.epoch(), epoch);
 		result->set_status(status);
 		result->set_epoch(epoch);
 	}
@@ -200,21 +194,23 @@ Status StatusServiceImpl::ReleaseSession(ServerContext* context,
 	return Status::OK;
 }
 
-Status StatusServiceImpl::DisconnectClosedAccount(ServerContext*, const LookupRouteReq* request,
-	LogoutSessionRsp* reply)
+Status StatusServiceImpl::DisconnectRevokedSession(ServerContext*,
+	const message::DisconnectRevokedSessionReq* request, LogoutSessionRsp* reply)
 {
 	const int uid = request->uid();
-	std::string closed;
-	if (uid <= 0 || !RedisMgr::GetInstance()->Get(ClosedAccountKey(uid), closed)) {
-		reply->set_error(ErrorCodes::UidInvalid);
+	const int reason = request->reason();
+	if (uid <= 0 || (reason != 2 && reason != 4)) {
+		reply->set_error(ErrorCodes::Error_Json);
 		return Status::OK;
 	}
+	std::string revoked;
 	SessionLease lease;
 	InstanceInfo instance;
-	if (SessionRegistry::Inst().Lookup(uid, lease)
+	if (RedisMgr::GetInstance()->Get(RevokedSessionKey(uid), revoked)
+		&& SessionRegistry::Inst().Lookup(uid, lease) && lease.session_id == revoked
 		&& InstanceRegistry::Inst().Get(lease.instance, instance)) {
 		ChatControlClient::Inst().KickAsync(instance.rpc_host, instance.rpc_port,
-			uid, lease.epoch + 1, lease.session_id, 4);
+			uid, lease.epoch + 1, lease.session_id, reason);
 	}
 	reply->set_error(ErrorCodes::Success);
 	return Status::OK;

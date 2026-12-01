@@ -690,7 +690,7 @@ void TcpMgr::initHandlers()
             return;
         }
 
-        emit sig_heartbeat_ok();
+        emit sig_heartbeat_ok(jsonObj);
     });
 }
 

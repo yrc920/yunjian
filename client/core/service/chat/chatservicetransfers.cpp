@@ -276,7 +276,7 @@ void ChatService::DownloadVideoThumb(const QString &thumbName, int sender, qint6
 void ChatService::DownloadResource(qint64 messageId)
 {
     auto message = UserMgr::GetInstance()->FindMessage(messageId);
-    if (!message || message->_resource_name.isEmpty()
+    if (!message || !message->_resource_ready || message->_resource_name.isEmpty()
         || (message->_msg_type != ChatMsgType::Video && message->_msg_type != ChatMsgType::File))
         return;
     if (message->_transfer_state == ResourceTransferState::Done
@@ -325,14 +325,21 @@ void ChatService::ToggleResourceTransfer(qint64 messageId, const QString &unique
     const QString requestKey = QString::number(message->_from_uid) + QLatin1Char(':') + name;
     const auto state = message->_transfer_state;
 
+    if (state == ResourceTransferState::Preparing && isSelf) {
+        const auto job = _media_jobs.value(message->_msg_id);
+        if (job)
+            job->store(true);
+        return;
+    }
+
     if (state == ResourceTransferState::Uploading && isSelf) {
-        if (FileService::GetInstance()->PauseResourceUpload(name))
+        if (FileService::GetInstance()->PauseResourceUpload(message->_msg_id))
             mgr->SetResourceState(messageId, ResourceTransferState::UploadPaused,
                 message->_transferProgress);
         return;
     }
     if (state == ResourceTransferState::UploadPaused && isSelf) {
-        if (FileService::GetInstance()->ResumeResourceUpload(name))
+        if (FileService::GetInstance()->ResumeResourceUpload(message->_msg_id))
             mgr->SetResourceState(messageId, ResourceTransferState::Uploading,
                 message->_transferProgress);
         return;

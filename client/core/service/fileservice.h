@@ -39,8 +39,8 @@ public:
     void SetUploadPaused(bool paused); //头像暂停/继续，继续时会先同步服务器进度
     void ToggleUploadPaused(); //QML按钮用
     //视频/文件单独暂停，不影响头像与其他资源；继续前同样先同步服务器进度
-    bool PauseResourceUpload(const QString &name);
-    bool ResumeResourceUpload(const QString &name);
+    bool PauseResourceUpload(const QString &uniqueId);
+    bool ResumeResourceUpload(const QString &uniqueId);
     bool PauseDownload(const QString &name);
     bool ResumeDownload(const QString &name);
 
@@ -58,9 +58,9 @@ signals:
     //所有状态变化走同一个信号，QML 只绑四个只读属性，不直接认识上传细节
     void uploadStateChanged();
     //聊天资源的进度按资源名转发给 ChatService，头像上传仍走上面的状态属性
-    void chatResourceProgress(const QString &name, qint64 trans, qint64 total);
-    void chatResourceFinished(const QString &name);
-    void chatResourceFailed(const QString &name, int error);
+    void chatResourceProgress(const QString &name, const QString &uniqueId, qint64 trans, qint64 total);
+    void chatResourceFinished(const QString &name, const QString &uniqueId);
+    void chatResourceFailed(const QString &name, const QString &uniqueId, int error);
 
 private:
     FileService();
@@ -72,9 +72,9 @@ private:
     void AbortDownloads(); //断线/换账号时清掉在途下载与半截文件
     void AbortResourceUploads(); //资源断线时把在途聊天资源标记失败
     void CancelOwnAvatarDownload(); //上传前取消本机旧头像下载
-    void HandleUploadProgress(const QString &name, qint64 trans, qint64 total); //更新进度
-    void HandleUploadFinished(const QString &name); //收尾
-    void HandleUploadFailed(const QString &name, int error); //结束并提示
+    void HandleUploadProgress(const QString &name, const QString &uniqueId, qint64 trans, qint64 total); //更新进度
+    void HandleUploadFinished(const QString &name, const QString &uniqueId); //收尾
+    void HandleUploadFailed(const QString &name, const QString &uniqueId, int error); //结束并提示
     void HandleDownloadFinished(const QString &name, const QString &path); //写回好友/申请/本机
     void HandleDownloadFailed(const QString &name, int error); //删半截缓存
 

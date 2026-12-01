@@ -58,6 +58,11 @@ FriendService::FriendService()
                 if (!_applying)
                     return;
                 const int error = data.value("error").toInt(ErrorCodes::ERR_JSON);
+                if (error == server_error::AccountClosed) {
+                    UserMgr::GetInstance()->MarkFriendAccountClosed(data.value("touid").toInt());
+                    finishApply(false, QStringLiteral("对方账号已注销，无法发送好友申请"));
+                    return;
+                }
                 finishApply(error == ErrorCodes::SUCCESS, error == ErrorCodes::SUCCESS
                     ? QString() : QStringLiteral("申请没有发出去，请稍后再试"));
             });

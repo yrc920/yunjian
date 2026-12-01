@@ -163,6 +163,7 @@ constexpr int PasswdErr = 1006;
 constexpr int EmailNotMatch = 1007;
 constexpr int PasswdUpFailed = 1008;
 constexpr int PasswdInvalid = 1009;
+constexpr int AccountClosed = 1020;
 constexpr int TokenInvalid = 1010;
 constexpr int UidInvalid = 1011;
 constexpr int RecallExpired = 1012;

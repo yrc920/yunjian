@@ -4,6 +4,7 @@
 
 #include <QDateTime>
 #include <QSqlError>
+#include <QUuid>
 
 #include <QSqlQuery>
 #include <algorithm>
@@ -13,8 +14,8 @@ namespace {
 const char *kMessageColumns =
     "server_id, client_msg_id, thread_id, sender_id, recv_id, msg_type, content, "
     "mentions, created_at, status, is_read, recalled, recalled_text, "
-    "resource_name, resource_md5, file_name, file_size, thumb_name";
-constexpr int kMessageColumnCount = 18;
+    "resource_name, resource_md5, file_name, file_size, thumb_name, resource_ready";
+constexpr int kMessageColumnCount = 19;
 
 StoredMessage readMessage(const QSqlQuery &query)
 {    StoredMessage message;
@@ -36,6 +37,7 @@ StoredMessage readMessage(const QSqlQuery &query)
     message.file_name = query.value(15).toString();
     message.file_size = query.value(16).toLongLong();
     message.thumb_name = query.value(17).toString();
+    message.resource_ready = query.value(18).toBool();
     return message;
 }
 }
@@ -244,21 +246,21 @@ qint64 LocalStore::SyncCursor(qint64 thread_id, bool changes) const
     return query.value(0).toLongLong();
 }
 
-//一页消息与游标同事务：要么整页可见，要么完全回到调用前，游标不会越过缺口
-void LocalStore::AdvanceChangeCursor(qint64 thread_id, qint64 cursor)
+bool LocalStore::IsMessageHidden(qint64 thread_id, const QString &client_id) const
 {
+    if (!IsOpen() || thread_id <= 0 || client_id.isEmpty())
+        return false;
     QSqlQuery query(_db);
-    query.prepare(QStringLiteral("UPDATE thread SET change_cursor=MAX(?, change_cursor) WHERE thread_id=?"));
-    query.addBindValue(cursor);
+    query.prepare(QStringLiteral("SELECT 1 FROM hidden_message WHERE thread_id=? AND client_msg_id=?"));
     query.addBindValue(thread_id);
-    if (!query.exec())
-        logError(query);
+    query.addBindValue(client_id);
+    return query.exec() && query.next();
 }
 
 bool LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
                               const QVector<StoredMessage> &batch, qint64 cursor, bool changes)
 {
-    if (!IsOpen() || thread_id <= 0 || batch.isEmpty())
+    if (!IsOpen() || thread_id <= 0 || (batch.isEmpty() && cursor <= 0))
         return false;
     EnsureThread(thread_id, thread_type, peer_uid);
     if (!_db.transaction()) {
@@ -270,8 +272,9 @@ bool LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
     query.prepare(QStringLiteral(
         "INSERT INTO message(server_id, thread_id, client_msg_id, sender_id, recv_id, "
         "msg_type, content, mentions, created_at, status, is_read, recalled, recalled_text, "
-        "resource_name, resource_md5, file_name, file_size, thumb_name) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "resource_name, resource_md5, file_name, file_size, thumb_name, resource_ready) "
+        "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? "
+        "WHERE NOT EXISTS(SELECT 1 FROM hidden_message WHERE thread_id=? AND client_msg_id=?) "
         "ON CONFLICT DO UPDATE SET "
         "server_id = COALESCE(excluded.server_id, message.server_id),"
         "client_msg_id = excluded.client_msg_id,"
@@ -289,7 +292,8 @@ bool LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
         "resource_md5 = CASE WHEN message.recalled OR excluded.recalled THEN '' ELSE excluded.resource_md5 END,"
         "file_name = CASE WHEN message.recalled OR excluded.recalled THEN '' ELSE excluded.file_name END,"
         "file_size = CASE WHEN message.recalled OR excluded.recalled THEN 0 ELSE excluded.file_size END,"
-        "thumb_name = CASE WHEN message.recalled OR excluded.recalled THEN '' ELSE excluded.thumb_name END"));
+        "thumb_name = CASE WHEN message.recalled OR excluded.recalled THEN '' ELSE excluded.thumb_name END,"
+        "resource_ready = MAX(message.resource_ready, excluded.resource_ready)"));
 
     bool ok = true;
     for (const StoredMessage &message : batch) {
@@ -312,6 +316,9 @@ bool LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
         query.bindValue(15, textValue(message.file_name));
         query.bindValue(16, message.file_size);
         query.bindValue(17, textValue(message.thumb_name));
+        query.bindValue(18, message.resource_ready ? 1 : 0);
+        query.bindValue(19, thread_id);
+        query.bindValue(20, textValue(message.client_msg_id));
         if (!query.exec()) {
             logError(query);
             ok = false;
@@ -463,9 +470,22 @@ void LocalStore::DeleteMessages(qint64 thread_id, const QVector<qint64> &server_
     }
 
     bool ok = true;
+    QSqlQuery hideServer(_db);
+    hideServer.prepare(QStringLiteral(
+        "INSERT OR IGNORE INTO hidden_message SELECT thread_id, client_msg_id "
+        "FROM message WHERE thread_id=? AND server_id=? AND client_msg_id<>''"));
+    QSqlQuery hideClient(_db);
+    hideClient.prepare(QStringLiteral("INSERT OR IGNORE INTO hidden_message VALUES(?, ?)"));
     for (const qint64 server_id : server_ids) {
         if (server_id <= 0)
             continue;
+        hideServer.bindValue(0, thread_id);
+        hideServer.bindValue(1, server_id);
+        if (!hideServer.exec()) {
+            logError(hideServer);
+            ok = false;
+            break;
+        }
         QSqlQuery query(_db);
         query.prepare(QStringLiteral(
             "DELETE FROM message WHERE thread_id = ? AND server_id = ?"));
@@ -481,6 +501,13 @@ void LocalStore::DeleteMessages(qint64 thread_id, const QVector<qint64> &server_
         for (const QString &client_id : client_ids) {
             if (client_id.isEmpty())
                 continue;
+            hideClient.bindValue(0, thread_id);
+            hideClient.bindValue(1, client_id);
+            if (!hideClient.exec()) {
+                logError(hideClient);
+                ok = false;
+                break;
+            }
             QSqlQuery query(_db);
             query.prepare(QStringLiteral(
                 "DELETE FROM message WHERE thread_id = ? AND client_msg_id = ?"));
@@ -655,13 +682,13 @@ QVector<StoredMessage> LocalStore::LoadPage(qint64 thread_id, qint64 anchor_id, 
     return messages;
 }
 
-//本地已缓存文本消息的模糊搜索；只搜正文，不带图片/文件元数据
-QVector<MessageSearchHit> LocalStore::SearchMessages(const QString &keyword, qint64 thread_id,
-                                                     int limit) const
+namespace {
+QVector<MessageSearchHit> searchMessages(const QSqlDatabase &db, const QString &keyword,
+                                        qint64 thread_id, int limit)
 {
     QVector<MessageSearchHit> hits;
     const QString text = keyword.trimmed();
-    if (!IsOpen() || text.isEmpty() || limit <= 0)
+    if (!db.isOpen() || text.isEmpty() || limit <= 0)
         return hits;
 
     QString escaped = text;
@@ -683,14 +710,14 @@ QVector<MessageSearchHit> LocalStore::SearchMessages(const QString &keyword, qin
         sql += QStringLiteral(" AND m.thread_id = ?");
     sql += QStringLiteral(" ORDER BY m.id DESC LIMIT ?");
 
-    QSqlQuery query(_db);
+    QSqlQuery query(db);
     query.prepare(sql);
     query.addBindValue(pattern);
     if (thread_id > 0)
         query.addBindValue(thread_id);
     query.addBindValue(limit);
     if (!query.exec()) {
-        logError(query);
+        qCWarning(lcStore) << "[store] search failed" << query.lastError().text();
         return hits;
     }
     while (query.next()) {
@@ -700,5 +727,30 @@ QVector<MessageSearchHit> LocalStore::SearchMessages(const QString &keyword, qin
         hit.peer_uid = query.value(kMessageColumnCount + 1).toInt();
         hits.push_back(hit);
     }
+    return hits;
+}
+}
+
+QVector<MessageSearchHit> LocalStore::SearchMessages(const QString &keyword, qint64 thread_id,
+                                                     int limit) const
+{
+    return searchMessages(_db, keyword, thread_id, limit);
+}
+
+QVector<MessageSearchHit> LocalStore::SearchHistoryFile(const QString &path, const QString &keyword,
+                                                       qint64 threadId, int limit)
+{
+    QVector<MessageSearchHit> hits;
+    if (path.isEmpty())
+        return hits;
+    const QString connectionName = QUuid::createUuid().toString();
+    {
+        auto db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connectionName);
+        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=1000"));
+        db.setDatabaseName(path);
+        if (db.open())
+            hits = searchMessages(db, keyword, threadId, limit);
+    }
+    QSqlDatabase::removeDatabase(connectionName);
     return hits;
 }

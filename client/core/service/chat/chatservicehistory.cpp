@@ -24,6 +24,7 @@ std::shared_ptr<TextChatData> ChatService::MessageFromStored(const StoredMessage
     message->_recalled_text = row.recalled_text;
     message->_resource_name = row.resource_name;
     message->_resource_md5 = row.resource_md5;
+    message->_resource_ready = row.resource_ready;
     message->_file_name = row.file_name;
     message->_file_size = row.file_size;
     message->_thumb_name = row.thumb_name;
@@ -61,8 +62,13 @@ std::shared_ptr<TextChatData> ChatService::MessageFromStored(const StoredMessage
         message->_msg_content.clear(); //元数据不是正文，不能画进气泡
     }
 
-    hydrateLocal(message);
-    Q_UNUSED(selfUid)
+    if (!row.resource_ready && row.sender_id != selfUid) {
+        message->_transfer_state = ResourceTransferState::WaitingUpload;
+    } else {
+        hydrateLocal(message);
+        if (!row.resource_ready)
+            message->_transfer_state = ResourceTransferState::Failed;
+    }
     return message;
 }
 

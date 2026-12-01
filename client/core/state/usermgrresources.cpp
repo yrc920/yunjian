@@ -116,10 +116,10 @@ void UserMgr::CleanPendingImages()
 
 void UserMgr::AddUploadFile(std::shared_ptr<UploadFileInfo> info)
 {
-    if (!info || info->_md5.isEmpty())
+    if (!info || info->_upload_key.isEmpty())
         return;
     std::lock_guard<std::recursive_mutex> lock(_mtx);
-    _uploads[info->_md5] = std::move(info); //回包按md5查，重复上传覆盖旧状态
+    _uploads[info->_upload_key] = std::move(info); //回包按md5查，重复上传覆盖旧状态
 }
 
 std::shared_ptr<UploadFileInfo> UserMgr::GetUploadFile(const QString &md5)
@@ -214,9 +214,9 @@ void UserMgr::ForgetActiveResources()
 
 //资源上传是异步的：网络线程按资源名回推进度，同一资源可能被多条消息引用，
 //所以遍历所有会话一次性更新，再按会话逐个通知模型
-void UserMgr::UpdateResourceUploadProgress(const QString &resource_name, qint64 trans, qint64 total)
+void UserMgr::UpdateResourceUploadProgress(const QString &uniqueId, qint64 trans, qint64 total)
 {
-    if (resource_name.isEmpty())
+    if (uniqueId.isEmpty())
         return;
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     auto update = [&](const std::shared_ptr<ChatThreadData> &thread, int peer) {
@@ -224,7 +224,7 @@ void UserMgr::UpdateResourceUploadProgress(const QString &resource_name, qint64 
             return;
         bool changed = false;
         for (const auto &message : thread->_chat_msgs) {
-            if (!message || message->_resource_name != resource_name)
+            if (!message || message->_msg_id != uniqueId)
                 continue;
             //只推进还在发送中的消息；同内容的旧消息已经完成，不能被这次上传重新改成发送中
             if (message->_status != ChatMessageStatus::Sending)
@@ -244,9 +244,9 @@ void UserMgr::UpdateResourceUploadProgress(const QString &resource_name, qint64 
         if (group) update(group->_chat_thread, 0);
 }
 
-void UserMgr::FinishResourceUpload(const QString &resource_name)
+void UserMgr::FinishResourceUpload(const QString &uniqueId)
 {
-    if (resource_name.isEmpty())
+    if (uniqueId.isEmpty())
         return;
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     auto update = [&](const std::shared_ptr<ChatThreadData> &thread, int peer) {
@@ -254,12 +254,13 @@ void UserMgr::FinishResourceUpload(const QString &resource_name)
             return;
         bool changed = false;
         for (const auto &message : thread->_chat_msgs) {
-            if (!message || message->_resource_name != resource_name
+            if (!message || message->_msg_id != uniqueId
                 || message->_status != ChatMessageStatus::Sending)
                 continue;
             message->_transferProgress = 100;
             message->_transfer_state = ResourceTransferState::Done;
             message->_status = ChatMessageStatus::Sent;
+            message->_resource_ready = true;
             changed = true;
         }
         if (changed)
@@ -271,9 +272,9 @@ void UserMgr::FinishResourceUpload(const QString &resource_name)
         if (group) update(group->_chat_thread, 0);
 }
 
-void UserMgr::FailResourceUpload(const QString &resource_name)
+void UserMgr::FailResourceUpload(const QString &uniqueId)
 {
-    if (resource_name.isEmpty())
+    if (uniqueId.isEmpty())
         return;
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     auto update = [&](const std::shared_ptr<ChatThreadData> &thread, int peer) {
@@ -281,7 +282,7 @@ void UserMgr::FailResourceUpload(const QString &resource_name)
             return;
         bool changed = false;
         for (const auto &message : thread->_chat_msgs) {
-            if (!message || message->_resource_name != resource_name
+            if (!message || message->_msg_id != uniqueId
                 || message->_status != ChatMessageStatus::Sending)
                 continue;
             message->_transferProgress = -1;
@@ -298,11 +299,11 @@ void UserMgr::FailResourceUpload(const QString &resource_name)
         if (group) update(group->_chat_thread, 0);
 }
 
-std::shared_ptr<UploadFileInfo> UserMgr::GetUploadFileByName(const QString &name) const
+std::shared_ptr<UploadFileInfo> UserMgr::GetUploadFileByMessage(const QString &uniqueId) const
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     for (auto it = _uploads.cbegin(); it != _uploads.cend(); ++it) {
-        if (it.value() && it.value()->_name == name)
+        if (it.value() && it.value()->_unique_id == uniqueId)
             return it.value();
     }
     return {};
@@ -323,6 +324,8 @@ void UserMgr::UpsertResourceMessage(const ConversationRef &conv,
     for (auto &existing : thread->_chat_msgs) {
         if (!existing || existing->_msg_id != message->_msg_id)
             continue;
+        if (existing->_recalled)
+            return;
         if (message->_message_id > 0)
             existing->_message_id = message->_message_id;
         if (message->_thread_id > 0)
@@ -330,6 +333,7 @@ void UserMgr::UpsertResourceMessage(const ConversationRef &conv,
         existing->_msg_type = message->_msg_type;
         existing->_resource_name = message->_resource_name;
         existing->_resource_md5 = message->_resource_md5;
+        existing->_resource_ready = true;
         existing->_file_name = message->_file_name;
         existing->_file_size = message->_file_size;
         existing->_thumb_name = message->_thumb_name;
@@ -345,8 +349,7 @@ void UserMgr::UpsertResourceMessage(const ConversationRef &conv,
             existing->_transfer_state = message->_transfer_state;
             existing->_transferProgress = message->_transferProgress;
         }
-        thread->AppendMsgs({existing}); //拿到服务端 ID 后重新排序
-        emit ConversationChanged(thread->_thread_id, conv._peer_uid);
+        AppendChatMsgs(conv, {existing});
         return;
     }
     AppendChatMsgs(conv, {message});

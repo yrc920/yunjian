@@ -1,5 +1,6 @@
 #include "log.h"
 #include "filetcpmgr.h"
+#include "protocol/WireLimits.h"
 
 #include <QAbstractSocket>
 #include <QDataStream>
@@ -16,8 +17,8 @@
 
 namespace {
 constexpr int FileHeadLen = 6; //2字节消息ID + 4字节包体长度
-constexpr int MaxFileLen = 64 * 1024; //与ResourceServer的MAX_FILE_LEN一致，两端切片必须同尺寸
-constexpr int MaxFileFrame = 128 * 1024; //与ResourceServer的MAX_MESSAGE_LEN一致（64KB 数据 + 帧头）
+constexpr int MaxFileLen = wire::fileChunkBytes;
+constexpr int MaxFileFrame = wire::fileFrameBytes;
 constexpr int MaxCwnd = 8; //拥塞窗口：聊天图片最多8片在途，头像固定1片
 constexpr int ResourceFileNotExists = server_error::FileNotExists; //服务器没有这次上传的进度，需要从第一片重来
 
@@ -293,13 +294,14 @@ void FileTcpMgr::sendWindow(const QString &md5)
         info->_max_seq = static_cast<int>((info->_total_size + MaxFileLen - 1) / MaxFileLen);
 
     //头像要精确显示进度、支持暂停，保持逐片确认；聊天图片等通用资源用拥塞窗口
-    const int cwnd = info->_req_id == ID_UPLOAD_HEAD_ICON_REQ ? 1 : MaxCwnd;
+    const int cwnd = info->_req_id == ID_UPLOAD_HEAD_ICON_REQ || info->_confirmed_seq == 0
+        ? 1 : MaxCwnd;
 
     QFile file(info->_path);
     if (!file.open(QIODevice::ReadOnly)) {
         qCWarning(lcNet) << "[file-tcp] open upload file failed:" << info->_path;
         UserMgr::GetInstance()->RemoveUploadFile(md5);
-        emit sig_upload_failed(info->_name, 1); //文件被删或权限变化，按失败收尾
+        emit sig_upload_failed(info->_name, info->_unique_id, 1); //文件被删或权限变化，按失败收尾
         return;
     }
 
@@ -329,7 +331,8 @@ void FileTcpMgr::sendWindow(const QString &md5)
         QJsonObject frame;
         frame["uid"] = info->_uid; //上传者，服务器据此建<uid>目录
         frame["token"] = UserMgr::GetInstance()->GetToken(); //首片校验，后续按连接身份
-        frame["md5"] = info->_md5; //续传键
+        frame["md5"] = info->_upload_key; //续传键
+        frame["digest"] = info->_md5;
         frame["name"] = info->_name; //资源名
         frame["seq"] = seq;
         frame["trans_size"] = static_cast<double>(trans_size); //JSON用double传大整数
@@ -354,7 +357,7 @@ void FileTcpMgr::sendWindow(const QString &md5)
 
     if (failed) {
         UserMgr::GetInstance()->RemoveUploadFile(md5);
-        emit sig_upload_failed(info->_name, 1); //本地文件读不出来，整次上传结束
+        emit sig_upload_failed(info->_name, info->_unique_id, 1); //本地文件读不出来，整次上传结束
     }
 }
 
@@ -420,7 +423,7 @@ void FileTcpMgr::initHandlers()
         QJsonObject object;
         QByteArray payload;
         if (!splitFrame(data, object, payload)) {
-            emit sig_upload_failed(QString(), 1);
+            emit sig_upload_failed(QString(), {}, 1);
             return;
         }
 
@@ -432,11 +435,17 @@ void FileTcpMgr::initHandlers()
         //服务器拒绝时不要继续发下一片，交给 FileService 结束本次上传并提示
         if (error != 0) {
             UserMgr::GetInstance()->RemoveUploadFile(md5); //失败后清记录，重发同一内容能从头开始
-            emit sig_upload_failed(name, error);
+            emit sig_upload_failed(name, info ? info->_unique_id : QString(), error);
             return;
         }
         if (!info)
             return;
+
+        if (object.value("complete").toBool()) {
+            UserMgr::GetInstance()->RemoveUploadFile(md5);
+            emit sig_upload_finished(name, info->_unique_id);
+            return;
+        }
 
         //窗口确认：把 seq 从在途集合移到已确认集合，连续段向前推进
         const int seq = object.value("seq").toInt(info->_seq);
@@ -454,13 +463,13 @@ void FileTcpMgr::initHandlers()
         //进度只按连续确认的分片计算，乱序回包不会让进度条来回跳
         info->_trans_size = qMin<qint64>(
             static_cast<qint64>(info->_confirmed_seq) * MaxFileLen, info->_total_size);
-        emit sig_upload_progress(name, info->_trans_size, info->_total_size);
+        emit sig_upload_progress(name, info->_unique_id, info->_trans_size, info->_total_size);
 
         if ((info->_max_seq > 0 && info->_confirmed_seq >= info->_max_seq)
             || info->_trans_size >= info->_total_size) {
             info->_trans_size = info->_total_size;
             UserMgr::GetInstance()->RemoveUploadFile(md5);
-            emit sig_upload_finished(name, md5);
+            emit sig_upload_finished(name, info->_unique_id);
             return;
         }
 
@@ -478,7 +487,7 @@ void FileTcpMgr::initHandlers()
         QJsonObject object;
         QByteArray payload;
         if (!splitFrame(data, object, payload)) {
-            emit sig_upload_failed(QString(), 1);
+            emit sig_upload_failed(QString(), {}, 1);
             return;
         }
 
@@ -495,7 +504,7 @@ void FileTcpMgr::initHandlers()
             info->_confirmed_seq = 0;
         }
         else if (error != 0) {
-            emit sig_upload_failed(info->_name, error);
+            emit sig_upload_failed(info->_name, info->_unique_id, error);
             return;
         }
         else {
@@ -511,11 +520,11 @@ void FileTcpMgr::initHandlers()
         info->_flighting.clear();
         info->_acked.clear();
 
-        emit sig_upload_progress(info->_name, info->_trans_size, info->_total_size);
+        emit sig_upload_progress(info->_name, info->_unique_id, info->_trans_size, info->_total_size);
 
         if (info->_trans_size >= info->_total_size) {
             UserMgr::GetInstance()->RemoveUploadFile(md5);
-            emit sig_upload_finished(info->_name, md5);
+            emit sig_upload_finished(info->_name, info->_unique_id);
             return;
         }
         if (info->_req_id == ID_UPLOAD_HEAD_ICON_REQ && UserMgr::GetInstance()->UploadPaused())
