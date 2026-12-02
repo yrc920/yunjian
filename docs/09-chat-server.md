@@ -1,266 +1,105 @@
-# 09 · ChatServer
+# 09 · ChatServer · 长连接、好友与消息
 
-ChatServer 是系统的消息面：维护客户端长连接、处理好友与群聊、把消息写入 MySQL 并投递给在线用户。同一份可执行文件按配置启动多个实例。
+每个聊天实例同时监听客户端 TCP 和内部 gRPC。客户端用长连接交换聊天指令和事件，实例之间用 gRPC 转交发给异机在线用户的事件。新连接的位置由 StatusServer 管理，已提交的会话和消息由 MySQL 保存。
 
-## 9.1 模块
+[协议编号与字段](03-protocol.md) · [数据模型](04-data-model.md) · [实例配置一](../server/services/ChatServer/config/ChatServer.ini.example) · [实例配置二](../server/services/ChatServer/config/ChatServer2.ini.example)
 
-| 模块 | 职责 |
+## 源码分工
+
+| 路径 | 职责 |
 | --- | --- |
-| `transport/CServer` | 监听、接受连接、心跳扫描、租约续期定时器、实例注册 |
-| `transport/CSession` | 单连接状态：读写、帧编解码、发送队列、令牌桶 |
-| `logic/LogicSystem` | 消息分发、4 个逻辑分片、投递线程、业务 handler |
-| `logic/LogicSystemSession` | 登录、登出、心跳、快照 |
-| `logic/LogicSystemFriend` | 搜索、申请、同意、资料、备注、删除 |
-| `logic/LogicSystemChat` | 单聊消息、历史、已读、撤回 |
-| `logic/LogicSystemGroup` | 群资料、成员、设置、广播 |
-| `storage/` | 用户、好友、消息、群聊的 SQL |
-| `session/UserMgr` | `uid → session` 映射 |
-| `session/SessionRouter` | 在线位置缓存，未命中回源 StatusServer |
-| `rpc/ChatServiceImpl` | gRPC 服务端：跨实例通知、踢人 |
-| `rpc/ChatGrpcClient` | 调用对端实例 |
-| `storage/ArchiveJanitor` | 过期消息搬到归档表 |
+| [main.cpp](../server/services/ChatServer/main.cpp) · [transport/](../server/services/ChatServer/transport/) | 启动 TCP、gRPC、归档和连接周期任务，管理包头、连接、心跳、队列与退出 |
+| [protocol/](../server/services/ChatServer/protocol/) | 校验请求字段、区分请求与推送编号、维护帧边界 |
+| [logic/](../server/services/ChatServer/logic/) | 用 `LogicSystem` 注册请求处理，再按连接、好友、聊天和群划分业务 |
+| [session/](../server/services/ChatServer/session/) | 本机在线映射、其他实例的位置缓存及回源 |
+| [storage/](../server/services/ChatServer/storage/) | 会话、好友、群、消息、资料缓存与归档 |
+| [rpc/](../server/services/ChatServer/rpc/) | 事件的跨实例收发、踢线、资源就绪通知、状态服务客户端 |
 
-## 9.2 启动
+## 连接、分发和并行
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant M as main
-    participant DB as MySQL
-    participant T as TCP 8090
-    participant G as gRPC 50055
-    participant S as StatusServer
+1. `CSession` 读取 4 字节聊天帧头和正文，检查消息号与长度，再交给逻辑分发。
+2. `LogicSystem` 按连接的 `session_id` 哈希分到 4 个逻辑队列。同一连接的处理顺序由一个队列保持，不同连接可以并行。会话或群的并发写入最终由数据库事务约束。
+3. 登录之前只接受登录指令。登录用 UID 和令牌向 StatusServer 申请租约，成功后写入本地 `UserMgr`。普通请求校验 JSON，操作者来自绑定连接或与绑定 UID 核对。
+4. 连接写请求由自身的发送队列串行。逻辑队列积压时回业务忙码，实时投递另有独立线程和有界队列，避免慢 RPC 长时间占住请求工作线程。
+5. 进程周期清理连接，并成批向 StatusServer 上报负载和续租。被新世代接管的连接会关闭，主动登出还会撤销令牌。 [连接生命周期](08-status-server.md#令牌租约与世代)
 
-    M->>M: Log::Init、读 config.ini
-    M->>DB: 初始化连接池（失败立即暴露）
-    M->>T: 监听客户端端口（可选 TLS）
-    M->>G: 启动实例间 gRPC
-    M->>S: RegisterInstance(name, host, rpc, capacity)
-    M->>M: 启动心跳/续租定时器、归档线程
-```
+## 消息如何写入与送达
 
-注册必须放在 gRPC 开始监听之后，否则状态服务可能把登录分配过来，而踢人或转发还连不上端口。
+![文本和附件分别经过的保存、传输与推送步骤](assets/message-flow.png)
 
-## 9.3 连接状态机
+### 文本、转发和读状态
 
-```mermaid
-stateDiagram-v2
-    [*] --> Connected: accept
-    Connected --> Authenticated: 2001 校验 token + Allocate
-    Authenticated --> Authenticated: 心跳 / 业务消息
-    Authenticated --> Closed: 2005 登出
-    Authenticated --> Closed: 2007 被顶号
-    Authenticated --> Closed: 心跳超时 / 读错误
-    Connected --> Closed: 帧非法 / 超时
-    Closed --> [*]
-```
-
-| 参数 | 值 |
+| 步骤 | 约束与结果 |
 | --- | --- |
-| 心跳阈值 | 20 秒无消息 |
-| 扫描周期 | 30 秒（实际回收上限约 50 秒） |
-| 单连接令牌桶 | 20 条/秒、突发 50，仅消息写入 |
-| 发送队列上限 | 1000 条，超限断开 |
-| 单帧上限 | 8 KB |
+| 确认目标 | 单聊需要双方好友关系可用，群聊以当前会话和成员身份为准 |
+| 保存正文 | `text_array` 每条含客户端消息标识。数据库按会话、发送者和客户端标识去重，返回服务器消息号 |
+| 回执 | 内容提交后由 `4008` 回应。消息级状态随各项返回，遇到错误时保留可重试的客户端标识 |
+| 在线投递 | 同实例查 `UserMgr`，异实例查 `SessionRouter` 并调用 `ChatService`。单聊发现缓存路由失效时可失效缓存并回源 |
+| 群事件 | 批量查询在线位置，按实例聚合成员，再投给各实例实际在线的连接 |
+| 离线恢复 | 会话和消息保存在 MySQL，接收侧通过历史和变更同步恢复。实时队列饱和时可能丢弃一次推送 |
 
-### 读
+普通文本和合并转发共用文本发送指令。合并转发的内容是快照，展示数据随消息保存。群系统消息使用独立的消息类型，在群操作中产生并通过同一历史链路同步。
 
-```mermaid
-flowchart LR
-    A["读 4 字节头"] --> B{"id ≤ 7000<br/>len ≤ 8KB"}
-    B -->|"否"| X["关闭连接"]
-    B -->|"是"| C["按 len 分配 RecvNode"]
-    C --> D["读满 body"]
-    D --> E["投递到逻辑分片"]
-```
+### 资源消息
 
-- 头部直接读进 `RecvNode`，不再经过会话级缓冲，减少一次拷贝。
-- 长度用无符号读取，避免高位为 1 时绕过上限。
+图片、视频和文件先调用聊天指令登记。消息初始为未就绪，回应中的 `message_id` 将后续上传与该记录关联。完成传输后，ResourceServer 尝试通过 gRPC 通知 ChatServer 写入或广播就绪状态，必要时直接更新数据库。资源就绪会推进消息变更序号。 [资源服务](11-resource-server.md)
 
-### 写
+### 已读和撤回
 
-- 同一 socket 同时只有一个 `async_write`，其余进入 `_send_que`。
-- 响应超过 65531 字节时回一个最小错误包（`1106`），不关闭连接。
-- 队列积压超过上限才断开，避免慢客户端拖垮进程。
+- **已读**推进 `conversation_member.last_read_message_id`。游标以会话内可达的消息为准，只向前移动。单聊成功推进后将对端读到的位置实时推送给发送侧。
+- **撤回**由服务端校验发送者与 120 秒窗口，修改消息状态，推进变更序号并通知相关在线用户。附件下载在资源端再次按消息状态检查。
+- **历史**通过 `4005` 分页拉取在线表。默认按 `message_id`，请求 `changes: true` 时按 `change_seq`。客户端可把历史、新推送和状态变化归并到同一消息记录。
 
-## 9.4 逻辑分片与投递
+## 联系人与群权限
 
-```mermaid
-flowchart TB
-    IO["IO 线程池<br/>收到完整帧"] --> H{"按 session_id 哈希"}
-    H --> Q1["分片 0"]
-    H --> Q2["分片 1"]
-    H --> Q3["分片 2"]
-    H --> Q4["分片 3"]
-    Q1 --> Biz["handler：校验 → 落库 → 组装通知"]
-    Q2 --> Biz
-    Q3 --> Biz
-    Q4 --> Biz
-    Biz --> DQ["投递队列<br/>RPC 截止 800ms"]
-    DQ --> Local["本实例直投"]
-    DQ --> Remote["跨实例 gRPC"]
-```
+### 好友关系
 
-- 同一连接的消息固定在同一个分片，天然有序。
-- 不同连接并行，慢查询只影响落到该分片的会话。
-- 投递独立成线程：跨实例 RPC 再慢也不会阻塞业务处理。
-- 逻辑队列上限 10000；投递队列上限 5000，满时**丢弃实时投递**（消息已落库，接收方下次登录可见）。
-- `QueueDepth()` 暴露两个队列深度，供运维观察积压。
+好友关系保存为两个有方向的记录。通过好友申请时更新申请状态并建立双方关系。删除好友只删除操作者这侧的数据，发送单聊消息时仍校验双方关系。备注和标签只对本人可见。搜索和资料读取还区分活动账号和已注销账号，历史消息不会因此丢失。
 
-## 9.5 登录与登出
+### 群操作
 
-**2001 → 2002**
-
-1. 校验 `uid` 与 `token`（Redis `utoken_<uid>`）；令牌缺失与不匹配统一回 `1010`。
-2. 续期令牌（7 天滑动），失败不影响本次登录。
-3. 读取本人资料、好友、申请、会话首屏（50 条）。
-4. 申请租约：`AllocateSession` 返回 `epoch`；失败时回包**只带错误码**，不下发快照。
-5. 绑定 `UserMgr` 与连接，设置 epoch，返回 2002。
-
-> 快照在租约之前读取：新设备登录失败时不能把旧设备踢掉。代价是被限流时多做了几次查询。
-
-**2005 登出**：释放租约（带 `sid + epoch`）→ 删除令牌 → 回 2006 → 关闭连接。
-
-**2007 被踢**：`reason=1` 顶号、2 过期、3 服务端下线；客户端收到后不再重连。
-
-## 9.6 单聊消息
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant A as 发送方
-    participant L as 逻辑线程
-    participant DB as MySQL
-    participant R as SessionRouter
-    participant B as 接收方
-
-    A->>L: 4007
-    L->>L: 登录态、令牌桶、字段校验
-    L->>DB: 批量 INSERT + 取回 id/时间
-    L->>DB: 事务外推进 conversation
-    L-->>A: 4008
-    L->>R: Lookup(touid)
-    alt 本实例
-        L->>B: 4009
-    else 其他实例
-        L->>B: gRPC → 对端实例 → 4009
-    else 离线/失效
-        L->>R: Invalidate + 回源一次
-    end
-```
-
-写入细节：
-
-- 幂等键 `(thread_id, sender_id, client_msg_id)`：重发只保留一条，回执仍返回原 `message_id`。
-- 一次 `INSERT` 写完整批，再按客户端 msgid 一次取回 id 与时间，避免逐条往返。
-- `conversation.last_message_id` 在事务外更新，条件 `last_message_id < ?`，只前进不回退。
-
-错误语义：
-
-| 情况 | 返回 |
+| 操作 | 服务端权限 |
 | --- | --- |
-| 非好友（任一方删除） | `1014` |
-| 群不存在 / 已解散 / 不在群 | `1002 + group_invalid` |
-| 刷屏超限 | `1105` |
-| 正文超长 | 客户端已按 7000 字节拆帧 |
+| 创建群 | 建立会话与群主成员记录，可邀请好友加入，支持先创建只有自己的群 |
+| 修改群名、公告、群头像 | 群主或管理员 |
+| 修改本群昵称和免打扰 | 当前成员改自己的成员设置 |
+| 邀请好友 | 当前成员发起，校验受邀者关系、已有成员和 200 人上限 |
+| 移除成员 | 群主可移除其他成员，管理员只能移除普通成员 |
+| 设置或撤销管理员、转让、解散 | 群主。转让给现有成员，原群主转为普通成员 |
+| 退出群 | 普通成员或管理员。群主先转让或解散 |
 
-## 9.7 好友
+群状态和成员权限由 DAO 在读写时检查。广播用于让界面实时反映变化，后续查询和附件下载仍以持久数据为准。 [群操作实现](../server/services/ChatServer/storage/GroupDao.cpp)
 
-```mermaid
-flowchart LR
-    S["3001 搜索"] --> A["3003 申请"]
-    A --> N["3005 通知对方"]
-    N --> T["3006 同意"]
-    T --> F["双向 friend + 单聊会话 + 两条欢迎消息"]
-    T --> P["3008 通知申请方"]
-    F --> D["3009 删除（只删自己一侧）"]
-```
+## 会话同步与归档
 
-| 规则 | 说明 |
+| 数据 | 请求入口 | 作用 |
+| --- | --- | --- |
+| 会话列表 | `4003 / 4004` | 用最近活动时间与会话 ID 分页，返回预览、未读、提及和对端读位置 |
+| 历史分页 | `4005 / 4006` | 按会话游标分批同步正文和消息状态 |
+| 会话变化摘要 | 心跳请求带 `sync_after` | 分批返回最新消息号、变更序号、单聊已读及注销对端 |
+| 服务端归档 | `ArchiveJanitor` | 默认 365 天后分批搬移，保留服务端所需的历史记录 |
+
+归档批次在事务中选取、插入和清理在线记录。在线历史也有独立的 365 天读取条件。维护归档规则时同时核对两端的历史窗口和资源授权查询。 [归档与数据模型](04-data-model.md#在线历史与归档)
+
+## 调试入口
+
+| 现象 | 优先查找 |
 | --- | --- |
-| 搜索 | 纯数字按 uid，否则按用户名；不返回邮箱 |
-| `relation` | 0 非好友、1 好友、2 我已申请、3 对方申请我、4 单向关系（一方已删除）、-1 自己 |
-| 申请幂等 | 已是好友时按成功处理，不重复通知 |
-| 同意 | 建双向关系；复用或创建 `dm_key` 会话；写两条欢迎消息 |
-| 删除 | 只删自己一行；不通知对方，不删历史 |
-| 备注 / 标签 | 只改自己方向的行 |
+| 登录网关成功，聊天登录失败 | ChatServer 收到 `2001` 后的令牌校验、实例登记和租约结果 |
+| 发送端有回执，接收端暂时看不到 | 消息是否已落库，本地或异机在线位置，投递队列和跨实例 gRPC |
+| 列表有会话，历史缺少附件 | 是否收到资源就绪通知，`upload_state` 和 `change_seq`，客户端是否继续翻页 |
+| 未读徽标和对端已读不一致 | 本人读位置、对端 `peer_read_message_id`、`4018` 推送，以及重连同步 |
 
-## 9.8 群聊
+## 服务间事件如何接入
 
-| 限制 | 值 |
-| --- | --- |
-| 单群成员 | 200 |
-| 一次建群邀请 | 50 |
-| 群名 | 1–30 字符 |
-| 群公告 | 200 字符 |
-| 群昵称 | 16 字符 |
-| 群头像 | `<32 位 md5>.png` |
+| gRPC | 用途 | 目标连接的客户端推送 |
+| --- | --- | --- |
+| `NotifyAddFriend`、`NotifyAuthFriend` | 把好友申请或处理结果交给对端实例 | `3005`、`3008` |
+| `NotifyTextChatMsg` | 交付已提交的文本或合并转发 | `4009` |
+| `NotifyImageUploaded` | 附件确认就绪，按消息类型投递 | `4012` 或 `4015` |
+| `NotifyChatEvent` | 按事件类型转交读位置或撤回 | `4018` 或 `4021` |
+| `NotifyGroupEvent` | 按接收者列表转发群变化 | 群资料变化 `5009`，也可转发该群的聊天事件 |
+| `BroadcastProfile`、`NotifyProfileChanged` | 本机发起或跨实例传播账号资料变化 | `3015` |
+| `KickSession` | 核对目标连接和世代后关闭被撤销或接管的会话 | `2007` |
 
-权限矩阵：
-
-| 操作 | 成员 | 管理员 | 群主 |
-| --- | --- | --- | --- |
-| 改群名 / 公告 / 头像 | — | ✓ | ✓ |
-| 邀请成员 | — | ✓ | ✓ |
-| 移除普通成员 | — | ✓ | ✓ |
-| 移除管理员 | — | — | ✓ |
-| 设 / 撤管理员 | — | — | ✓ |
-| 退群 | ✓ | ✓ | 需先解散 |
-| 解散 | — | — | ✓ |
-
-群事件通过 5009 推送：
-
-```mermaid
-flowchart LR
-    E["群资料 / 成员变化"] --> M["取全部成员"]
-    M --> B["BatchLookupRoute"]
-    B --> L["本实例直投"]
-    B --> G["按实例聚合，每实例一次 gRPC"]
-```
-
-改群名、公告、头像、成员变化都会写一条 `msg_type=4` 的群系统消息，计入会话排序。
-
-## 9.9 已读与撤回
-
-**已读**：客户端上报 `{thread_id, message_id}`。服务端确认消息属于该会话后推进 `conversation_member.last_read_message_id`。单聊向对方推 4018，并在会话快照中携带 `peer_read_message_id` 供重连修正缓存。群聊只更新自己的未读和 `at_me`。
-
-**撤回**：2 分钟内、必须是发送者。成功后：
-
-1. `chat_message.state=1`，`content` 清空；
-2. 发送方回执 4020；
-3. 对方推 4021，气泡替换为"撤回了一条消息"；
-4. 已下载到本机的文件不删除（见 [16 限制](16-limitations.md)）。
-
-## 9.10 归档
-
-`ArchiveJanitor` 每个实例都会运行，按 `created_at` 找过期消息：
-
-```mermaid
-flowchart LR
-    A["每 24h 唤醒"] --> B["取 2000 条过期消息"]
-    B --> C["INSERT IGNORE 到 archive"]
-    C --> D["DELETE 主表"]
-    D --> E{"还有?"}
-    E -->|"是"| B
-    E -->|"否"| F["休眠"]
-```
-
-`INSERT IGNORE` + 主键保证重复执行安全；两个实例同时跑也不会重复写入。默认保留 365 天，可在 `[Archive]` 调整或关闭。
-
-## 9.11 并发与故障
-
-| 场景 | 行为 |
-| --- | --- |
-| 两个连接同时登录同一 uid | 租约串行分配，epoch 高的胜出，低的收到 2007 |
-| 旧连接清理晚于新登录 | 释放要求 `sid + epoch` 同时匹配，删不掉新会话 |
-| 路由缓存过期 | 投递失败 → 失效缓存 → 回源重试一次 |
-| 对端实例不可达 | RPC 800 ms 截止；消息已落库，接收方登录后可见 |
-| MySQL 超时 | 连接标记污染后丢弃；返回 `1002` |
-| 逻辑队列积压 | 观察 `[stats] logic_queue`；持续增长说明处理能力不足 |
-
-## 9.12 扩展点
-
-- **加实例**：新增 ini + 白名单 + 对端配置，无需改代码。
-- **改投递策略**：`PostDeliveryTask` 与 `BroadcastGroupEvent` 是唯一出口。
-- **加消息类型**：`ChatContentItem.msg_type` → DAO 写入 → `BuildMessageItem` → 客户端渲染。
-- **换存储**：DAO 层按用户/好友/消息/群聊拆分，替换实现不影响业务 handler。
+修改群事件时，应检查正文里的群会话编号、变动成员、目标实例和客户端消息编号是否足以更新对应状态。 gRPC 接口负责把事件交给选中的聊天实例，TCP 客户端仍按自己的协议编号解码。 [RPC 实现](../server/services/ChatServer/rpc/ChatServiceImpl.cpp) · [协议参考](03-protocol.md)

@@ -1,206 +1,81 @@
-# 06 · 客户端
+# 06 · 客户端开发
 
-## 6.1 技术概览
+桌面端由 Qt Quick 页面和 C++ 业务库组成。[应用入口](../client/main.cpp) 初始化配置、日志和 QML 引擎。`yunjian_core` 编译业务和网络代码，桌面可执行目标 `yunjian` 再加入 QML、交互桥接和桌面能力。
 
-| 项 | 选择 |
+| 要改的内容 | 先看哪里 |
 | --- | --- |
-| 语言 / 框架 | C++17 + Qt 6.5（Core / Gui / Widgets / Network / Quick / QuickControls2） |
-| UI | 纯 QML / Qt Quick；`QApplication` 与 `QSystemTrayIcon` 只作托盘与系统通知 |
-| 平台 | Windows（MinGW 11.2）、macOS（AppleClang）；Linux 不发布 |
-| 本地存储 | SQLite（WAL），schema v4 |
-| 日志 | Qt 日志类别 + 文件轮转，8 MiB × 4 |
-| 版本 | 1.2.0 |
+| 登录、注册和密码重置 | [`qml/auth/`](../client/qml/auth/)、[`bridge/auth/`](../client/bridge/auth/)、[`authservice.cpp`](../client/core/service/authservice.cpp) |
+| 窗口导航、窄窗口搜索 | [`qml/app/`](../client/qml/app/)，重点看 `ChatWindow.qml`、`WorkspaceNavigation.qml` 和 `WorkspaceLookup.qml` |
+| 会话列表、输入区、消息时间线 | [`qml/chat/`](../client/qml/chat/)、[`bridge/chat/`](../client/bridge/chat/) 与 [`bridge/models/`](../client/bridge/models/) |
+| 联系人、新朋友、群资料 | [`qml/contacts/`](../client/qml/contacts/)、[`friendservice.cpp`](../client/core/service/friendservice.cpp) 和 [`groupservice.cpp`](../client/core/service/groupservice.cpp) |
+| 主题、间距和通用交互 | [`Theme.qml`](../client/qml/theme/Theme.qml) 与 [`qml/components/`](../client/qml/components/) |
+| 连接、状态和本地数据 | [`network/`](../client/network/)、[`core/state/`](../client/core/state/) 与 [`core/store/`](../client/core/store/) |
 
-## 6.2 分层
+## 页面如何拿到数据
 
-```mermaid
-flowchart TB
-    UI["qml/ 页面与组件"] --> Bridge["bridge/ 页面桥与列表模型"]
-    Bridge --> Service["core/service 业务服务"]
-    Service --> Network["network/ HTTP · TCP · 资源 TCP"]
-    Service --> Store["core/store SQLite"]
-    Service --> Mgr["UserMgr 内存数据源"]
+以发送消息为例，输入区把动作交给桥接层，聊天服务管理待确认状态，网络层编码并发送请求。回执和推送交给业务服务更新状态，通过列表模型传给 QML。对应的发送、历史和文件处理入口分别在 [`chatsend.cpp`](../client/core/service/chatsend.cpp)、[`chathistory.cpp`](../client/core/service/chathistory.cpp)、[`chattransfer.cpp`](../client/core/service/chattransfer.cpp)。
 
-    Network -->|"HTTP"| Gate["GateServer"]
-    Network -->|"TCP"| Chat["ChatServer"]
-    Network -->|"TCP"| Res["ResourceServer"]
-```
+### 时间线、搜索与未读
 
-规则：
+- [`ChatTimeline.qml`](../client/qml/chat/ChatTimeline.qml) 和 [`MessageListView.qml`](../client/qml/chat/MessageListView.qml) 负责定位、回到底部和向上加载时的滚动锚点。实时消息在底部附近可以跟随，正在翻阅较早消息时保留当前位置。
+- [`MessageSearchPanel.qml`](../client/qml/chat/MessageSearchPanel.qml) 从客户端可用的历史中检索。选择结果后，聊天页定位到对应消息。普通翻页和搜索定位都需要保留列表的锚点与选中会话。
+- 会话列表的未读数和时间线上的未读分界各有用途。前者表示还有多少未读消息，后者帮助用户找到本次进入时的起点。已读上报由会话服务发送，发送方根据服务端的单聊游标更新已读展示。
+- 输入草稿与会话绑定。会话行可以显示草稿和预览，恢复会话时重新填入输入区。修改预览时，也要检查切换会话、清空输入和发送后的状态。
 
-- **单向依赖**：`qml → bridge → core/service → network`，网络层不解释业务。
-- **唯一数据源**：`UserMgr` 持有用户、好友、群、会话与消息窗口；所有写入走 `AppendChatMsgs` / `RemoveChatMsgs`。
-- **模型只读**：QML 通过 `ConversationModel`、`MessageModel`、`FriendListModel` 等只读模型渲染，命令通过 bridge 的 `Q_INVOKABLE` 发起。
+### 自动登录与缓存
 
-| 目录 | 职责 |
-| --- | --- |
-| `main.cpp` | 配置加载、网络线程、QML 入口与退出顺序 |
-| `network/types.h` | 连接配置、服务地址、HTTP 认证编号和 Qt 跨线程类型 |
-| `core/log.*` | 日志初始化、类别与轮转 |
-| `core/state/{userdata,chatdata,groupdata}.h` | 用户与好友、消息与会话、群聊数据 |
-| `network/transferdata.h` | 文件上传与下载的进度状态 |
-| `../server/common/protocol/` | 前后端共用的消息编号、帧限制、消息类型和业务错误码 |
-| `core/state/userdata.*` | 数据结构：用户、好友、群、会话、消息 |
-| `core/state/usermgr*.cpp` | 唯一数据源、本地缓存编排、未读与 @ 状态 |
-| `core/service/*` | 认证、会话、聊天、好友、群、资料、文件、自动登录 |
-| `core/store/localstore*.cpp` | SQLite 建表、迁移、读写 |
-| `network/httpmgr.*` | HTTP 短连接 |
-| `network/tcpmgr.*` | 聊天长连接与消息分发 |
-| `network/filetcpmgr.*` | 资源通道分片与进度 |
-| `bridge/*` | 页面桥、列表模型、文本解析、头像裁剪、托盘、窗口装饰 |
-| `qml/*` | 页面、组件、主题令牌 |
+勾选记住登录后，客户端通过 Qt `QSettings` 保存账号相关的令牌和时间戳。成功登录会刷新有效期。令牌失效、主动登出或账号注销后，客户端回到登录入口。凭据状态、网络重连和用于界面显示的个人资料应分别维护。
 
-## 6.3 启动
+本地 SQLite 按 UID 持有各自的数据，帮助客户端尽早显示已有的会话和历史。客户端再同步服务端数据，将补页和实时推送合并到统一的模型。关闭 `Storage/localCache` 会停用这份持久化缓存。详见 [数据与存储](04-data-model.md)。
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant M as main.cpp
-    participant E as QQmlApplicationEngine
-    participant L as LoginBridge
-    participant S as SessionService
-    participant T as TcpMgr
+### 验证界面改动
 
-    M->>M: QApplication + 应用名/版本 + Log::Init
-    M->>M: 读取 config.ini（网关与 TLS 开关）
-    M->>E: 加载 Main.qml
-    E->>L: 登录页创建
-    L->>L: tryAutoLogin()
-    alt 有有效凭据
-        L->>S: connectToChat(保存的 uid/token/地址)
-        S->>T: TCP 连接并发送 2001
-        T-->>S: 2002 快照
-        S-->>E: sessionReady → 进入聊天页
-    else 无凭据或凭证失效
-        L->>L: 回到密码登录
-    end
-```
+变更公共组件时，以正常和窄窗口分别检查聊天、联系人和设置，再在浅色和深色主题中确认焦点、浮层边界、滚动和关闭动作。调整消息相关模型时，可用两端账号同时收发消息，覆盖正在读历史、搜索命中、有草稿和收到撤回的场景。现有 CTest 范围见 [测试与验收](14-testing.md)。
 
-关键行为：
+## 启动、登录与重连
 
-- 聊天与资源各用一个网络线程，文件分片不会阻塞消息收发。
-- 登录成功后才把令牌写入偏好设置；登出、改密、`1010/1011` 时清除。
-- 主题跟随系统或手动深浅色，选择存本地，不经过服务端。
-
-## 6.4 通信层
-
-### HTTP（`HttpMgr`）
-
-负责验证码、注册、登录、重置密码。请求走 `QNetworkAccessManager`，响应统一转成 `QJsonObject` 交给 `AuthService`。网关地址由 `scheme + host + port` 拼成，`port` 为空时使用协议默认端口。
-
-### 聊天长连接（`TcpMgr`）
-
-| 项 | 值 |
-| --- | --- |
-| 帧头 | 2 字节 ID + 2 字节长度（大端） |
-| 请求上限 | 8 KB |
-| 心跳 | 每 10 秒发 2003 |
-| 心跳看门狗 | 35 秒未收到回包判定断线 |
-| 登录超时 | 连接 + 2002 一共 12 秒 |
-| 重连 | 1/2/4/8/15 秒退避，最多 6 次 |
-| 不重连 | 被顶号（2007 reason=1）、`1010`、`1011`、主动登出 |
-
-消息分发按响应号注册处理函数：只解析一次 JSON，成功走业务信号，失败把 `error` 交给上层。
-处理器按复杂度分两类：只做解析与上抛的复用 `emitJson`；需要构造自定义信号的保留专用实现。
-
-### 资源通道（`FileTcpMgr`）
-
-独立线程与连接，帧头 2 + 4 字节。上传按 64 KB 分片，维护拥塞窗口；断线后先发 6003 同步服务器进度，再从缺失分片继续。下载按片请求，收到后写入目标文件，支持暂停/继续。
-
-## 6.5 服务层
-
-| 服务 | 职责 |
-| --- | --- |
-| `AuthService` | 校验码、注册、登录、重置密码 |
-| `SessionService` | 建立长连接、2001/2002、心跳、断线重连、会话快照落库、登出 |
-| `ChatService` | 文本/图片/视频/文件发送、历史分页、已读、撤回、重发、资源下载 |
-| `FriendService` | 搜索、申请、同意、备注与标签、删除 |
-| `GroupService` | 建群、群资料、成员操作、群设置与推送处理 |
-| `ProfileService` | 本人资料与头像上传 |
-| `FileService` | 分片上传/下载、头像与群头像缓存、进度与失败回调 |
-| `AutoLoginStore` | 记住登录的凭据读写（QSettings） |
-
-## 6.6 状态与本地缓存
-
-`UserMgr` 维护：
-
-- 本人资料、好友表、群表、会话表；
-- 当前打开会话的完整消息窗口 `_window_thread`；
-- 未读计数与 `_at_me_threads`；
-- 上传/下载在途状态。
-
-本地库表：`thread`、`message`、`friend`、`friend_tag`、`grp`、`group_member`。写入按会话增量进行，登录时先恢复缓存，再用服务端快照合并。本机清空历史会保留清除时的游标。重新登录只拉取其后的消息。
-
-打开会话先从本地库读取最近一页，其他会话保留最新预览与等待回执的消息。服务端历史分页和实时推送共用消息落库入口，只有历史分页推进同步游标。
-
-`MessageListView.qml` 提供聊天和搜索结果共用的原生滚动。聊天页的 `ChatTimeline.qml` 管理贴底、搜索定位和双向分页。点击搜索结果后仍在同一聊天列表里上下翻页。窗口在前台、聊天页可见且读到最新时，客户端清除未读并上报已读游标。
-
-`UserMgr` 的资料、会话窗口、群与资源状态实现在 `core/state/` 的对应文件中，共用同一个对象。SQLite 连接和迁移在 `localstore.cpp`，消息、会话与联系人查询由同目录的实现文件负责。
-
-## 6.7 界面
-
-```mermaid
-flowchart LR
-    Main["Main.qml"] --> Auth["AuthPage<br/>Login / Register / Reset"]
-    Main --> Chat["ChatWindow"]
-    Chat --> Left["左列<br/>会话列表 / 联系人 / 设置"]
-    Chat --> Right["右栏<br/>ChatPage · FriendInfo · GroupInfo"]
-    Chat --> Overlay["浮层<br/>转发 · 查看器 · 搜索 · 右键菜单"]
-```
-
-| 区域 | 主要文件 |
-| --- | --- |
-| 登录 / 注册 / 重置 | `qml/auth/` 下的 `AuthPage.qml`、`Login.qml`、`Register.qml`、`Reset.qml` |
-| 窗口与聊天 | `qml/app/ChatWindow.qml`、`qml/chat/ChatPage.qml`、`ConversationList.qml`、`ChatMessageDelegate.qml` |
-| 好友与群 | `qml/contacts/` 下的好友与群列表、资料页、申请和建群 |
-| 转发与搜索 | `qml/chat/` 下的 `ForwardDialog.qml`、`ChatRecordPopup.qml`、`MessageSearchPanel.qml` |
-| 设置与外观 | `qml/settings/` 和 `qml/theme/Theme.qml` |
-| 通用组件 | `qml/components/` 下的输入框、操作按钮、头像、页头与菜单 |
-
-QML 源码按功能存放。构建时由 `client/cmake/Qml.cmake` 登记到同一个 `YunJian` 模块，并映射到同一资源目录。新增或移动 QML 文件时更新这份清单。
-
-视觉规范集中在 `Theme.qml`：日间为白色面板与低对比蓝灰背景，夜间为深墨蓝表面；墨蓝/雾蓝用于操作与焦点，朱红只用于提醒和危险状态。字号、表面层级、间距、导航宽度、标题栏高度及圆角由令牌统一管理。
-
-主窗口在 64px 一级导航、280px 索引栏和自适应内容区之间保持稳定结构。聊天、联系人和设置共享导航外壳；右侧资料、申请及设置页使用同一 `PageHeader`。从聊天打开联系人资料时保留会话列表和草稿，返回仍回到当前会话；通讯录资料选择独立于聊天资料；设置区单独记住个人资料或通用页。聊天列表、联系人列表与聊天页实例在切换时保持存活，保留滚动和输入上下文。
-
-尚未分配会话编号的新好友，草稿和附件按好友分别暂存；获得编号后，文字草稿沿用该会话的本地存储。转发时先选收件人，再确认发送，选择期间不能切换底层会话。
-
-消息气泡按类型渲染：文本、图片、视频、文件、群系统消息、合并转发卡片。合并转发卡片显示标题、三行预览与"查看 N 条转发消息"，点击打开只读的记录查看器。
-
-## 6.8 媒体与文件
-
-- **图片**：发送前在输入区压缩，原图与缩略图分开缓存；接收方先拉缩略图，点开再下载原图。
-- **视频**：发送时抽首帧作为独立资源上传，接收方先看到封面；点击播放时若本地没有才下载。
-- **文件**：按原文件名保存，重名自动加序号；支持另存为、打开所在目录。
-- **合并转发**：最多 20 条、整包 ≤ 6 KB，快照只保留展示字段；逐条转发则复用原消息内容与本地文件重新发送。
-
-## 6.9 本地数据与日志
-
-| 项 | 说明 |
-| --- | --- |
-| 缓存目录 | `<AppData>/YunJian/yunjian/users/<uid>/` |
-| 权限 | 目录 0700，数据库与 WAL 0600 |
-| 删除 | `secure_delete=ON`；清空全部记录后 `VACUUM` |
-| 可关闭 | `[Storage] localCache=false` 时不落盘 |
-| 日志 | `logs/client.log`，8 MiB × 4；类别 `xc.net / xc.store / xc.app` |
-| 脱敏 | 不写令牌、密码与消息正文 |
-
-自动登录只通过 Qt 的本机用户设置保存账号、令牌和最近成功登录时间。启动时先向网关查询当前连接地址。每次聊天登录成功都将有效期续到七天，登出、改密或凭证失效后需要手动登录。安全取舍见 [13 安全设计](13-security.md)。
-
-## 6.10 平台与打包
-
-| 平台 | 构建 | 打包 |
+| 阶段 | 代码入口 | 已完成的状态 |
 | --- | --- | --- |
-| Windows | `cmake --preset windows-mingw` | `windeployqt --qmldir client/qml` |
-| macOS | `cmake --preset macos-clang` | `macdeployqt yunjian.app -qmldir=client/qml` |
+| 应用启动 | [main.cpp](../client/main.cpp) | 初始化应用标识、日志、服务器配置和 QML |
+| 账号认证 | [authservice.cpp](../client/core/service/authservice.cpp) | 从网关响应解析 UID、令牌、聊天及资源地址 |
+| 本机预展示 | [sessionservice.cpp](../client/core/service/sessionservice.cpp) · [localstore.cpp](../client/core/store/localstore.cpp) | 按 UID 打开 SQLite，恢复已有会话和联系人 |
+| 聊天登录 | [tcpmgr.cpp](../client/network/tcpmgr.cpp) · `SessionService::onChatLoggedIn` | 建立网络连接，应用首批会话与申请，继续请求后续页 |
+| 资源准备 | [fileservice.cpp](../client/core/service/fileservice.cpp) | 聊天会话就绪后建立资源连接并补拉需要的头像 |
+| 重连 | `SessionService::scheduleReconnect` | 保留本地状态，带抖动退避，先找网关重新选路再连聊天 |
+| 退出与注销 | `SessionService::logout`、`closeSession` 和账号桥接 | 结束聊天和资源连接，收起当前工作区，清除相应登录状态 |
 
-macOS 的标题栏文字与深浅色由 `bridge/platform/windowchrome_mac.mm` 处理；Windows 保持系统标题栏。托盘与通知使用 `QSystemTrayIcon`，不引入 QWidget 页面。
+`AutoLoginStore` 使用 `QSettings` 保存邮箱、UID、令牌和保存时间。下次启动依然通过网关续接，服务地址从当前配置和响应取得。`SessionService` 管理连接超时、心跳、重试与永久失效，QML 按它的信号更新界面。 [状态与令牌](08-status-server.md#令牌租约与世代)
 
-## 6.11 扩展指引
+## 聊天内容如何进入界面
 
-| 需求 | 做法 |
+1. `ComposerBridge` 保存当前会话的草稿和输入资源。发送动作交给 ChatService，这里生成客户端消息标识并建立待确认项。
+2. `TcpMgr` 处理聊天包，回执和事件交给 `SessionService` 或对应业务服务，再按客户端标识与服务端消息号写入模型和 SQLite。
+3. `ConversationModel` 处理会话排序、摘要和未读角色。草稿活动时间参与列表排序，草稿预览由会话行读取，页面文案从同一预览角色展示。
+4. `MessageModel` 读取当前会话窗口。`ChatTimeline.qml` 管理视口是否跟随底部、翻页后的锚点和指定消息的定位。
+5. 会话成为活跃窗口时，`ChatService` 按读到的位置上报 `4016`。列表徽标与聊天页未读分界分别服务于待处理计数和阅读定位，对端读状态由 `4018` 或同步摘要更新。
+
+这些步骤对应 [输入桥接](../client/bridge/chat/composerbridge.cpp)、[发送逻辑](../client/core/service/chatsend.cpp)、[会话列表模型](../client/bridge/models/conversationmodel.cpp) 和 [时间线](../client/qml/chat/ChatTimeline.qml)。
+
+### 两类分页
+
+| 分页 | 游标与数据源 | 发生时机 |
+| --- | --- | --- |
+| 服务端同步 | 聊天连接的 `4005`，按消息号和变更序号分别推进 | 登录、重连、心跳摘要发现缺口、当前会话优先同步 |
+| 本机视窗 | SQLite 消息号，打开时读取最近 40 条，也可围绕搜索锚点前后取页 | 切换会话、手动滚动、定位消息搜索结果 |
+
+服务端同步队列一次处理一个历史请求，通过 `request_id` 匹配回包，将当前打开的会话优先安排。文本搜索读当前账号已有的本地 SQLite，搜索结果给出消息锚点，打开后和日常聊天用同一套视窗翻页逻辑。收到新消息时若仍在读早期内容，保留当前位置，回到底部后继续跟随。
+
+### 资源消息在界面的阶段
+
+媒体消息先显示发送状态。收到聊天登记回执后，文件服务使用消息号和传输标识建立资源任务。上传已确认、远端资源就绪、本机已下载和下载失败分别用于渲染媒体卡片。消息撤回时，聊天状态以服务端为准。设备上已经手动保存的文件由本机管理。 [文件桥接](../client/bridge/chat/fileactions.cpp) · [聊天资源处理](../client/core/service/chattransfer.cpp)
+
+## 常见改动的核对点
+
+| 改动 | 需要同时验证 |
 | --- | --- |
-| 新增消息类型 | 两端加 `msg_type` → `ChatService` 构造内容 → `MessageModel` 暴露 → `ChatPage` 选择气泡组件 |
-| 新增页面 | 在 `qml/` 建文件 → 加进 `CMakeLists.txt` 的 `QML_FILES` → `ShellBridge::go()` 注册 |
-| 新增本地字段 | `LocalStore` 升 `kSchemaVersion` 并加一步迁移，旧库按阶梯升级 |
-| 新增网络请求 | 在对应 service 里发帧，在 `TcpMgr` 注册响应处理，bridge 只暴露命令与只读属性 |
+| 替换全局搜索或联系人搜索入口 | 宽窄窗口切换，搜索内容和结果保留，同层弹窗打开与关闭后的焦点 |
+| 调整草稿和会话预览 | 当前会话列表排序，切到其他会话时保存输入，清空及发送后的摘要 |
+| 调整时间线委托或列表 | 顶部补页的锚点，搜索定位，正在翻历史时收新消息，以及回到底部 |
+| 新增消息类型 | 协议编号与校验、服务端落库、桥接映射、模型角色、气泡布局、搜索和转发表示 |
+| 调整认证或设置 | 记住登录偏好、令牌失效、两个账号互相顶替、注销后返回登录页面 |
+| 调整主题组件 | 浅色与深色、鼠标和键盘交互、窗口宽度变化、浮层覆盖和焦点恢复 |

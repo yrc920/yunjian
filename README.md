@@ -1,250 +1,144 @@
 <p align="center">
-  <img src="client/resources/yunjian.png" width="112" alt="云笺 YunJian">
+  <img src="client/resources/yunjian.png" width="120" alt="云笺应用图标">
 </p>
 
-<h1 align="center">云笺 YunJian</h1>
+<h1 align="center">云笺 · YunJian</h1>
 
-<p align="center"><strong>全 C++ 的即时通讯系统</strong>：Qt 6 桌面客户端 + gRPC 微服务后端</p>
+<p align="center"><strong>用 C++ 写成、可以自行部署的桌面即时通信系统</strong></p>
+<p align="center">Qt Quick 桌面端 · 五类独立服务 · Docker 单机部署</p>
 
-<p>
-<img alt="C++20" src="https://img.shields.io/badge/server-C%2B%2B20-00599C">
-<img alt="Qt" src="https://img.shields.io/badge/client-Qt%206.5-41CD52">
-<img alt="gRPC" src="https://img.shields.io/badge/RPC-gRPC-244c5a">
-<img alt="MySQL" src="https://img.shields.io/badge/storage-MySQL%208-4479A1">
-<img alt="Redis" src="https://img.shields.io/badge/state-Redis-DC382D">
-<img alt="License" src="https://img.shields.io/badge/license-GPL--3.0-blue">
+<p align="center">
+  <img alt="桌面端 C++17" src="https://img.shields.io/badge/Client-C%2B%2B17-00599C?style=flat-square&amp;logo=cplusplus">
+  <img alt="服务端 C++20" src="https://img.shields.io/badge/Server-C%2B%2B20-244a63?style=flat-square">
+  <img alt="Qt 6.5" src="https://img.shields.io/badge/Qt-6.5-227b56?style=flat-square&amp;logo=qt&amp;logoColor=white">
+  <img alt="Boost.Asio" src="https://img.shields.io/badge/Network-Boost.Asio-347397?style=flat-square">
+  <img alt="gRPC" src="https://img.shields.io/badge/RPC-gRPC-176b68?style=flat-square">
+  <br>
+  <img alt="MySQL" src="https://img.shields.io/badge/Storage-MySQL-4479A1?style=flat-square&amp;logo=mysql&amp;logoColor=white">
+  <img alt="Redis" src="https://img.shields.io/badge/State-Redis-b7443f?style=flat-square&amp;logo=redis&amp;logoColor=white">
+  <img alt="SQLite" src="https://img.shields.io/badge/Cache-SQLite-357093?style=flat-square&amp;logo=sqlite&amp;logoColor=white">
+  <img alt="Docker" src="https://img.shields.io/badge/Deploy-Docker-2080a6?style=flat-square&amp;logo=docker&amp;logoColor=white">
+  <a href="LICENSE"><img alt="GNU GPL v3" src="https://img.shields.io/badge/License-GPL--3.0-705953?style=flat-square"></a>
 </p>
 
-YunJian 是一套可以直接部署、也可以用来学习分布式 IM 设计的完整系统。客户端负责登录、好友、单聊、群聊与文件传输；后端由五个服务、六个进程组成（ChatServer 两个实例），分别处理 HTTP 网关、会话路由、长连接消息、验证码与资源传输。服务之间通过 gRPC 通信，在线状态放在 Redis，持久化数据放在 MySQL。
-
-客户端面向 **Windows / macOS**，后端支持 **Windows / macOS / Linux** 三平台构建。仓库同时提供单容器 Docker 部署，服务器只需要安装 Docker。
+<p align="center">
+  <a href="#功能一览">功能</a> ·
+  <a href="#系统架构">架构</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#技术文档">技术文档</a>
+</p>
 
 ---
 
-## 核心特性
+云笺面向希望自己运行聊天服务的团队，也适合用来阅读一套完整的 C++ IM 实现。客户端覆盖账号、联系人、单聊、群聊和附件传输。后端将账号接入、在线路由、消息、验证码和资源处理拆成五类服务，仓库部署样例启动两个聊天实例。可以在一台机器上完成从登录、跨实例投递到断线同步的联调。
 
-| 能力 | 说明 |
+客户端以 **macOS 和 Windows** 为主要桌面平台。后端提供 **macOS、Windows 和 Linux** 原生构建配置，随仓库提供的 Dockerfile 面向 **Linux amd64**。
+
+## 功能一览
+
+| 场景 | 已实现能力 |
 | --- | --- |
-| 全 C++ 业务实现 | 客户端 Qt 6 / C++17，服务端 C++20；业务代码没有 Node、Python 或托管运行时 |
-| 多实例消息服务 | ChatServer 一套代码按配置启动多个实例，跨实例消息经 gRPC 转发，客户端无感 |
-| 加权负载调度 | StatusServer 按 `sessions / capacity` 为登录选择实例，自动跳过下线、过期与排空中的节点 |
-| 租约式会话 | 每次登录分配 `epoch`，旧连接按围栏令牌被顶替；续租、释放、踢人均是原子脚本 |
-| 可靠投递语义 | 消息先落库再回执，再尝试实时投递；对端离线不影响历史同步 |
-| 丰富消息类型 | 文本、图片、视频、文件、群系统消息、合并转发；支持撤回、已读、草稿与本地搜索 |
-| 群聊 | 建群、邀请、移除、管理员、群主权限、群头像、公告、@、免打扰 |
-| 断点资源传输 | 独立资源通道，64 KB 分片、续传进度存 Redis、配额与僵尸分片清理 |
-| 可运维 | 分级日志、`/healthz` 健康检查、实例排空、消息归档、Docker 一键部署 |
-| 本地优先 | 客户端 SQLite 缓存、离线可读、增量同步、可关闭落盘；日志可在界面外排查 |
+| **账号与个人资料** | 邮箱验证码、注册、密码登录、自动登录、重置密码、修改昵称和头像、注销 |
+| **联系人** | 按用户名或 UID 搜索、好友申请、备注、标签、单向移除好友 |
+| **单聊** | 文本、图片、视频、文件、撤回、已读状态、逐条转发和合并转发 |
+| **群聊** | 建群、邀请、群头像与公告、群昵称、免打扰、提及、管理员、转让和解散 |
+| **桌面交互** | 会话草稿、未读定位、本地历史搜索、媒体预览、浅色与深色主题、窄窗口搜索入口 |
+| **离线与恢复** | SQLite 按账号缓存会话和消息，断线重连后同步新增消息、撤回、资源就绪与单聊已读 |
 
----
+群主注销前需要先转让或解散名下的活跃群。新设备可以拉取最近 365 天的在线历史，服务端归档保留更早的数据，供有权限的资源查验等服务端操作使用。
 
 ## 系统架构
 
-```mermaid
-flowchart TB
-    Client["Qt 6 客户端"]
+![系统拓扑，Qt 客户端通过网关、聊天和资源三条通道接入，后端使用 gRPC、MySQL 和 Redis](docs/assets/architecture.png)
 
-    subgraph Access["接入层"]
-        Gate["GateServer<br/>HTTP / HTTPS"]
-    end
-
-    subgraph Control["控制面"]
-        Verify["VerifyServer<br/>验证码与邮件"]
-        Status["StatusServer<br/>令牌 · 租约 · 选路"]
-    end
-
-    subgraph Message["消息面（可水平扩展）"]
-        Chat1["ChatServer · chatserver1"]
-        Chat2["ChatServer · chatserver2"]
-    end
-
-    subgraph Resource["资源面"]
-        Res["ResourceServer<br/>分片上传 / 断点下载"]
-    end
-
-    Redis[("Redis<br/>在线状态与缓存")]
-    MySQL[("MySQL<br/>账号 · 会话 · 消息")]
-    SMTP["SMTP 服务"]
-
-    Client -->|"注册 / 登录 / 验证码"| Gate
-    Client -->|"长连接：消息与通知"| Chat1
-    Client -->|"长连接：消息与通知"| Chat2
-    Client -->|"资源分片"| Res
-
-    Gate --> Verify
-    Gate --> Status
-    Gate --> MySQL
-    Gate --> Redis
-
-    Verify --> Redis
-    Verify --> SMTP
-
-    Status --> Redis
-    Status -.->|"踢人 / 排空"| Chat1
-    Status -.->|"踢人 / 排空"| Chat2
-
-    Chat1 <-->|"跨实例转发"| Chat2
-    Chat1 --> MySQL
-    Chat1 --> Redis
-    Chat2 --> MySQL
-    Chat2 --> Redis
-
-    Res --> MySQL
-    Res --> Redis
-```
-
-| 服务 | 端口 | 职责 |
+| 进程 | 主入口 | 职责 |
 | --- | --- | --- |
-| **GateServer** | 8080（HTTPS 时通常 8443） | HTTP 网关：验证码、注册、登录、重置密码；签发令牌并返回聊天与资源地址 |
-| **VerifyServer** | 50051 | 生成 4 位验证码写入 Redis，通过 SMTP over SSL 投递 |
-| **StatusServer** | 50052 | 会话租约与实例注册：签发令牌、分配 epoch、按负载选路、踢人与排空 |
-| **ChatServer** | 8090 / 8091，gRPC 50055 / 50056 | 长连接、登录校验、好友与群聊、消息落库与投递、归档 |
-| **ResourceServer** | 9090 | 头像与聊天资源的分片上传、续传、断点下载与配额控制 |
+| **GateServer** | HTTP / HTTPS | 校验账号和验证码，请求聊天路由，处理改密、注销和健康检查。 [服务设计](docs/07-gate-server.md) |
+| **StatusServer** | 内部 gRPC | 签发令牌，登记聊天实例，按负载选路，管理在线租约和连接接管。 [服务设计](docs/08-status-server.md) |
+| **ChatServer** | 客户端 TCP、内部 gRPC | 登录长连接，管理好友和群，写入消息，跨实例转发并提供历史同步。 [服务设计](docs/09-chat-server.md) |
+| **VerifyServer** | 内部 gRPC | 生成和缓存邮件验证码，经 SMTP over TLS 投递。 [服务设计](docs/10-verify-server.md) |
+| **ResourceServer** | 独立 TCP | 处理头像和附件分片、断点续传、下载授权、配额和文件回收。 [服务设计](docs/11-resource-server.md) |
 
----
+### 几条重要的设计路径
+
+- **令牌与在线路由**各有生命周期。网关登录取得令牌和地址，聊天连接登录时再分配租约。连接标识与世代号共同约束续租和释放，让同一账号改连其他实例时能安全接管。
+- **消息提交与实时投递**分别处理。发送回执对应已提交的数据。实时推送可以走本机连接或跨实例 gRPC，接收端离线时由历史同步补齐。
+- **消息序号与变更序号**服务于不同的同步请求。消息序号定位时间线，变更序号让客户端补齐已知消息的撤回和附件就绪状态。
+- **传输与访问权限**在资源通道处理。聊天服务先登记消息，资源服务分片写入并确认就绪。重新下载时检查会话成员关系和消息状态。
+- **持久数据与短期状态**分别放在 MySQL 和 Redis。客户端的 SQLite 用于当前设备的本地展示和检索，实际业务权限由服务端检查。
+
+全局调用链、线程边界和失败恢复见 [系统架构](docs/01-architecture.md)，数据表和 Redis 键见 [数据模型](docs/04-data-model.md)。
 
 ## 快速开始
 
-### 方式一：Docker（推荐）
+### 本地开发
 
-服务器只需安装 Docker，镜像内已经包含编译工具链、MySQL、Redis 与全部服务。
+准备 Qt 6.5、CMake 3.27+、Ninja、vcpkg、MySQL 和 Redis。创建专用测试库后，可从 `backup/yunjian_clean.sql` 导入只带测试账号的初始状态，或用 `backup/yunjian.sql` 查看已有会话和消息的联调状态。
 
-```bash
-cd server
-docker build --platform linux/amd64 -f deploy/docker/Dockerfile -t yunjian-server:amd64 .
+以下为 Apple Silicon Mac 的构建入口，使用仓库根目录，先将环境变量指向本机安装路径。
 
-cd deploy/docker
-cp .env.example .env          # 至少填写 PUBLIC_HOST
-docker compose up -d
-docker compose logs -f
+```sh
+export VCPKG_ROOT="$HOME/vcpkg"
+export QT_ROOT="$HOME/Qt/6.5.3/macos"
+
+(cd server && cmake --preset macos-clang && cmake --build --preset macos-clang)
+(cd client && cmake --preset macos-clang && cmake --build --preset macos-clang)
 ```
 
-首次启动会依次完成：拉取代码 → 初始化 MySQL 并导入 `backup/yunjian.sql` → 编译 → 启动六个服务进程（两个 ChatServer 实例）。健康检查：
+填好各服务的 `config.ini`，启动后端后访问 `http://127.0.0.1:8080/healthz`。客户端可用 Qt Creator 的 Qt 6.5 Kit 打开，或运行 `client/build/macos-clang/bin/yunjian.app`。完整的初始化、启动顺序、Windows 和 Linux 预设见 [构建与本地运行](docs/02-build.md)。
 
-```bash
-curl http://<PUBLIC_HOST>:8080/healthz
+### 服务器部署
+
+从仓库根目录构建 Linux amd64 镜像。
+
+```sh
+docker build --platform linux/amd64 \
+  -f server/deploy/docker/Dockerfile \
+  -t yunjian-server:amd64 server
+cd server/deploy/docker
+cp .env.example .env
 ```
 
-完整步骤、TLS、洗库与升级见 [部署与运维](docs/12-deployment.md)。
+在 `.env` 中设置对外域名、口令和 SMTP。公开部署时把证书链和私钥放入 `certs/`，然后执行 `docker compose up -d`。首次启动会准备源码、数据库和服务配置，默认只初始化表结构。日常代码更新可在容器内拉取和构建，再重启切换。 [部署、更新与备份](docs/12-deployment.md)
 
-### 方式二：本地构建
+## 代码地图
 
-前置：CMake ≥ 3.21（后端预设要求 3.27）、vcpkg、MySQL 8、Redis；客户端另需 Qt 6.5。
+| 位置 | 从这里读什么 |
+| --- | --- |
+| [client/qml/](client/qml/) · [client/bridge/](client/bridge/) | Qt Quick 页面、主题、交互动作和列表模型 |
+| [client/core/](client/core/) · [client/network/](client/network/) | 账号会话、消息历史、SQLite、HTTP 和两条 TCP 通道 |
+| [server/services/](server/services/) | 五类服务各自的构建入口、配置和业务实现 |
+| [server/common/](server/common/) · [server/proto/](server/proto/) | 公共帧约定、连接池、日志、TLS 和 gRPC 定义 |
+| [server/deploy/docker/](server/deploy/docker/) · [backup/](backup/) | 镜像、启动脚本、配置模板和 SQL 快照 |
+| [client/tests/](client/tests/) · [server/tests/](server/tests/) | 本地数据与时间线测试，以及客户端协议联调 |
 
-```bash
-# 数据库
-docker run -d --name chat-mysql -p 3306:3306 -e MYSQL_ROOT_PASSWORD=123456 mysql:8
-docker run -d --name chat-redis -p 6380:6379 redis:latest redis-server --requirepass 123456
+## 构建与验证路径
 
-docker exec -i chat-mysql mysql -uroot -p123456 -e \
-  "CREATE DATABASE IF NOT EXISTS yunjian DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-docker exec -i chat-mysql mysql -uroot -p123456 yunjian < backup/yunjian.sql
-
-# 后端
-cd server
-export VCPKG_ROOT=/path/to/vcpkg
-cmake --preset macos-clang        # Windows: windows-msvc
-cmake --build --preset macos-clang
-
-# 客户端
-cd ../client
-cmake --preset macos-clang        # Windows: windows-mingw
-cmake --build --preset macos-clang
-```
-
-每个服务从**当前工作目录**读取 `config.ini`，启动时要进入各自产物目录：
-
-```bash
-cd server/build/macos-clang/bin
-(cd VerifyServer   && ./VerifyServer)
-(cd StatusServer   && ./StatusServer)
-(cd ChatServer     && ./ChatServer)
-(cd ChatServer2    && ./ChatServer)
-(cd ResourceServer && ./ResourceServer)
-(cd GateServer     && ./GateServer)
-```
-
-构建细节、多实例机制与打包见 [构建与运行](docs/02-build.md)。
-
----
-
-## 端口
-
-| 端口 | 服务 | 是否对外开放 |
+| 用途 | 平台与工具 | 产物或验证 |
 | --- | --- | --- |
-| 8080 / 8443 | GateServer HTTP / HTTPS | 是 |
-| 8090 / 8091 | ChatServer 客户端长连接 | 是 |
-| 9090 | ResourceServer 资源传输 | 是 |
-| 50051 / 50052 | VerifyServer / StatusServer gRPC | 否 |
-| 50055 / 50056 | ChatServer 实例间 gRPC | 否 |
-| 3306 | MySQL 经典协议 | 否（建议只绑回环） |
-| 6380 | Redis | 否（建议只绑回环） |
+| 桌面端开发 | macOS 上的 Qt 6.5 / AppleClang，Windows 上的 Qt 6.5 / MinGW | Qt Quick 应用、原生窗口和本地 SQLite |
+| 服务端开发 | AppleClang、MSVC 或 GCC，依赖由 vcpkg 解析 | 五个服务目标，聊天实例由各自的 INI 部署 |
+| 协议联调 | 专用 MySQL 与 Redis，运行本地的完整服务栈 | CTest 驱动真实网关、聊天与资源连接 |
+| 单机部署 | Linux amd64、Docker Compose | 一套服务、数据库和资源卷，支持源码拉取更新 |
 
----
+测试分为桌面端的本地库与时间线用例、后端单元测试，以及聊天、群聊、资源的协议集成测试。常规开发可以先跑前两类，用到登录路由、上传和历史同步时再连接隔离服务栈。 [测试与验收](docs/14-testing.md)
 
-## 仓库结构
+## 阅读一条完整链路
 
-| 目录 | 内容 |
+第一次读项目，可以从 [01 系统架构](docs/01-architecture.md) 的登录流程进入，再顺着 [03 协议参考](docs/03-protocol.md) 找聊天编号。要理解一条消息如何同时进入桌面端时间线、MySQL、另一台聊天实例和接收方缓存，可以对照 [06 客户端设计](docs/06-client.md)、[09 聊天服务](docs/09-chat-server.md) 和 [04 数据模型](docs/04-data-model.md)。
+
+## 技术文档
+
+| 阅读目的 | 文档 |
 | --- | --- |
-| `client/` | Qt 6 客户端。`main.cpp` 是入口，`core/` 管业务和状态，`network/` 管通信，`bridge/` 和 `qml/` 承接界面 |
-| `server/common/` | 公共库 `yunjian_common`，提供配置、日志、Redis、MySQL、TLS 与线程池。`protocol/` 也存放前后端共用的协议声明 |
-| `server/proto/` | 全仓唯一的 proto 定义 |
-| `server/services/` | 五个服务，各自从 `main.cpp` 启动，按 HTTP、RPC、连接、业务或存储职责组织 |
-| `server/tests/` | CTest 单元与集成测试 |
-| `server/deploy/docker/` | Dockerfile、compose、配置模板与部署脚本 |
-| `backup/` | 两份结构一致的数据库快照：含演示数据与干净库 |
-| `docs/` | 技术文档，入口见 [docs/README.md](docs/README.md) |
+| **第一次接触项目** | [00 项目导览](docs/00-tour.md) · [01 系统架构](docs/01-architecture.md) · [02 构建与本地运行](docs/02-build.md) |
+| **查接口与数据** | [03 协议](docs/03-protocol.md) · [04 数据模型](docs/04-data-model.md) · [05 配置参考](docs/05-configuration.md) |
+| **开发桌面端** | [06 客户端设计](docs/06-client.md) |
+| **开发服务端** | [07 网关](docs/07-gate-server.md) · [08 状态与选路](docs/08-status-server.md) · [09 聊天](docs/09-chat-server.md) · [10 邮件验证](docs/10-verify-server.md) · [11 资源](docs/11-resource-server.md) |
+| **部署、验证与排查** | [12 部署](docs/12-deployment.md) · [13 安全](docs/13-security.md) · [14 测试](docs/14-testing.md) · [15 故障排查](docs/15-troubleshooting.md) · [16 运行边界](docs/16-limitations.md) |
 
-ChatServer 是“一套代码、配置驱动多实例”：`services/ChatServer/config/` 下每份 `*.ini` 会在构建后生成独立运行目录 `bin/<实例名>/`，新增实例只需增加配置并登记到 StatusServer 白名单。
+[完整文档索引](docs/README.md)
 
----
+## 许可
 
-## 文档
-
-| 文档 | 内容 |
-| --- | --- |
-| [00 项目导览](docs/00-tour.md) | 五个服务、六个进程、登录与消息的代码路径、日志位置 |
-| [01 架构设计](docs/01-architecture.md) | 分层、线程模型、核心时序、路由与容错 |
-| [02 构建与运行](docs/02-build.md) | 预设、vcpkg、多实例、产物布局、打包 |
-| [03 通信协议](docs/03-protocol.md) | 帧格式、消息号、字段、HTTP 与 gRPC、错误码 |
-| [04 数据模型](docs/04-data-model.md) | 七张表、索引、查询模式、Redis 键空间、本地库 |
-| [05 配置参考](docs/05-configuration.md) | 每个服务的配置项、默认值与常见变更 |
-| [06 客户端](docs/06-client.md) | 分层、通信、状态、QML、本地缓存与日志 |
-| [07 GateServer](docs/07-gate-server.md) | HTTP 管线、口令线程池、登录限流 |
-| [08 StatusServer](docs/08-status-server.md) | 令牌、租约、epoch、实例注册与排空 |
-| [09 ChatServer](docs/09-chat-server.md) | 连接、逻辑分片、消息与群聊、跨实例投递 |
-| [10 VerifyServer](docs/10-verify-server.md) | 验证码生成、邮件投递、错误映射 |
-| [11 ResourceServer](docs/11-resource-server.md) | 分片协议、续传、配额、清理与鉴权 |
-| [12 部署与运维](docs/12-deployment.md) | Docker、TLS、域名、备份、升级、健康检查 |
-| [13 安全设计](docs/13-security.md) | 威胁模型、口令、令牌、传输、资源与本地数据 |
-| [14 测试](docs/14-testing.md) | 单元与集成测试、运行方式、扩展方法 |
-| [15 排障手册](docs/15-troubleshooting.md) | 按症状定位：登录、连接、消息、资源、TLS |
-| [16 已知限制](docs/16-limitations.md) | 当前边界、影响与演进方向 |
-
----
-
-## 工程约定
-
-- **标准**：服务端 C++20，客户端 C++17，禁用编译器扩展；源码 UTF-8 无 BOM。
-- 长连接消息号、帧尺寸、会话类型和错误码定义在 `server/common/protocol/`。请求与响应的相邻关系由共享的编译期断言检查。
-- **配置即实例**：服务按工作目录读取 `config.ini`，一份配置对应一个运行实例。
-- 通用错误码与资源通道的 12xx 错误码都在 `server/common/protocol/Protocol.h`。
-- **提交前验证**：`ctest --preset <preset>` 必须全绿；新增协议字段要同时修改两端的校验与测试。
-
----
-
-## 已知限制
-
-- 密码在应用层做可逆 XOR 变形，安全性依赖传输层；**部署时必须配置 TLS 证书**，否则网关、聊天与资源通道都是明文。
-- 服务间 gRPC 使用明文，设计前提是只走回环或容器内网。
-- StatusServer 与 ResourceServer 目前是单实例；ChatServer 可多实例。
-- 单帧请求上限 8 KB，超长文本会拆分为多条消息。
-- 单端登录：同一账号后登录会顶掉前一个连接。
-
-完整列表与演进方向见 [已知限制](docs/16-limitations.md)。
-
----
-
-## 开源协议
-
-**GNU General Public License v3.0**，详见 [LICENSE](LICENSE)。
+云笺采用 [GNU General Public License v3](LICENSE)。

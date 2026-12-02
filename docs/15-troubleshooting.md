@@ -1,166 +1,53 @@
-# 15 · 排障手册
+# 15 · 故障排查
 
-按症状查。每条给出**先看哪里**与**常见原因**，命令默认在服务器或本机仓库根目录执行。
+先看桌面端能否到达网关，再用网关返回的聊天和资源地址检查 TCP 连通性，同时查看对应的后端日志。
 
-## 15.1 先做三件事
+## 快速定位
 
-```bash
-# 1. 服务是否健康
-curl -s http://127.0.0.1:8080/healthz
-
-# 2. 端口是否在听
-ss -lntp | grep -E '8080|8090|8091|9090|50051|50052|50055|50056'
-
-# 3. 最近日志
-tail -n 50 server/build/macos-clang/bin/ChatServer/logs/ChatServer.log
-```
-
-`/healthz` 返回 `{"status":"ok","redis":true,"mysql":true}` 说明网关与两个依赖正常；`degraded` 时先修依赖。
-
-## 15.2 登录
-
-| 现象 | 先看 | 常见原因 |
-| --- | --- | --- |
-| 连接被拒绝 | 网关是否监听、地址端口 | 服务没起；`PUBLIC_HOST`/端口填错；防火墙 |
-| `1009` 密码错误 | 账号是否来自当前库 | 导入的是 `yunjian_clean.sql`；密码不是 `123456`；客户端 XOR 未生效 |
-| `1010` 令牌失效 | 是否刚登出/改密/被顶号 | 自动登录令牌过期；重置密码后旧令牌被吊销 |
-| `1105` 登录过于频繁 | StatusServer 日志 | 10 秒内同一 uid 超过 5 次；客户端重连风暴 |
-| `1022` 验证码频繁 | Redis `code_cd_*` | 60 秒冷却或小时配额 |
-| `1023` 邮件失败 | VerifyServer 日志 | SMTP 授权码错误；465 被防火墙拦；CA 配置 |
-| `1005` 已注册 | `user` 表 | 用户名或邮箱重复 |
-| `1101` 服务不可用 | StatusServer / Redis | 没有可用实例；Redis 不可用 |
-
-```bash
-# 看令牌与租约
-docker exec redis redis-cli -a 123456 --no-auth-warning ttl utoken_1003
-docker exec redis redis-cli -a 123456 --no-auth-warning hgetall sess_1003
-docker exec redis redis-cli -a 123456 --no-auth-warning hgetall inst_chatserver1
-```
-
-## 15.3 登录成功但连不上聊天
-
-| 现象 | 原因 | 处理 |
-| --- | --- | --- |
-| 一直"正在连接" | 8090/8091 未放行 | 安全组放行；`ss` 确认监听 |
-| `1101` / `1104` | 实例未注册或已过期 | 看 ChatServer 启动日志的 `register ok`；检查白名单 |
-| TLS 握手失败 | 客户端 `tls` 与服务端不一致 | 两边同时开或同时关 |
-| 证书不匹配 | 客户端用 IP 连接 | `host` 改成证书域名 |
-| 立即收到 2007 | 账号在别处登录 | 单端登录，属于预期 |
-
-```bash
-# 实例注册
-docker exec redis redis-cli -a 123456 --no-auth-warning keys 'inst_*'
-docker exec redis redis-cli -a 123456 --no-auth-warning hgetall inst_chatserver1
-```
-
-## 15.4 消息
-
-| 错误 / 现象 | 含义 | 处理 |
-| --- | --- | --- |
-| `1014` | 双方已不是好友 | 重新加好友；单向删除后必须双方恢复 |
-| `1002 + group_invalid` | 不在群或群已解散 | 刷新群列表；确认 `conversation.state=0` |
-| `1105` | 消息发送过快 | 降低频率；检查客户端是否循环重发 |
-| 消息发出但对方收不到 | 对方离线 / 路由失效 | 消息已落库，对方登录可见；看 `SessionRouter` 日志 |
-| 重启后消息顺序乱 | 客户端按 `time` 排序 | 以 `message_id` 为准检查 `created_at` |
-
-```sql
--- 最近消息
-SELECT message_id, thread_id, sender_id, msg_type, state,
-       UNIX_TIMESTAMP(created_at) FROM chat_message
-ORDER BY message_id DESC LIMIT 20;
-```
-
-## 15.5 群聊
-
-| 错误 | 含义 |
+| 症状 | 检查 |
 | --- | --- |
-| `1015` | 群不存在、已解散或不在群里 |
-| `1016` | 当前角色无权限（改群名、踢人、设管理员等） |
-| `1017` | 成员达到 200 上限 |
-| `1018` | 被邀请人已在群里 |
+| 应用启动后找不到网关 | 核对可执行文件旁的 `config.ini`。macOS 应用包中的位置为 `Contents/MacOS/config.ini`。检查 `scheme`、`host` 和 `port`。 |
+| `/healthz` 返回 503 | 查看响应的 `mysql` 和 `redis`，核对网关进程实际加载的账号、库名、地址和端口。MySQL 使用经典协议。 |
+| 登录接口返回成功，聊天一直连接中 | 检查 ChatServer 注册、StatusServer 选路和客户端收到的 `host`、`port`。确认 8090/8091 可达，以及 `Network/tls` 与部署方式一致。 |
+| 一台设备刚登录，另一台被退出 | 同一账号维护一个当前在线租约。验证双端对话时，用两个不同账号。 |
+| 自动登录要求再次输入密码 | 检查令牌时效、是否主动登出或改密，以及 Redis 中令牌是否仍可用。 |
+| 验证码不发或发送失败 | 查看 VerifyServer 日志，核对 SMTP 设置和网络。`1022` 表示冷却或频率限制，`1023` 表示邮件发送失败。 |
+| 文本可发，图片或文件不可用 | 检查网关返回的 `res_host`、`res_port` 是否可达，查看 ResourceServer 日志、文件路径权限、大小限制和配额。 |
+| 某条附件无法重新下载 | 核对资源是否上传完成、消息是否撤回、群是否仍有效，以及当前账号是否仍在会话中。 |
+| 新设备缺少较早的记录 | 服务端在线历史窗口为 365 天，已归档记录不参与新设备的历史拉取。 |
+| 测试没有列出集成用例 | 确认 `BUILD_TESTING=ON`，并重新配置 `YUNJIAN_ENABLE_INTEGRATION_TESTS=ON`。运行集成测试前先启动独立服务栈。 |
 
-排查顺序：`conversation.state` → `conversation_member.role` → 操作类型是否匹配权限矩阵。
+## 日志在哪里
 
-## 15.6 资源
+- **客户端**默认写入应用数据目录的 `logs/client.log`。启动日志会记录所用路径。按需通过 `[Log]` 打开控制台或调整分类规则。
+- **原生服务**默认写入各服务工作目录的 `logs/`。
+- **Docker**的容器启动输出用 `docker compose logs --tail 100 yunjian` 查看。各服务控制台输出汇总在容器内 `/var/log/yunjian/<服务目录名>.log`。
 
-| 现象 | 检查 |
-| --- | --- |
-| 上传 `1205` | 资源名不是 32 位 MD5，或文件名含路径分隔符 |
-| 上传 `1207` | 分片序号不连续；客户端并发窗口过大 |
-| 上传 `1210` | 超出 `QuotaMB`；清理用户目录或调大配额 |
-| 上传中断无法续传 | `file_upload_<md5>` 是否还在 1 小时 TTL 内 |
-| 下载 `1201` | 文件未落盘；请求者与归属人不共处会话；已被清理 |
-| 头像不更新 | `user.icon` 是否写入；3015 是否广播；客户端缓存是否命中旧文件 |
-| 磁盘持续增长 | 检查 `.part` 僵尸文件与历史资源；调整 `StaleUploadHours` |
+例如，在 Compose 目录内跟踪聊天实例的启动和路由日志。
 
-```bash
-# 存储占用
-du -sh server/build/macos-clang/bin/ResourceServer/storage/*
-# 进度键
-docker exec redis redis-cli -a 123456 --no-auth-warning keys 'file_upload_*'
+```sh
+docker compose exec yunjian tail -n 80 /var/log/yunjian/ChatServer.log
+docker compose exec yunjian tail -n 80 /var/log/yunjian/StatusServer.log
 ```
 
-## 15.7 TLS
+报告问题时，附上平台、可复现的操作顺序、报错时间、接口路径或消息编号，以及对应日志片段。分享日志前去掉令牌、口令、私钥、邮箱和聊天内容。
 
-| 现象 | 原因 |
-| --- | --- |
-| 启动即退出，日志 `SslCert and SslKey must be set together` | 只配了一个文件 |
-| 浏览器/客户端证书错误 | 证书链不完整；域名与证书 SAN 不一致 |
-| `stream_truncated` / 连接被重置 | 用明文访问了 TLS 端口，或反之 |
-| 续期后仍旧证书 | 文件未覆盖到挂载目录；检查 mtime 与 `SslReloadSeconds` |
+[查看配置参考](05-configuration.md) · [查看 Docker 部署](12-deployment.md)
 
-```bash
-openssl s_client -connect <域名>:8443 -servername <域名> </dev/null 2>/dev/null \
-  | openssl x509 -noout -subject -dates
-```
+## 消息有回执，接收端迟迟不显示
 
-## 15.8 Docker
+1. 检查发送端的 `4008`，记录消息号、会话号和客户端消息标识。区分服务端确认提交和客户端仍处在发送中。
+2. 核对目标 UID 的在线实例以及该实例是否有活跃连接。若在另一个实例，查源端与目标端的 RPC 地址和投递日志。
+3. 若对端重连后看到该消息，优先查实时投递和路由。如果重连后仍缺少记录，继续看会话权限、在线历史窗口和 `4006` 分页结果。
+4. 文本正常而附件缺失时，核对 ResourceServer 的上传完成回执和消息 `upload_state`，并检查客户端可达的资源地址。
 
-| 现象 | 原因 | 处理 |
-| --- | --- | --- |
-| 容器反复重启 | 首次编译失败 | `docker compose logs` 看 CMake/vcpkg |
-| 改了配置不生效 | 模板在镜像里 | 重建镜像，或直接改容器内 `config.ini` 仅用于临时验证 |
-| 代码不是最新 | `AUTO_PULL=0` 或分支不对 | `docker exec yunjian /opt/yunjian/scripts/update.sh` |
-| 洗库后数据还在 | 没删卷 | `docker compose down -v` 再 `up -d` |
-| 登录成功但客户端连不上 | `PUBLIC_HOST` 是容器地址 | 改成公网域名/IP |
+## 凭据有效但登录或续接失败
 
-## 15.9 客户端
+1. 查看 `/user_login` 或 `/resume_chat` 的业务 `error`。网关探活成功只能指示数据库和缓存可访问。
+2. 在 StatusServer 日志确认候选实例有效，名称和配置一致。聊天实例应定期上报会话数，并保持注册记录未过期。
+3. 核对返回地址的端口、DNS 和 TLS。网关可达时，8090、8091 或 9090 仍可能被另行限制。
+4. 已顶替、已经登出、修改密码或已注销的账号，应按其凭据状态重新认证，避免反复使用已经撤销的令牌。 [登录与租约](08-status-server.md)
 
-| 现象 | 处理 |
-| --- | --- |
-| 启动即退出 | 看 `logs/client.log` 最后 20 行；确认 `config.ini` 与程序同目录 |
-| 界面空白 | QML 加载失败；Debug 构建看控制台 `qml` 报错 |
-| 一直"恢复上次登录" | 令牌失效但网络异常；删除偏好设置里的 `AutoLogin` 或重新登录 |
-| 收不到系统通知 | 系统通知权限；macOS 首次需要授权 |
-| 本地搜索无结果 | 本地缓存被关闭或未同步；检查 `[Storage] localCache` |
+## 连接建立后频繁断线
 
-日志位置：
-
-| 平台 | 路径 |
-| --- | --- |
-| macOS | `~/Library/Application Support/YunJian/yunjian/logs/client.log` |
-| Windows | `%APPDATA%\YunJian\yunjian\logs\client.log` |
-
-## 15.10 日志级别
-
-临时打开调试：
-
-```ini
-[Log]
-Level = debug
-```
-
-- 服务端改各自 `config.ini`，重启生效；
-- 客户端改 `client/config.ini`，重启生效；
-- 复现后改回 `info`，避免日志快速增长。
-
-## 15.11 快速诊断脚本
-
-```bash
-#!/usr/bin/env bash
-set -u
-echo "== health =="; curl -s http://127.0.0.1:8080/healthz; echo
-echo "== ports =="; ss -lntp 2>/dev/null | grep -E '8080|8090|8091|9090' || true
-echo "== instances =="; docker exec redis redis-cli -a 123456 --no-auth-warning hgetall inst_chatserver1
-echo "== chat log =="; tail -n 20 server/build/macos-clang/bin/ChatServer/logs/ChatServer.log
-```
+检查双端是否重复登录同一个账号、实例心跳是否停顿、依赖是否出现超时，以及部署是否同时在更新。按消息 ID、UID、实例名和时间关联日志。若网关 HTTPS 正常而 TCP 握手失败，先在客户端检查 `Network/tls`，再比较服务器证书覆盖的域名与网关返回的聊天、资源域名。

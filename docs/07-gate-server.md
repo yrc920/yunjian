@@ -1,122 +1,70 @@
-# 07 · GateServer
+# 07 · GateServer · 账号接入与网关
 
-GateServer 是唯一面向客户端的 HTTP 入口，负责账号相关的四件事：发验证码、注册、登录、重置密码。它不保存长连接，也不处理聊天消息。
+GateServer 是桌面端的 HTTP 入口。它完成账号认证，调用内部服务安排聊天路由，并返回聊天与资源通道的连接信息。聊天连接随后由 ChatServer 管理。
 
-## 7.1 进程结构
+[系统架构](01-architecture.md) · [完整 HTTP 字段](03-protocol.md#网关-http) · [实例配置](../server/services/GateServer/config.ini.example)
 
-```mermaid
-flowchart LR
-    C["客户端"] -->|"HTTP / HTTPS"| S["CServer<br/>acceptor"]
-    S --> H["HttpConnection<br/>每连接一个"]
-    H --> L["LogicSystem<br/>路由与业务"]
-    L --> P["PasswordPool<br/>Argon2id 线程池"]
-    L --> V["VerifyServer gRPC"]
-    L --> St["StatusServer gRPC"]
-    L --> DB[("MySQL")]
-    L --> R[("Redis")]
-```
+## 源码入口与依赖
 
-| 组件 | 说明 |
+| 区域 | 实现 |
 | --- | --- |
-| `CServer` | 监听端口、接受连接；TLS 打开时先完成握手 |
-| `HttpConnection` | 单请求处理，15 秒超时，响应后关闭（`keep_alive=false`） |
-| `LogicSystem` | URL 路由与四个接口的业务逻辑 |
-| `PasswordPool` | 固定线程数，队列满直接返回 `1101` |
-| `PasswordHash` | libsodium Argon2id（INTERACTIVE 档，64 MiB / t=2） |
+| 进程入口 | [main.cpp](../server/services/GateServer/main.cpp) 初始化配置和日志，连接 MySQL、Redis，装配 TLS 并启动监听 |
+| 连接与请求 | [CServer.cpp](../server/services/GateServer/http/CServer.cpp) 接入连接，[HttpConnection.cpp](../server/services/GateServer/http/HttpConnection.cpp) 处理握手、读写和截止时间 |
+| 路由 | [LogicSystem.cpp](../server/services/GateServer/http/LogicSystem.cpp) 注册七条路由并完成输入校验、限流和业务编排 |
+| 凭据与事务 | [PasswordHash.cpp](../server/services/GateServer/auth/PasswordHash.cpp)、[PasswordPool.cpp](../server/services/GateServer/auth/PasswordPool.cpp)、[MysqlDao.cpp](../server/services/GateServer/auth/MysqlDao.cpp) |
+| 内部调用 | [StatusGrpcClient](../server/services/GateServer/rpc/StatusGrpcClient.cpp) 申请路由和通知撤销，[VerifyGrpcClient](../server/services/GateServer/rpc/VerifyGrpcClient.cpp) 请求投递验证码 |
 
-## 7.2 请求流程
+## HTTP 工作模型
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as 客户端
-    participant H as HttpConnection
-    participant L as LogicSystem
-    participant P as PasswordPool
-    participant D as MySQL
+Boost.Beast 在 Asio 的事件循环中读写请求。连接完成一个响应后关闭，握手和读取受 15 秒请求截止时间约束。路由可以立即应答，也可以推迟应答，把需要等待的工作放到线程池。
 
-    C->>H: POST /user_login
-    H->>H: 15s 超时、读取完整 body、解析 JSON
-    H->>L: handler(request)
-    L->>L: 邮箱归一化与字段校验
-    L->>D: 读失败计数（Redis）
-    L->>P: Post(校验口令任务)
-    P-->>L: 结果（成功 / 密码错误 / 数据库错误）
-    L->>D: 清理失败计数、调 StatusServer
-    L-->>H: JSON 响应
-    H-->>C: 200 + JSON
-```
+密码哈希、数据库写入、登录选路和部分账号编排运行在口令任务池，验证码 RPC 使用单独的邮件任务池。任务完成后把应答投递回该连接的执行器。队列满时返回业务码 `1101`，客户端可据此提示稍后重试。健康检查及请求入口的部分 Redis 操作直接执行，排查网关延迟时也要看依赖的连接和响应。
 
-> **为什么哈希必须进池**：Argon2id 单次占 64 MiB、Release 约 40 ms、Debug 约 1 s。网关的 `io_context` 只有 1 个线程，直接在 IO 线程做哈希会把所有请求一起卡住。
-
-## 7.3 接口
-
-| 接口 | 核心逻辑 | 主要错误 |
+| 请求 | 执行路径 | 成功结果 |
 | --- | --- | --- |
-| `GET /healthz` | Redis `PING` + MySQL `Ping`，返回 `status/redis/mysql/uptime_seconds` | — |
-| `POST /get_verifycode` | 60 秒冷却 → 邮箱 5 次/小时 → IP 20 次/小时 → gRPC 发码 | `1022`、`1023`、`1002` |
-| `POST /user_register` | 字段校验 → 验证码比对 → 查重 + INSERT → 删除验证码 | `1003/1004/1005/1006` |
-| `POST /reset_pwd` | 验证码 → 用户名与邮箱匹配 → 更新口令 → 删除验证码 → **吊销旧令牌** | `1003/1004/1007/1008` |
-| `POST /user_login` | 失败计数 → 校验口令 → StatusServer 选路与签发令牌 | `1009/1105/1002` |
+| `GET /healthz` | 探测 MySQL、Redis | 返回依赖连通性和进程运行时长 |
+| `POST /get_verifycode` | 邮箱规范化、频控、VerifyServer RPC | 请求投递验证码 |
+| `POST /user_register` | 校验字段和双密码、消费验证码、写入账号 | 新账号 UID |
+| `POST /user_login` | 校验凭据、确认凭据仍有效、请求 StatusServer | UID、令牌和两条 TCP 通道的地址 |
+| `POST /resume_chat` | 用 UID 与令牌请求 StatusServer 重新选路 | 当前可达的聊天、资源地址 |
+| `POST /reset_pwd` | 校验验证码和账号、更新密码、撤销登录状态 | 改密结果和账号信息 |
+| `POST /close_account` | 校验密码与令牌、检查群主身份、更新账号关联 | 返回注销结果。仍是群主时给出名下群列表 |
 
-字段与响应格式见 [03 通信协议](03-protocol.md#39-http-接口)。
+## 登录与续接
 
-## 7.4 限流
+1. 邮箱统一去除首尾空白并转小写。请求先检查字段，读取当前分钟窗口内的登录失败计数，再提交密码任务。
+2. `CheckPwd` 读取账号和 Argon2id 哈希并校验。凭据不匹配计入失败限流，数据库异常走服务错误处理。
+3. 在请求 StatusServer 签发令牌前，`WithCurrentCredential` 核对账号仍可用且校验时的凭据仍有效，以覆盖登录和改密、注销重叠的情况。
+4. 成功结果包含 `uid`、`token`、`host`、`port`、`res_host`、`res_port`。客户端再通过 `2001` 聊天登录帧申请在线租约。
+5. 自动登录和断线续接用 `/resume_chat` 重新选路。令牌由 StatusServer 核对，成功建立聊天连接时再续期。
 
-| 场景 | 维度 | 阈值 | 计数键 |
-| --- | --- | --- | --- |
-| 验证码冷却 | 邮箱 | 60 秒 | `code_cd_<email>` |
-| 验证码小时配额 | 邮箱 | 5 次 / 小时 | `code_hr_<email>_<bucket>` |
-| 验证码小时配额 | IP | 20 次 / 小时 | `code_ip_<ip>_<bucket>` |
-| 登录失败 | 账号 | 5 次 / 60 秒 | `loginfail_<account>_<bucket>` |
-| 登录失败 | IP | 20 次 / 60 秒 | `loginfail_ip_<ip>_<bucket>` |
+## 验证码与限流
 
-只统计失败、成功清零；数据库不可用时**不累加**失败次数，避免把服务故障算到用户头上。
-
-## 7.5 口令处理
-
-```mermaid
-flowchart LR
-    A["客户端输入 123456"] -->|"xorString"| B["745230"]
-    B -->|"HTTPS"| C["GateServer"]
-    C -->|"Argon2id"| D["$argon2id$... 存 user.pwd"]
-    D -->|"登录时常量时间校验"| E["成功 / 1009"]
-```
-
-- 客户端发出的不是明文，而是逐字符 XOR 后的字符串；服务端直接对它做 Argon2id。
-- 这是**可逆变形，不是加密**，安全性完全依赖 HTTPS。生产部署必须配证书。
-- 哈希参数由 libsodium 的 INTERACTIVE 档决定，不随配置调整；调整会让历史哈希失效。
-
-## 7.6 TLS
-
-```mermaid
-flowchart LR
-    Conf["[GateServer] SslCert + SslKey"] --> Check{"两项都填?"}
-    Check -->|"否"| Plain["明文 HTTP"]
-    Check -->|"是"| Load["TlsContext::Load"]
-    Load -->|"失败"| Exit["启动失败"]
-    Load -->|"成功"| HTTPS["HTTPS 监听"]
-    HTTPS --> Watch["每 SslReloadSeconds 检查 mtime"]
-    Watch -->|"证书更新"| Reload["热加载，不重启"]
-```
-
-- 只填一项视为配置错误，进程拒绝启动。
-- 证书必须是 `fullchain`（叶子 + 中间 CA），私钥不能带口令。
-- 续期只需覆盖两个文件，默认 60 秒内生效。
-- 客户端 `scheme=https`，`host` 必须是证书域名。
-
-## 7.7 失败与容量
-
-| 情况 | 行为 |
+| 约束 | 网关行为 |
 | --- | --- |
-| Redis 不可用 | 验证码限流、登录失败计数失败 → 返回 `1002`；不降级为放行 |
-| MySQL 不可用 | 查询 5 秒 deadline，超时连接丢弃；返回 `1002` |
-| 哈希队列满 | 立即返回 `1101`，客户端可重试 |
-| 请求超时 | 15 秒关闭连接 |
-| 单机容量 | 受限于 `Password[Threads]`；登录高峰可加到 4，内存峰值约 256 MiB |
+| 同邮箱冷却 60 秒 | 用 Redis 的原子写入和 TTL 占用发码窗口 |
+| 邮箱每小时 5 次，来源 IP 每小时 20 次 | 计数绑定到小时窗口，返回 `1022` 时提示频率限制 |
+| 登录失败每分钟每账号 5 次、每 IP 20 次 | 使用分钟窗口，达到阈值返回 `1105` |
+| 验证码连续错误 5 次 | Redis 脚本清除验证码，返回 `1105` |
+| 验证码成功消费 | Redis 在一次脚本调用内读取、比较与删除，避免两个请求重复消费 |
 
-## 7.8 部署要点
+IP 取自当前 TCP 连接的对端。将网关置于反向代理之后时，应考虑多个客户端共用代理来源地址会影响 IP 配额。
 
-- 网关是唯一对公网暴露的 HTTP 端口；`8090/8091/9090` 也需要公网可达（长连接与资源）。
-- 反向代理场景下要保留真实客户端 IP（用于 IP 限流），当前直接取 socket 对端地址；前置代理时需改为读取可信头。
-- 日志里账号一律脱敏（`MaskEmail`），不打印口令与令牌。
+验证码在 VerifyServer 生成、写缓存并投递。注册先消费验证码，再写账号。改密先校验验证码，进入账号写入流程后再消费并撤销访问权。各步骤的业务错误由 HTTP 的 JSON 响应返回。 [邮件验证服务](10-verify-server.md)
+
+## 改密与账号注销
+
+| 操作 | 数据变化 | 会话动作 |
+| --- | --- | --- |
+| 改密 | 写入新的密码哈希，保留账号 UID 与关系 | 删除令牌，记录待撤销连接，通知 StatusServer 踢出该连接 |
+| 注销 | 将账号改为注销状态，清除凭据与资料、好友和申请，移除活跃群中的成员身份 | 删除令牌并使公开资料缓存失效，再通知 StatusServer |
+| 群主申请注销 | 查询名下活跃群，返回 `1019` 及 `groups` | 先转让或解散相关群聊，再重新申请 |
+
+MySQL 和 Redis 分别承担持久账号数据与在线凭据状态。账号写入事务会检查 Redis 撤销步骤是否成功。两种存储各自提交，故障排查时应分别确认数据库结果、令牌是否撤销，以及下线通知是否送达。
+
+## 配置和排查
+
+- `[GateServer]` 配置监听端口和可选的证书。示例为本机 8080，Docker 的 TLS 示例为 8443。
+- `[Password] Threads`、`QueueLimit` 控制口令任务并行和排队。并行增加会增加 Argon2id 同时占用的内存。
+- `/healthz` 报告 MySQL 和 Redis 的连通性。登录后无法进入聊天时继续检查 StatusServer 到 ChatServer 的选路。接口业务失败使用 JSON `error`，探活依赖异常使用 HTTP 503。
+- 修改认证入口时，需同时核对桌面端的 [AuthService](../client/core/service/authservice.cpp)、现有 [协议测试客户端](../server/tests/integration/TestClient.cpp) 和服务端限流路径。

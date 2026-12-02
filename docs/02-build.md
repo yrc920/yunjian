@@ -1,167 +1,100 @@
-# 02 · 构建与运行
+# 02 · 本地运行
 
-## 2.1 两个独立工程
+用预设构建时，两端都需要 CMake 3.27 或更新版本。桌面端需要包含 Quick、Quick Controls、Multimedia 和 SQLite 驱动的 Qt 6.5 开发环境，服务端依赖通过 [vcpkg 清单](../server/vcpkg.json) 安装。本地先准备 MySQL 和 Redis，可以复用 Docker 中已有的实例。
 
-| 工程 | 目录 | 标准 | 依赖来源 |
-| --- | --- | --- | --- |
-| 客户端 | `client/` | C++17 | 本机 Qt 6.5（`QT_ROOT` 或 Qt Creator Kit） |
-| 服务端 | `server/` | C++20 | vcpkg manifest（`server/vcpkg.json`，baseline 锁定版本） |
+## 1. 准备数据库
 
-两端都用 CMakePresets，命令行、Qt Creator、Visual Studio 共用一份预设。**服务端要求三平台可构建；客户端只支持 Windows / macOS**，Linux 客户端预设保留但不属于发布范围。
+新建一个专用数据库，然后从仓库根目录导入快照。以下示例使用数据库管理员执行，由客户端提示输入密码。
 
-## 2.2 前置
-
-| 工具 | 要求 | 用途 |
-| --- | --- | --- |
-| CMake | ≥ 3.21（后端预设要求 ≥ 3.27） | 预设与运行时 DLL 收集 |
-| Ninja | 任意近期版本 | macOS / Linux 生成器 |
-| Visual Studio | 2026 工具链 | Windows 后端 |
-| vcpkg | 与 `builtin-baseline` 兼容 | 后端依赖 |
-| Qt | 6.5.x：Core / Gui / Widgets / Network / Quick / QuickControls2 / QuickDialogs2 | 客户端 |
-| MinGW | Qt 6.5 自带 `mingw1120_64` | Windows 客户端 |
-
-macOS / Linux 上 `libsodium` 端口走 autotools，需预装：
-
-```bash
-# macOS
-brew install autoconf autoconf-archive automake libtool
-# Debian / Ubuntu
-sudo apt install autoconf autoconf-archive automake libtool
+```sh
+mysql -h 127.0.0.1 -P 3306 -u root -p -e \
+  'CREATE DATABASE yunjian_dev DEFAULT CHARACTER SET utf8mb4'
+mysql -h 127.0.0.1 -P 3306 -u root -p yunjian_dev < backup/yunjian_clean.sql
 ```
 
-## 2.3 后端构建
+两个快照都会先删表再建表。用 [`yunjian_clean.sql`](../backup/yunjian_clean.sql) 从少量测试账号开始，用 [`yunjian.sql`](../backup/yunjian.sql) 查看已有好友、群和消息的状态。给运行服务的 MySQL 账号授予该库的 `SELECT`、`INSERT`、`UPDATE`、`DELETE` 权限。Redis 预先配置好密码。
 
-```bash
+## 2. 构建并启动后端
+
+以下以 Apple Silicon Mac 的 Debug 预设为例。在仓库根目录运行，先把 vcpkg 路径改为本机实际位置。
+
+```sh
+export VCPKG_ROOT="$HOME/vcpkg"
 cd server
-export VCPKG_ROOT=/path/to/vcpkg      # Windows: set VCPKG_ROOT=D:\vcpkg
-cmake --preset macos-clang            # 或 windows-msvc / linux-gcc
+cmake --preset macos-clang
 cmake --build --preset macos-clang
 ```
 
-预设：
+服务从各自的工作目录读取 `config.ini`。首次构建会用示例准备配置。按 [配置参考](05-configuration.md) 核对 `server/build/macos-clang/bin` 各目录内的配置，填入数据库和 Redis 的连接信息，将 `[Mysql] Schema` 指向刚导入的库。收验证码时还需要配置 VerifyServer 的 SMTP 账号。每个实例在独立的终端启动，下面的命令均从仓库根目录执行。启动 ChatServer 后，等其注册成功再登录。
 
-| 预设 | 平台 | 说明 |
-| --- | --- | --- |
-| `windows-msvc`（构建用 `windows-msvc-debug` / `windows-msvc-release`） | Windows | 多配置生成器，产物在 `bin/<服务>/<Config>/` |
-| `macos-clang` / `macos-clang-release` | macOS | Ninja 单配置 |
-| `linux-gcc` / `linux-gcc-release` | Linux | Ninja 单配置 |
-| `linux-docker` | Linux 容器 | 依赖预装到 `/opt/yunjian/vcpkg_installed`，带 ccache |
-
-如果依赖已经装在固定目录，可复用而不触发重新安装：
-
-```bash
-cmake --preset macos-clang \
-  -DVCPKG_MANIFEST_INSTALL=OFF \
-  -DVCPKG_INSTALLED_DIR=/path/to/vcpkg_installed
+```sh
+(cd server/build/macos-clang/bin/StatusServer && ./StatusServer)
+(cd server/build/macos-clang/bin/VerifyServer && ./VerifyServer)
+(cd server/build/macos-clang/bin/ResourceServer && ./ResourceServer)
+(cd server/build/macos-clang/bin/ChatServer && ./ChatServer)
+(cd server/build/macos-clang/bin/ChatServer2 && ./ChatServer)
+(cd server/build/macos-clang/bin/GateServer && ./GateServer)
 ```
 
-### proto 代码生成
+在另一个终端确认网关的数据库和缓存连通。
 
-`server/proto/message.proto` 是全仓唯一来源，构建期生成 C++ 代码并打包为静态库 `yunjian_proto`。改协议字段只需改这一份，然后重新构建；生成物不进入仓库。
+```sh
+curl -fsS http://127.0.0.1:8080/healthz
+```
 
-## 2.4 ChatServer 多实例
+成功时，响应中 `status` 为 `ok`，`mysql` 和 `redis` 为 `true`。登录和附件还分别依赖 ChatServer 和 ResourceServer。
 
-`services/ChatServer/config/` 下每份 `*.ini` 对应一个实例：
+## 3. 构建并启动桌面端
 
-| 配置 | 实例名 | 客户端端口 | gRPC 端口 |
-| --- | --- | --- | --- |
-| `ChatServer.ini` | `chatserver1` | 8090 | 50055 |
-| `ChatServer2.ini` | `chatserver2` | 8091 | 50056 |
+Qt Creator 可以直接打开 [客户端 CMakeLists.txt](../client/CMakeLists.txt)，选用本机的 Qt 6.5 Kit。也可以从仓库根目录运行下面的命令。
 
-构建时按文件名排序取第一份作为主实例，其余实例目录整目录复制主实例产物，再覆盖自己的 `config.ini`：
-
-| 产物目录 | 使用的配置 |
-| --- | --- |
-| `build/<preset>/bin/ChatServer/` | `config/ChatServer.ini` |
-| `build/<preset>/bin/ChatServer2/` | `config/ChatServer2.ini` |
-
-两个目录各自包含可执行文件与 `config.ini`，启动时进入哪个目录就是哪个实例。
-
-新增实例：
-
-1. 复制一份 `ChatServer2.ini.example`，改 `Name / Port / RPCPort / PeerServer`；
-2. 在 StatusServer 的 `[chatservers] Name` 白名单里加上新名字；
-3. 在各实例的 `[PeerServer] Servers` 与 `[<对端名>]` 段补上地址；
-4. 重新配置构建（`CONFIGURE_DEPENDS` 会自动发现新文件）。
-
-## 2.5 客户端构建
-
-```bash
+```sh
+export QT_ROOT="$HOME/Qt/6.5.3/macos"
 cd client
-export QT_ROOT=~/Qt/6.5.3/macos     # Windows 另设 QT_MINGW_ROOT
-cmake --preset macos-clang           # Windows: windows-mingw
+cmake --preset macos-clang
 cmake --build --preset macos-clang
+open build/macos-clang/bin/yunjian.app
 ```
 
-Qt Creator 用户直接打开 `client/CMakeLists.txt`，选择 Qt 6.5 Kit 即可。
+本机的默认网关是 `http://127.0.0.1:8080`。修改地址时，编辑可执行文件同目录下的 `config.ini`，macOS 下在应用包的 `Contents/MacOS/`。完成构建后，可以注册测试账号，或用已有的测试账号登录。
 
-客户端 UI 是纯 QML / Qt Quick；`QApplication` 与 `QSystemTrayIcon` 只提供托盘与通知能力，不创建 QWidget 页面。macOS 的标题栏外观由 `bridge/platform/windowchrome_mac.mm`（Objective-C++）处理，Windows 使用空实现。
+## 各平台预设
 
-## 2.6 产物布局
-
-| 平台 | 后端 | 客户端 |
-| --- | --- | --- |
-| macOS | `server/build/<preset>/bin/<服务或实例>/` | `client/build/<preset>/bin/yunjian.app` |
-| Linux | `server/build/<preset>/bin/<服务或实例>/` | 不发布 |
-| Windows | `server/build/<preset>/bin/<服务或实例>/<Config>/` | `client/build/<preset>/bin/yunjian.exe` |
-
-每个服务目录都包含可执行文件与 `config.ini`。服务按**当前工作目录**读取配置，因此必须进入自身目录启动。
-
-## 2.7 测试
-
-```bash
-cd server
-cmake --preset macos-clang -DBUILD_TESTING=ON
-cmake --build --preset macos-clang
-ctest --preset macos-clang
-```
-
-- `-L unit` 只跑单元测试，秒级，不依赖服务；
-- 集成测试需要本地栈（Gate + Chat + Resource + MySQL + Redis），端口不通时记 `Skipped`；
-- 部署构建加 `-DBUILD_TESTING=OFF`。
-
-详见 [14 测试](14-testing.md)。
-
-## 2.8 打包
-
-### 客户端
-
-| 平台 | 命令 |
-| --- | --- |
-| Windows | `windeployqt --qmldir client/qml bin/yunjian.exe`，随后整目录压缩 |
-| macOS | `macdeployqt bin/yunjian.app -qmldir=client/qml -dmg`（可选签名/公证） |
-
-Qt 6.5 自带 QtQuick Controls 与虚拟键盘之外的最小依赖；`--qmldir` 必须指向 `client/qml`，否则运行时找不到自定义模块。
-
-### 服务端
-
-推荐直接使用 Docker 镜像，不单独分发二进制：
-
-```bash
-cd server
-docker build --platform linux/amd64 -f deploy/docker/Dockerfile -t yunjian-server:amd64 .
-```
-
-镜像内已包含编译工具链、MySQL 8、Redis 与部署脚本；业务代码在容器启动时从仓库拉取并编译。详见 [12 部署与运维](12-deployment.md)。
-
-## 2.9 平台差异
-
-| 维度 | Windows | macOS | Linux |
+| 组件 | 平台 | 配置预设 | 构建预设 |
 | --- | --- | --- | --- |
-| 生成器 | Visual Studio（多配置） | Ninja | Ninja |
-| 后端 triplet | `x64-windows`（动态） | `arm64-osx`（静态为主） | `x64-linux`（静态为主） |
-| 运行时库 | 依赖 DLL 拷到可执行文件目录 | rpath / 系统路径 | rpath / 系统路径 |
-| 客户端编译器 | MinGW 11.2 | AppleClang | 不发布 |
-| 客户端产物 | `yunjian.exe` | `yunjian.app` | — |
-| CA 证书 | 无系统 PEM，依赖 OpenSSL 默认目录 | `/etc/ssl/cert.pem` | `/etc/ssl/certs/ca-certificates.crt` |
+| 服务端 | Apple Silicon macOS · AppleClang、Ninja | `macos-clang` / `macos-clang-release` | 同配置预设 |
+| 服务端 | Linux x64 · GCC、Ninja | `linux-gcc` / `linux-gcc-release` | 同配置预设 |
+| 服务端 | Windows x64 · Visual Studio 2026、MSVC | `windows-msvc` | `windows-msvc-debug` / `windows-msvc-release` |
+| 桌面端 | macOS · AppleClang、Ninja | `macos-clang` / `macos-clang-release` | 同配置预设 |
+| 桌面端 | Windows x64 · Qt 套件的 MinGW、Ninja | `windows-mingw` / `windows-mingw-release` | 同配置预设 |
 
-## 2.10 常见问题
+Windows 桌面端通过命令行构建时，在当前 PowerShell 会话将 `QT_ROOT` 指向 Qt 的 `mingw_64` 目录，将 `QT_MINGW_ROOT` 指向配套的 `Tools\mingw1120_64`。Windows 服务端使用 `VCPKG_ROOT`，多配置产物在对应服务目录的 `Debug/` 或 `Release/` 中。查看完整配置和运行平台条件时，分别在 `client/`、`server/` 内执行 `cmake --list-presets`。
 
-| 现象 | 处理 |
+下一步可参考 [测试与验收](14-testing.md) 或 [Docker 部署](12-deployment.md)。
+
+## 使用本机 Docker 的数据库
+
+若已有 MySQL 和 Redis 容器，可以在宿主机运行后端，仅把数据库相关配置指向已映射的端口。这种方式便于逐个服务在 IDE 下调试。Docker 部署版可以直接运行所有服务，证书、卷与端口映射遵循部署手册。 [Docker 部署](12-deployment.md)
+
+下面的命令适用于 **MySQL 容器已经通过 `MYSQL_ROOT_PASSWORD` 设置管理员口令**的本机测试环境。把 `mysql-dev` 换成实际容器名。命令创建独立库，再通过容器的 MySQL 客户端导入。
+
+```sh
+docker exec mysql-dev sh -c \
+  'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE yunjian_dev DEFAULT CHARACTER SET utf8mb4"'
+docker exec -i mysql-dev sh -c \
+  'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot yunjian_dev' < backup/yunjian_clean.sql
+```
+
+宿主机启动的服务需要使用容器映射到宿主机的地址和端口。Redis 容器内是默认端口而宿主机映射是 6380 时，原生服务的 `[Redis] Port` 应填 6380。
+
+## 核对构建产物
+
+| 产物 | 位置或命令 |
 | --- | --- |
-| 找不到 vcpkg | 设置 `VCPKG_ROOT` 后重开终端或 IDE |
-| 找不到 Qt 6.5 | 设置 `QT_ROOT`，或在 Qt Creator 里选 Kit |
-| MinGW 报错 | `QT_MINGW_ROOT` 必须是 Qt 6.5 自带的 `mingw1120_64` |
-| 新增 ini 没生成目录 | `CONFIGURE_DEPENDS` 偶尔不触发，手动重跑 `cmake --preset ...` |
-| 启动即报配置缺失 | 确认在服务自己的产物目录内启动，且 `config.ini` 存在 |
-| 链接报 `boost_charconv` 未定义 | 确认 vcpkg 已安装 `boost-mysql` 及其依赖 |
+| 原生服务端 | 单配置在 `server/build/<预设>/bin/<服务目录>/`，MSVC 多配置目标还有配置名子目录 |
+| 聊天实例 | `ChatServer/`、`ChatServer2/` 内均运行 ChatServer 可执行文件，实例名与端口由各自 INI 决定 |
+| macOS 桌面端 | `client/build/<预设>/bin/yunjian.app`，环境配置在应用包内 |
+| Windows 桌面端 | `client/build/<预设>/bin/yunjian.exe`，如构建机找到 `windeployqt`，构建规则会调用它部署依赖 |
+| 测试 | 在相应项目目录用 `ctest --list-presets` 查预设，也可用 `ctest --test-dir <构建目录> -N` 核对已注册用例 |
+
+后台也可以按服务目标构建，例 `cmake --build --preset macos-clang --target ChatServer`。只改了 INI 时，检查运行目录中的副本。新增聊天实例依赖实例配置目录的 `.ini` 文件，还需配套更新 StatusServer 白名单和其他内部调用方。 [配置参考](05-configuration.md)

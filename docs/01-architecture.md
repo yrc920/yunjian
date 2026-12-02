@@ -1,215 +1,82 @@
-# 01 · 架构设计
+# 01 · 系统架构
 
-## 1.1 设计原则
+云笺的客户端通过网关完成账号接入，通过聊天长连接收发业务指令和事件，通过资源连接传输文件。后端由五类服务组成，Docker 示例用两个 ChatServer 进程展示同一账号的跨实例路由与消息转发。
 
-| 原则 | 落地方式 |
-| --- | --- |
-| **控制面与数据面分离** | 登录路由、令牌、租约集中在 StatusServer；消息只在 ChatServer 与客户端之间流动 |
-| **状态外置** | 在线位置、租约、验证码、缓存全部在 Redis；服务进程本身无状态，可重启 |
-| **先持久化再投递** | 消息写入 MySQL 成功后才回执，投递失败不影响历史一致性 |
-| **按连接串行、按会话分片** | 单条连接的消息严格有序；不同连接在 4 个逻辑线程上并行 |
-| **失败快速、语义明确** | 数据库/缓存不可用时返回可重试错误码，不静默降级；超时全部有界 |
-| **一套代码多实例** | ChatServer 的实例名、端口、对端列表全部来自配置，镜像不变 |
+## 服务与通信
 
-## 1.2 分层
+![桌面端三个接入通道、五类服务与数据存储](assets/architecture.png)
 
-```mermaid
-flowchart TB
-    subgraph Client["客户端"]
-        QML["QML 界面"] --> Bridge["Bridge 模型与命令"]
-        Bridge --> Service["core/service 业务服务"]
-        Service --> Net["network：HTTP / TCP / 资源 TCP"]
-        Service --> Store["core/store 本地 SQLite"]
-        Service --> Mgr["UserMgr 唯一数据源"]
-    end
-
-    subgraph Edge["接入层"]
-        Gate["GateServer"]
-    end
-
-    subgraph Control["控制面"]
-        Verify["VerifyServer"]
-        Status["StatusServer"]
-    end
-
-    subgraph Data["数据面"]
-        Chat["ChatServer × N"]
-        Resource["ResourceServer"]
-    end
-
-    Net -->|"HTTP"| Gate
-    Net -->|"TCP"| Chat
-    Net -->|"TCP"| Resource
-    Gate --> Verify
-    Gate --> Status
-    Chat --> Status
-```
-
-**依赖方向**：`qml → bridge → core/service → network`，反向不允许。网络层只负责收发，不解释业务；业务层不直接操作 QML 对象；`UserMgr` 是内存数据的唯一写入点。
-
-## 1.3 进程与线程
-
-| 进程 | IO 线程 | 业务线程 | 关键约束 |
+| 边界 | 协议 | 主要数据 | 调用方 |
 | --- | --- | --- | --- |
-| GateServer | 1 个 `io_context` | `PasswordPool`（默认 2 线程） | 哈希不占 IO 线程；队列满回 `1101` |
-| StatusServer | gRPC 线程池 | 无 | 每次租约变更是一条 Lua 脚本，原子完成 |
-| ChatServer | `IOContextPool`（= CPU 核数） | 4 个逻辑分片 + 1 个投递线程 + 1 个归档线程 | 同连接串行；跨实例 RPC 只在投递线程 |
-| VerifyServer | gRPC 线程池 | 无 | 发信同步执行，超时由 SMTP 客户端控制 |
-| ResourceServer | `IOContextPool` | 4 个逻辑线程 + 4 个落盘线程 + 2 个下载线程 | 同一文件按名字哈希到固定线程，避免并发写 |
+| 客户端到 GateServer | HTTP / HTTPS | 认证输入、业务错误、登录凭据和服务地址 | `AuthService` |
+| 客户端到 ChatServer | TCP / TLS，紧凑 JSON 帧 | 聊天登录、联系人、群、消息、已读与撤回 | `TcpMgr` |
+| 客户端到 ResourceServer | TCP / TLS，JSON 头加二进制 | 上传进度、下载偏移、文件分片 | `FileTcpMgr` |
+| 服务间调用 | gRPC / Protobuf | 实例登记、在线路由、踢线、转发、邮件和资源状态 | 各服务的 RPC 客户端 |
+| 持久数据 | MySQL 经典协议 | 账号、好友、群、会话、消息和归档 | GateServer、ChatServer、ResourceServer |
+| 短期状态 | Redis | 令牌、租约、实例、资料缓存、验证码、上传进度 | 后端服务 |
+| 文件数据 | 本地磁盘或挂载卷 | 资源原件和上传中间文件 | ResourceServer |
 
-```mermaid
-flowchart LR
-    subgraph Chat["ChatServer 进程"]
-        IO["IO 线程池<br/>收发帧"] --> Q["4 个逻辑分片<br/>按 session_id 哈希"]
-        Q --> DB["MySQL / Redis"]
-        Q --> DQ["投递线程<br/>RPC 截止 800ms"]
-        Q --> AR["归档线程<br/>每 24h 一批"]
-    end
-```
-
-> **为什么按连接分片而不是按消息类型**：同一连接的消息必须按序处理（例如先发文本再撤回）。按连接哈希可以保证顺序，同时让不同连接并行。
-
-## 1.4 注册
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant U as 客户端
-    participant G as GateServer
-    participant V as VerifyServer
-    participant R as Redis
-    participant M as MySQL
-
-    U->>G: POST /get_verifycode {email}
-    G->>R: 冷却 60s + 邮箱 5 次/小时 + IP 20 次/小时
-    G->>V: gRPC GetVerifyCode(email)
-    V->>R: SETEX code_<email> 600s
-    V-->>G: 0 / 1023
-    G-->>U: {error, email}
-    U->>G: POST /user_register {email,user,passwd,confirm,verifycode}
-    G->>R: 校验验证码
-    G->>G: PasswordPool 哈希 Argon2id
-    G->>M: 查重 + INSERT + LAST_INSERT_ID
-    G->>R: 删除验证码（一次性）
-    G-->>U: {error, uid, email, user}
-```
-
-## 1.5 登录与会话租约
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant U as 客户端
-    participant G as GateServer
-    participant S as StatusServer
-    participant C as ChatServer
-    participant R as Redis
-    participant Old as 旧实例
-
-    U->>G: POST /user_login
-    G->>G: 失败计数检查 → 校验口令
-    G->>S: GetChatServer(uid)
-    S->>R: SETEX utoken_<uid> 7d
-    S->>R: 读实例集合，按 sessions/capacity 选路
-    S-->>G: token + host/port + 资源地址
-    G-->>U: 登录结果
-    U->>C: 2001 uid + token
-    C->>R: 比对 utoken_<uid>
-    C->>S: AllocateSession(uid, sid, instance)
-    S->>R: Lua：epoch+1，写 sess_<uid>，返回旧实例
-    S-->>C: epoch + 90s
-    S-)Old: KickSession（异步）
-    C-->>U: 2002 快照
-```
-
-租约的三种结局：
-
-| 场景 | 结果 |
-| --- | --- |
-| 续租成功 | `RenewSessions` 刷新 TTL；返回状态 0 |
-| 被更高 epoch 顶替 | 旧连接续租返回状态 2，ChatServer 主动断开并推 `2007(reason=1)` |
-| 租约过期 | 续租时按原 `session_id` 重新授予，避免状态服务短暂故障导致全员掉线 |
-
-## 1.6 单聊消息与跨实例转发
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant A as 发送方
-    participant C1 as ChatServer 1
-    participant DB as MySQL
-    participant SR as SessionRouter
-    participant C2 as ChatServer 2
-    participant B as 接收方
-
-    A->>C1: 4007
-    C1->>DB: 写消息、推进会话
-    C1-->>A: 4008
-    C1->>SR: Lookup(uid)
-    alt 命中本实例
-        C1->>B: 4009
-    else 命中其他实例
-        C1->>C2: gRPC NotifyTextChatMsg
-        C2->>B: 4009
-    else 离线或路由失效
-        C1->>SR: Invalidate + 回源一次
-    end
-```
-
-路由缓存：在线 30 秒、私聊离线 1 秒、群聊离线 5 秒。缓存只用于加速，权威始终是 `sess_<uid>`。
-
-## 1.7 群消息广播
-
-群消息不逐个成员查路由，而是：
-
-1. 从 `conversation_member` 取全部成员；
-2. 调 `BatchLookupRoute` 一次拿到在线成员 → 实例映射；
-3. 本实例成员直接投递；
-4. 其他实例按实例聚合，**每个实例只发一次 gRPC**，由对方实例再分发给本地成员；
-5. 发送者自己跳过。
-
-这样 N 个成员最多产生"实例数"次 RPC，而不是 N 次。
-
-## 1.8 资源上传
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as 客户端
-    participant Chat as ChatServer
-    participant DB as MySQL
-    participant Res as ResourceServer
-    participant Redis as Redis
-
-    C->>Chat: 4010 / 4013（先落库占位）
-    Chat-->>C: 4011 / 4014（message_id）
-    loop 每 64KB 一片
-        C->>Res: 6001 / 6007 {md5,name,seq,...} + 数据
-        Res->>Redis: 每 16 片或 1MB 落一次进度
-        Res-->>C: 回执（trans_size）
-    end
-    Res->>Res: 最后一片改名，去掉 .part
-    Res->>Chat: gRPC NotifyImageUploaded
-    Chat->>DB: upload_state=1
-    Chat-->>接收方: 4012 / 4015
-```
-
-## 1.9 容错边界
-
-| 故障 | 行为 |
-| --- | --- |
-| Redis 不可用 | 登录/续租失败并返回 `1101`；已建立连接继续工作到下一次续租 |
-| MySQL 不可用 | 查询带 5 秒 deadline，连接标记污染后丢弃；返回 `1002` |
-| 状态服务故障 | 续租失败，租约 90 秒后过期；恢复后按原 `session_id` 重新授予 |
-| 对端实例不可达 | 投递 RPC 截止 800 ms，消息已在库，接收方下次登录可见 |
-| 客户端断线 | 1/2/4/8/15 秒退避重连 6 次；被顶号或凭证失效不重连 |
-| 单帧过大 | 服务端回 `1106` 后继续服务；资源通道单帧上限 128 KB |
-
-## 1.10 扩展点
-
-| 维度 | 当前 | 扩展方式 |
+| 服务 | 实例配置 | 深入阅读 |
 | --- | --- | --- |
-| 消息吞吐 | ChatServer 多实例 | 增加配置实例并登记白名单；状态服务自动参与选路 |
-| 在线状态 | Redis 单实例 | Redis Cluster 需把 `sess_/epoch_` 放同一 slot（按 uid 哈希） |
-| 资源存储 | 本地磁盘 | 替换 `FileSystem` 的落盘实现或前置对象存储 |
-| 消息保留 | 一年后归档到 `chat_message_archive` | 调整 `[Archive]`，或把归档表迁到冷存储 |
+| 账号与准入 | GateServer | [07 网关](07-gate-server.md) |
+| 令牌、租约与实例 | StatusServer | [08 状态服务](08-status-server.md) |
+| 会话与消息 | ChatServer，每实例各有一个对外 TCP 和一个内部 RPC 端口 | [09 聊天服务](09-chat-server.md) |
+| 验证码投递 | VerifyServer | [10 验证服务](10-verify-server.md) |
+| 文件与头像 | ResourceServer | [11 资源服务](11-resource-server.md) |
+
+## 登录、连接接管与重连
+
+![登录选路、TCP 登录、租约更新与断线恢复](assets/session-flow.png)
+
+### 登录阶段
+
+1. 桌面端把邮箱和密码交给 GateServer。网关验证凭据后请求 StatusServer 返回聊天节点、资源地址和令牌。
+2. StatusServer 使用实例白名单和负载状态选择入口。默认根据当前会话数与容量权重的比值比较候选，避开处于排空状态的实例。
+3. 桌面端建立到 ChatServer 的 TCP 或 TLS 连接，发送 UID 和令牌。ChatServer 验证身份，再向 StatusServer 申请租约，将连接绑定到 UID。
+4. 聊天登录成功后，客户端应用首批好友和会话数据，按游标补页，并准备资源连接。聊天实例定期批量更新在线租约与自身负载。
+
+### 接管和恢复
+
+同一账号的租约记录实例名、`session_id` 和 `epoch`。当新连接接管时，先更新 Redis 中的当前世代，再异步通知旧连接。旧连接上的释放或续租必须匹配其身份标识，避免迟到的网络请求覆盖新租约。
+
+网络中断时，客户端保留可用的本机数据和令牌，以 `/resume_chat` 重新获取入口，再完成一次聊天登录。若网关明确报告凭据已失效或账号需要重新认证，客户端回到登录入口。主动登出、改密和注销通过账号状态和租约检查撤销访问。 [客户端状态恢复](06-client.md)
+
+## 消息、资源与状态同步
+
+![文本和附件的提交流程](assets/message-flow.png)
+
+### 跨实例投递
+
+- **单聊**先查本机连接或目标的在线路由。同实例直接用当前 TCP 连接推送，异实例通过 ChatService 转交。接收端恰好换了实例时，可让失效路由出缓存后再查一次。
+- **群聊**按成员批量查询在线路由，再按目标实例聚合。自己的实例和其他实例分别投递，接收侧仍要定位到本机当前连接。
+- **文件**走独立资源连接。聊天先登记未就绪消息，资源完成后更新状态。服务器用在线路由发送就绪通知，离线场景通过数据库状态补偿。
+
+### 哪些状态允许延迟
+
+| 状态 | 权威来源 | 客户端如何追上 |
+| --- | --- | --- |
+| 账号与好友权限 | MySQL 当前记录 | 登录快照、好友/资料事件与主动请求 |
+| 当前在线位置 | Redis 租约 | 心跳续租、重连重新选路 |
+| 已提交的消息内容 | MySQL 在线历史 | 按 `message_id` 分页，请求重发用客户端标识去重 |
+| 撤回与资源就绪 | 消息状态和 `change_seq` | 实时事件，或用变更游标补齐 |
+| 单聊已读 | 成员读位置 | 对端已读推送，或会话快照与心跳摘要 |
+| 本地草稿和聊天视窗 | 当前设备 | 桌面端的会话模型和本地缓存 |
+
+一次实时推送失败不以上游业务提交回滚收尾。服务端保留已提交内容，由客户端重连时分别比较普通消息游标与变更游标。Redis 和 MySQL 各自承担状态与持久化，部署、备份和故障恢复时也按这两个边界处理。
+
+## 执行模型
+
+| 组件 | 调度与耗时工作 |
+| --- | --- |
+| 网关 | Asio 负责连接读写，口令校验与部分账号工作进入口令任务池，发邮件的 RPC 使用独立任务池 |
+| 聊天 | 连接 I/O 与逻辑分片分开，同一连接按 `session_id` 进入同一逻辑队列。跨实例推送用独立投递队列 |
+| 资源 | 解析和授权在逻辑线程中处理，上传写入和下载读取交给文件任务。分片续传按已落盘位置恢复 |
+| 状态 | gRPC 处理调用，Redis 脚本在服务端原子更新少量相关键。对旧会话的踢线异步发出 |
+| 桌面端 | Qt UI 线程管理页面和模型，聊天和文件各有网络线程，历史搜索可在独立连接查询本地 SQLite |
+
+## 如何读与改
+
+- **增加用户可见能力**，沿 QML 组件、Bridge、Service、协议路由、DAO 和回执逆向追踪。涉及实时事件时，同时找负责应用该事件的客户端状态层。
+- **调整协议**，先核对公共 [Protocol.h](../server/common/protocol/Protocol.h) 与 [message.proto](../server/proto/message.proto)，再查两端编码、服务端校验、客户端回执和测试。
+- **调整存储**，同时检查查询索引、备份快照和客户端游标含义。 [数据模型](04-data-model.md)
+- **增加部署实例**，配置实例名、客户端公布地址、内部 RPC 地址和白名单。源码支持带配置启动多个实例，仓库的 Compose 默认拓扑是固定的两个聊天实例。 [配置参考](05-configuration.md) · [运行边界](16-limitations.md)

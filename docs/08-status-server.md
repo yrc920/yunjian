@@ -1,165 +1,77 @@
-# 08 · StatusServer
+# 08 · StatusServer · 实例路由与会话租约
 
-StatusServer 是控制面的单一事实来源：谁在线、在哪个实例、令牌是否有效、新登录应该落到哪台机器。
+StatusServer 保存当前能接收客户端的聊天实例，负责登录令牌、租约和在线位置。它提供内部 gRPC 接口，由网关、聊天和资源服务调用。
 
-## 8.1 职责
+[系统架构](01-architecture.md) · [gRPC 定义](../server/proto/message.proto) · [实例配置](../server/services/StatusServer/config.ini.example)
 
-| 能力 | RPC | 调用方 |
+## 组件与状态
+
+| 文件 | 责任 |
+| --- | --- |
+| [main.cpp](../server/services/StatusServer/main.cpp) | 初始化 Redis、gRPC 和进程退出顺序 |
+| [StatusServiceImpl.cpp](../server/services/StatusServer/rpc/StatusServiceImpl.cpp) | RPC 入口、参数校验、选路和租约编排 |
+| [InstanceRegistry.cpp](../server/services/StatusServer/registry/InstanceRegistry.cpp) | 实例白名单、注册、负载心跳、排空、选路 |
+| [SessionRegistry.cpp](../server/services/StatusServer/registry/SessionRegistry.cpp) | 用 Redis 脚本分配、续租、释放、登出和查询在线位置 |
+| [ChatControlClient.cpp](../server/services/StatusServer/rpc/ChatControlClient.cpp) | 异步向目标 ChatServer 发出 `KickSession` |
+
+### 实例如何进入选路
+
+1. ChatServer 以 `[SelfServer] Name` 调用 `RegisterInstance`。StatusServer 核对 `[chatservers] Name` 白名单，保存客户端地址、内部 RPC 地址和 `Capacity`。
+2. 聊天实例周期上报连接数与已认证会话数。实例常规 TTL 为 90 秒，心跳周期为 30 秒。注册记录过期后，实例需要重新注册才会回到候选列表。
+3. `GetChatServer` 跳过排空或不可用实例，比较 `sessions / capacity`。负载相同用实例名称打破平局。`Capacity` 是选路权重，`Pick` 仍会比较达到标称容量的实例。
+4. 客户端得到面向自己的聊天地址和 StatusServer 配置中发布的资源地址。服务间踢线和通知用实例的内部 RPC 地址。
+
+| 地址 | 配置含义 |
+| --- | --- |
+| `AdvertiseHost` 和聊天 `Port` | 桌面端应能访问的地址与端口 |
+| `AdvertiseRpcHost` 和 `RPCPort` | 内部 ChatServer RPC 所用地址与端口 |
+| StatusServer 的 `[ResourceServer] Host/Port` | 随网关登录或续接响应交给客户端的资源通道地址 |
+
+## 令牌、租约与世代
+
+| 状态 | 标识 | 用途 |
 | --- | --- | --- |
-| 选路并签发令牌 | `GetChatServer` | GateServer |
-| 分配会话租约 | `AllocateSession` | ChatServer |
-| 续租与心跳 | `RenewSessions` | ChatServer |
-| 释放 / 登出 | `ReleaseSession` / `LogoutSession` | ChatServer |
-| 查询在线位置 | `LookupRoute` / `BatchLookupRoute` | ChatServer / ResourceServer |
-| 实例注册 | `RegisterInstance` / `UnregisterInstance` / `DrainInstance` | ChatServer |
-| 顶号通知 | `KickSession`（下行） | Status → Chat |
+| 登录令牌 | `utoken_<uid>`，7 天 | 按密码登录签发，续接核对已有令牌，聊天连接成功分配租约时续期 |
+| 在线租约 | `sess_<uid>`，90 秒 | 记录 `session_id`、实例名与 `epoch`，供转发、续租和释放使用 |
+| 最近世代 | `epoch_<uid>`，写入后 24 小时 | 结合 Redis 时间生成新的连接世代，避免旧连接误清理 |
+| 撤销标记 | `revoked_session_<uid>`，3 分钟 | 改密或注销时定位应被关闭的旧连接 |
 
-## 8.2 Redis 数据
+### 从网关签发到聊天连接接管
 
-| 键 | 结构 | TTL | 含义 |
-| --- | --- | --- | --- |
-| `utoken_<uid>` | string | 7 天 | 访问令牌，登录时覆盖 |
-| `sess_<uid>` | hash | 90 秒 | `sid` / `inst` / `epoch` |
-| `epoch_<uid>` | string | 24 小时 | 近期租约序号 |
-| `sess_rate_<uid>` | string | 10 秒 | 登录频率计数（5 次） |
-| `inst_<name>` | hash | 90 秒 | 客户端地址、RPC 地址、容量、连接数、排空状态 |
+- **选择路由。** 网关提交 UID。密码登录请求新的令牌，续接请求携带旧令牌并走其有效性核对。这个 RPC 返回入口地址，实际在线租约在聊天 TCP 登录时建立。
+- **分配租约。** `AllocateSession` 先确认令牌和实例，再由 Redis 脚本原子更新。相同 `session_id` 的重试可复用现有世代。对不同连接的分配按 UID 限流，每 10 秒窗口最多 5 次。
+- **接管连接。** 新租约提交后异步踢旧实例。踢线被延迟或丢失时，旧连接的续租会看到自己已被接管。
+- **续租或恢复。** `RenewSessions` 同时刷新实例负载并返回每个连接的续租结果。租约已过期时，若世代仍匹配、令牌仍存在且没有更高世代的连接，脚本可重建租约，否则返回失效。
+- **释放或退出。** 普通断线匹配连接标识和世代后释放在线位置，令牌仍可用于续接。主动登出匹配后同时删除租约和令牌。
 
-```mermaid
-erDiagram
-    inst ||--o{ sess : "承载"
-    sess ||--|| epoch : "同一 uid"
-```
+改密或注销由 GateServer 写下撤销标记并吊销令牌。`DisconnectRevokedSession` 用仍可查到的租约定位目标，同样走异步踢线。用旧连接做释放和退出时，匹配条件可以保护已经接管的新连接。
 
-## 8.3 登录选路
+## RPC 查阅
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant G as GateServer
-    participant S as StatusServer
-    participant R as Redis
+| 类别 | RPC |
+| --- | --- |
+| 入口与分配 | `GetChatServer`、`AllocateSession` |
+| 在线维护 | `RenewSessions`、`ReleaseSession`、`LogoutSession`、`DisconnectRevokedSession` |
+| 路由查询 | `LookupRoute`、`BatchLookupRoute` |
+| 实例管理 | `RegisterInstance`、`DrainInstance`、`UnregisterInstance` |
 
-    G->>S: GetChatServer(uid)
-    S->>R: 按 [chatservers] Name 读取对应的 inst_<name>
-    S->>S: 过滤 draining / 地址不全 / 已过期
-    S->>S: 比较 sessions / capacity（交叉相乘）
-    S->>R: SETEX utoken_<uid> 7d
-    S-->>G: token + host/port + 资源地址
-```
+`DrainInstance` 将实例标记为排空，新的入口分配会避开它。排空状态体现在实例心跳和选路结果中，已有连接的后续处理由运行中的 ChatServer 决定。停止进程时，ChatServer 会请求注销实例并清理连接。
 
-选路规则：
+## 排查路由问题
 
-1. 实例必须未排空、客户端地址与 RPC 端口完整；
-2. 按 `sessions / capacity` 取最小，容量大的实例承担更多；
-3. 比值相同按实例名排序，保证多次选路结果稳定，便于排查；
-4. 没有可用实例返回 `1101`。
+- **网关成功但客户端连不上。** 核对聊天实例发布地址和资源地址，尤其区分客户端地址与内部 RPC 地址。容器内地址通常无法由宿主机之外的桌面端直接访问。
+- **多个实例只有一个收到新登录。** 查看实例登记、TTL、排空状态和 `sessions/capacity`，并确认实例名与白名单匹配。
+- **频繁顶替或续租失败。** 用 UID、实例名、`session_id`、`epoch` 串起网关、StatusServer 和 ChatServer 的日志，分别检查重复登录与依赖不可用。
+- **Redis 重启。** 在线路由和令牌可能需要重新建立。已持久化消息仍可从 MySQL 取得，客户端能否自动恢复取决于当前令牌和缓存状态。 [数据模型](04-data-model.md)
 
-## 8.4 会话租约
+## 验证一轮租约接管
 
-### 分配（`AllocateSession`）
+| 步骤 | 日志和 RPC 中应看到的关联 |
+| --- | --- |
+| 注册两个实例 | 两个实例名及端口分别出现，心跳不断刷新已注册实例 |
+| 用一个账号建立连接 A | `AllocateSession` 记录 UID、实例和世代 |
+| 同账号建立连接 B | 形成更高世代，旧实例收到 `KickSession` 或旧连接在续租时被判定失效 |
+| A 的断开处理到达 | `ReleaseSession` 仅接受匹配的 `session_id` 与 `epoch`，B 的路由仍有效 |
+| 在 B 主动退出 | `LogoutSession` 移除当前租约和令牌，用原令牌续接会失败 |
 
-Lua 脚本一次完成：
-
-```text
-若 sess_<uid>.sid == 本次 sid：
-    续期，返回 {0, epoch, "", ""}
-否则：
-    INCR sess_rate_<uid>，首次设置 10 秒过期
-    超过 5 次 → {-1, 0, "", ""}（TooManyRequests）
-    epoch = max(epoch_<uid> + 1, 当前租约 epoch + 1, 当前毫秒时间)
-    写 epoch_<uid>，TTL 24 小时
-    写 sess_<uid> = {sid, inst, epoch}，TTL 90 秒
-    返回 {1, epoch, 旧实例, 旧 sid}
-```
-
-要点：
-
-- **先校验令牌，再动租约**：失败的登录不产生任何状态变更，也不会把旧设备踢掉。
-- 当前租约中的 epoch 与近期计数共同保证活跃连接的围栏顺序。长期离线账号的计数到期后，以 Redis 当前时间作为新基准。
-- 分配成功后，状态服务异步通知旧实例踢人；即使通知丢失，旧连接下一次续租也会被围栏。
-
-### 续租（`RenewSessions`）
-
-```text
-sid 匹配 → 续期 90 秒，返回 0
-sid 已被替换 → 返回 2（Fenced）
-租约不存在 → 按原 sid 重新授予，返回 1
-```
-
-"租约不存在就重新授予"是刻意设计：状态服务短暂故障导致 TTL 过期时，不应该让全部在线用户掉线。
-
-### 释放（`ReleaseSession`）
-
-必须同时匹配 `sid` 与 `epoch` 才删除，旧连接的清理永远删不掉新会话。不匹配只记日志。
-
-### 状态机
-
-```mermaid
-stateDiagram-v2
-    [*] --> Offline
-    Offline --> Online: Allocate（写 sess_/epoch_）
-    Online --> Online: Renew（30s）
-    Online --> Fenced: 新登录 epoch 更高
-    Online --> Offline: Release / Logout
-    Fenced --> Offline: 旧连接断开
-    Online --> Offline: 90s 未续租
-    Offline --> Online: 重新登录（epoch 继续增大）
-```
-
-## 8.5 实例注册与排空
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as ChatServer
-    participant S as StatusServer
-    participant R as Redis
-
-    C->>S: RegisterInstance(name, host, rpc, capacity)
-    S->>R: 校验白名单 → 写 inst_<name>（TTL 90s）
-    loop 每 30 秒
-        C->>S: RenewSessions(conn_count, session_count, items[])
-        S->>R: 刷新实例 TTL 与统计
-    end
-    S-->>C: draining 标记
-```
-
-- 白名单来自 `[chatservers] Name`；留空表示接受任意实例，只用于调试。
-- 实例 90 秒无心跳即过期，不再参与选路。
-- `DrainInstance(name, grace)` 把实例标记为排空，新登录不再分配；已在线用户继续服务，宽限期 0–3600 秒。
-- 实例主动下线调用 `UnregisterInstance`，立即从集合与哈希删除。
-
-## 8.6 踢人
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant S as StatusServer
-    participant C as 旧 ChatServer
-    participant U as 旧客户端
-
-    S->>S: Allocate 返回旧 inst/sid
-    S-)C: KickSession（uid、新 epoch、旧 sid）
-    C->>C: 校验 sid 与 epoch 是否仍匹配
-    C->>U: 2007 reason=1
-    C->>U: 关闭连接
-```
-
-- 踢人只发通知，不等待结果；旧连接即使没收到，也会在下一次续租返回 2 后自行断开。
-- `KickSession` 校验 `sid` 与 `epoch`，避免误踢已经重新登录的新连接。
-
-## 8.7 故障语义
-
-| 故障 | 影响 | 兜底 |
-| --- | --- | --- |
-| StatusServer 重启 | 内存无状态，Redis 仍在，租约继续有效 | 恢复后正常服务 |
-| Redis 不可用 | 登录选路、续租、踢人全部失败 | 返回 `1101`；连接在租约过期前继续工作 |
-| 实例表残留 | 过期实例仍出现在集合里 | `List()` 顺手清理过期成员 |
-| 踢人通知丢失 | 旧连接短暂在线 | 续租 Fenced 兜底 |
-| 登录频率过高 | 同一 uid 10 秒内超过 5 次 | 返回 `1105`，防止重连风暴互踢 |
-
-## 8.8 部署
-
-- StatusServer 目前是单实例；它本身无状态，重启不影响 Redis 中的租约。
-- 要水平扩展需要把 `sess_<uid>` 与 `epoch_<uid>` 固定到同一 Redis 分片，并保证同一 uid 的租约变更串行；当前通过进程内按 uid 分片的互斥锁实现。
-- 端口 50052 只对内部开放，不要映射到公网。
+定位跨实例消息时，先从在线路由区分连接位于哪台聊天实例，再看 ChatServer 的路由缓存与推送失败。定位旧连接残留时，优先比较两端上报的 `epoch`、连接标识和撤销原因。 [聊天联调](14-testing.md#协议集成测试)

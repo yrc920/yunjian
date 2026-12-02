@@ -1,253 +1,104 @@
-# 04 · 数据模型
+# 04 · 数据与存储
 
-## 4.1 总览
+MySQL 保存账号、联系人、会话与消息，Redis 保存在线路由和短期状态，桌面端使用 SQLite 缓存当前设备的数据。附件本体保存在 ResourceServer 管理的目录里，数据库记录引用和状态。
 
-持久化分三层：**MySQL** 存业务事实，**Redis** 存在线状态与短期缓存，**客户端 SQLite** 存本地副本。三者的权威顺序是 MySQL > Redis（可重建）> SQLite（可丢弃）。
+## MySQL
 
-```mermaid
-erDiagram
-    user ||--o{ friend : "self_id"
-    user ||--o{ friend_apply : "from_uid / to_uid"
-    user ||--o{ conversation_member : "uid"
-    conversation ||--o{ conversation_member : "thread_id"
-    conversation ||--o{ chat_message : "thread_id"
-    chat_message ||--o{ chat_message_archive : "归档"
-
-    user {
-        int uid PK
-        varchar name UK
-        varchar email UK
-        varchar pwd
-        varchar nick
-        varchar desc
-        tinyint sex
-        varchar icon
-    }
-    friend {
-        int self_id PK
-        int friend_id PK
-        varchar back
-        varchar tags
-    }
-    friend_apply {
-        bigint id PK
-        int from_uid
-        int to_uid
-        tinyint status
-        varchar descs
-        varchar back_name
-        varchar tags
-    }
-    conversation {
-        bigint thread_id PK
-        tinyint thread_type
-        varchar dm_key UK
-        varchar name
-        int owner_id
-        varchar icon
-        int icon_owner
-        tinyint state
-        varchar notice
-        bigint last_message_id
-        timestamp last_message_at
-        timestamp created_at
-    }
-    conversation_member {
-        bigint thread_id PK
-        int uid PK
-        tinyint role
-        varchar nickname
-        tinyint muted
-        bigint last_read_message_id
-        timestamp joined_at
-    }
-    chat_message {
-        bigint message_id PK
-        bigint thread_id
-        int sender_id
-        int recv_id
-        varchar client_msg_id
-        text content
-        timestamp created_at
-        tinyint state
-        tinyint upload_state
-        tinyint msg_type
-        varchar mentions
-    }
-    chat_message_archive {
-        bigint message_id PK
-        bigint thread_id
-        text content
-        timestamp created_at
-        timestamp archived_at
-    }
-```
-
-## 4.2 表设计要点
-
-### `user`
-
-| 列 | 说明 |
+| 表 | 用途 |
 | --- | --- |
-| `uid` | 自增主键，全局唯一 |
-| `name` / `email` | 唯一键；用户名用于搜索与登录，邮箱登录时统一小写 |
-| `pwd` | libsodium Argon2id 字符串，包含盐与参数 |
-| `nick` / `desc` / `sex` / `icon` | 公开资料；`icon` 是资源名，空表示用默认头像 |
+| `user` | 账号、邮箱、口令哈希、公开资料和注销时间 |
+| `friend` | 以 `(self_id, friend_id)` 表示单向好友关系，保存自己的备注和标签 |
+| `friend_apply` | 按申请人和接收人记录好友申请 |
+| `conversation` | 单聊或群聊，含群主、群资料、最近消息和会话变更序号 |
+| `conversation_member` | 会话成员、角色、群昵称、免打扰与已读游标 |
+| `chat_message` | 在线历史，含撤回、附件就绪和同步变更序号 |
+| `chat_message_archive` | 按原消息号存储已归档的历史 |
 
-注册依赖 `LAST_INSERT_ID()` 返回 uid：0 表示重名/重邮箱，-1 表示数据库失败。
+单聊按双方 UID 计算 `dm_key`，同一对账号复用一个会话。消息保存客户端生成的 `client_msg_id`，以会话、发送者和该标识为去重键。成员的 `last_read_message_id` 只向前推进，列表据此计算未读和提及。列含义也可在导入后的数据库管理工具中查看，表结构见 [`yunjian_clean.sql`](../backup/yunjian_clean.sql)。
 
-### `friend`
+### 在线历史与归档
 
-**双向各一行**，主键 `(self_id, friend_id)`，不再有自增 id。备注与标签跟随方向：A 给 B 的备注只影响 A 的列表。
+- 会话保留最近消息号和 `change_revision`，消息记录自身的 `change_seq`。设备可以分别补齐新增消息，以及已保存消息的撤回和附件就绪变化。
+- 在线历史查询限定最近 365 天。ChatServer 的归档任务默认也按 365 天分批搬运，两项行为各自生效。调整归档保留参数时，在线读接口仍按源码中的查询窗口返回。
+- 新设备从在线历史开始同步，归档记录不走常规客户端历史接口。已有设备仍可查看其本地保留的记录。资源下载会独立核对在线与归档消息中的附件引用，以及请求者当前的权限。
 
-判断"是否好友"必须两行都在（`COUNT(*) = 2`），只有一行时发送消息会被拒绝。
+## Redis
 
-### `friend_apply`
-
-`(from_uid, to_uid)` 唯一；重复申请复用同一行，`status` 复位为 0。
-
-| status | 含义 |
+| 键或用途 | 生命周期 |
 | --- | --- |
-| 0 | 待处理 |
-| 1 | 已通过 |
-| 2 | 预留（当前客户端只提供同意） |
+| `utoken_<uid>` 登录令牌 | 7 天，成功建立聊天会话时续期 |
+| `sess_<uid>` 在线租约 | 90 秒，由聊天实例批量续租 |
+| `epoch_<uid>` 最近租约世代 | 写入时设 24 小时过期 |
+| `inst_<name>` 聊天实例状态 | 常规注册和心跳设 90 秒，实例每 30 秒报告一次 |
+| `code_<email>` 邮件验证码 | 10 分钟，成功使用后消费 |
+| `ubaseinfo_<uid>`、`nameinfo_<name>` 账号资料快照 | 1 小时，资料更新时刷新或失效 |
+| `file_upload_<uid>_<md5>` 上传进度 | 1 小时，分片进行时刷新 |
+| 登录失败和发码计数 | 按限流窗口过期 |
 
-索引 `(to_uid, id)` 服务"我收到的申请"，`(from_uid, id)` 服务"我发出的申请"。
+在线路由的键名在 [`CacheKeys.h`](../server/common/cache/CacheKeys.h)，会话核对和原子更新在 [`SessionRegistry.cpp`](../server/services/StatusServer/registry/SessionRegistry.cpp)。缓存失效时，在线客户端可能需要重连或重新登录。持久聊天历史从 MySQL 读取。
 
-### `conversation`
+## 本地 SQLite 与文件
 
-单聊与群聊共用一张表，`thread_type` 1 单聊 / 2 群聊。
+每个账号在应用数据目录的 `users/<uid>/chat.db` 中保存独立的 SQLite 数据库。会话、消息、好友、标签、群资料和本地隐藏记录由 [`LocalStore`](../client/core/store/localstore.h) 维护。账号切换后使用对应的本地目录，聊天搜索在当前设备可用的历史内进行。
 
-| 列 | 说明 |
+服务端文件目录由 ResourceServer 的 `[Storage] Path` 指定，Docker 中挂载到 `resource-data` 卷。过期的上传中间文件和失去业务引用的孤立资源会由清理任务巡检。备份聊天数据时，应同时备份 MySQL 和资源目录，以保留附件引用对应的文件。
+
+## 本地数据快照
+
+| 文件 | 导入后的初始状态 |
 | --- | --- |
-| `dm_key` | 单聊去重键 `小uid:大uid`，唯一索引；群聊为 NULL |
-| `name` / `owner_id` | 群名与群主；单聊为空与 0 |
-| `icon` / `icon_owner` | 群头像资源名与上传者 uid |
-| `state` | 群解散软删；列表查询统一 `state = 0` |
-| `last_message_id` / `last_message_at` | 会话排序与增量同步游标，只前进 |
+| [`backup/yunjian_clean.sql`](../backup/yunjian_clean.sql) | 只有 UID 1003–1005 的测试账号，关系、会话和消息为空。UID 1001、1002 留空，新注册从 1006 开始。 |
+| [`backup/yunjian.sql`](../backup/yunjian.sql) | 带账号、好友、群和聊天记录的联调快照。 |
 
-索引 `(state, last_message_at, thread_id)` 与列表查询 `WHERE state = 0 ORDER BY last_message_at DESC, thread_id DESC` 完全对齐。
+快照导入会重建目标表，用于专用测试库。Docker 首次启动默认只初始化表结构，详见 [Docker 部署](12-deployment.md)。
 
-### `conversation_member`
+## 关键索引与写入约束
 
-成员、角色、群昵称、免打扰与**唯一已读游标**。
+![账号、单向好友、会话成员、在线消息和归档之间的关系](assets/data-model.png)
 
-| 列 | 说明 |
+| 约束或索引 | 使用场景 |
 | --- | --- |
-| `role` | 0 成员 / 1 管理员 / 2 群主 |
-| `nickname` | 我在本群的昵称，不修改 `user.nick` |
-| `muted` | 群免打扰 |
-| `last_read_message_id` | 已读位置；未读数 = 该会话中 `message_id > 游标` 且不是自己发的消息数 |
+| `user.uk_user_name`、`uk_user_email` | 按用户名搜索，按邮箱登录与校验注册冲突 |
+| `friend PRIMARY (self_id, friend_id)` | 查询本人的好友和备注，检查双方是否分别保留关系 |
+| `friend_apply.uk_apply_pair` | 同一申请方与接收方的申请记录复用，按双方各自的列表索引查询 |
+| `conversation.uk_conversation_dm` | 单聊使用排序后的两个 UID 构造 `dm_key`，唯一键约束并发打开同一单聊 |
+| `conversation.idx_conversation_owner` | 注销时快速查询活跃群主身份 |
+| `conversation.idx_conversation_last`、`conversation_member.idx_member_uid` | 查当前账号参加的活跃会话，按最近活动时间与会话 ID 翻页 |
+| `chat_message.uk_chat_client_msg` | 重试时根据 `(thread_id, sender_id, client_msg_id)` 查找已提交消息 |
+| `chat_message.idx_chat_message_thread`、`idx_chat_changes` | 分别按消息号和变更序号同步 |
+| `chat_message.idx_chat_created` | 归档任务按时间选取批次 |
+| 在线消息、归档消息的 `idx_*_sender_resource` | 检查上传者名下文件是否仍被消息引用 |
 
-外键 `thread_id → conversation`，`ON DELETE CASCADE`；索引 `(uid, thread_id)` 服务"我参与的会话"。
+外键连接在线消息及成员到会话。好友、申请、历史发送者、群主等引用通过业务规则按 UID 或会话 ID 管理。账号注销后保留 UID 和注销标识，聊天记录仍能识别历史发件人。
 
-### `chat_message`
+### 修改时容易混淆的字段
 
-| 列 | 说明 |
+| 字段 | 含义 |
 | --- | --- |
-| `client_msg_id` | 客户端 UUID；与 `(thread_id, sender_id)` 组成幂等键 |
-| `content` | 文本正文；图片是资源名；视频/文件是 JSON 元数据；合并转发是快照 JSON |
-| `state` | 0 正常 / 1 已撤回 |
-| `upload_state` | 0 资源未就绪 / 1 已就绪 |
-| `msg_type` | 0 文本 / 1 图片 / 2 视频 / 3 文件 / 4 群系统 / 7 合并转发 |
-| `mentions` | 逗号分隔的 uid 串，最多 2048 字节 |
+| `conversation.last_message_id` / `last_message_at` | 最新消息与活动排序所需的会话汇总 |
+| `conversation.change_revision` / `chat_message.change_seq` | 会话内递增的变更标记与消息最后一次修改的位置 |
+| `conversation_member.last_read_message_id` | 该成员在此会话已读到的位置。单聊的发送端读状态使用对端同一字段 |
+| `chat_message.state` / `upload_state` | 是否撤回，以及资源是否就绪。撤回和上传完成各自推进对应状态 |
+| `conversation.state` / `user.deleted_at` | 群或会话是否仍活跃、账号是否已注销。两者分别参与业务权限判断 |
+| `conversation.icon_owner` / `chat_message.sender_id` | 资源所处的 UID 目录，供下载与无引用文件清理 |
 
-索引：
+事务内完成会话的消息提交和汇总更新。归档任务先选取并锁定一批在线消息，写入归档后再删除这批在线行。资源服务查权限与引用时会查询在线和归档表，避免归档后仍有引用的附件被误认为孤立文件。 [聊天 DAO](../server/services/ChatServer/storage/ChatDao.cpp) · [资源 DAO](../server/services/ResourceServer/storage/MysqlDao.cpp)
 
-- `(thread_id, message_id)`：会话内分页；
-- `(created_at, message_id)`：归档扫描；
-- 幂等唯一键 `(thread_id, sender_id, client_msg_id)`：重发只保留一条。
+## SQLite 的缓存表与恢复
 
-### `chat_message_archive`
-
-无外键，结构与主表一致，多一列 `archived_at`。归档线程每批 2000 条，先 `INSERT IGNORE` 再 `DELETE`，重复执行安全。
-
-## 4.3 典型查询
-
-### 会话列表
-
-```sql
-SELECT c.thread_id, c.thread_type, UNIX_TIMESTAMP(c.last_message_at),
-       c.name, c.owner_id, c.icon, c.icon_owner,
-       cm.role, cm.muted, cm.last_read_message_id,
-       (SELECT COUNT(*) FROM chat_message m
-         WHERE m.thread_id = c.thread_id
-           AND m.message_id > cm.last_read_message_id
-           AND m.sender_id <> ?) AS unread
-FROM conversation c
-JOIN conversation_member cm ON cm.thread_id = c.thread_id AND cm.uid = ?
-WHERE c.state = 0
-ORDER BY c.last_message_at DESC, c.thread_id DESC
-LIMIT ?
-```
-
-每行还带 `at_me`：最近未读消息的 `mentions` 是否包含自己。登录首屏最多 50 条，后续按 `(last_message_at, thread_id)` 复合游标翻页。
-
-### 历史消息
-
-```sql
-SELECT message_id, sender_id, recv_id, client_msg_id, content,
-       msg_type, state, upload_state, mentions, UNIX_TIMESTAMP(created_at),
-       message_id <= (SELECT last_read_message_id FROM conversation_member
-                       WHERE thread_id = ? AND uid = ?) AS is_read
-FROM chat_message
-WHERE thread_id = ? AND message_id < ?
-ORDER BY message_id DESC
-LIMIT ?
-```
-
-客户端拿到后按 `message_id` 升序渲染；`load_more` 表示还能继续向前翻。
-
-### 批量写入
-
-单聊在会话锁内核对双方都属于该会话，并且仍是双向好友。一条 `INSERT ... VALUES (...),(...)` 写完整批，再按客户端消息 ID 取回数据库里的原消息。最后消息的编号和时间在同一事务中按更大的编号更新。
-
-## 4.4 Redis 键空间
-
-| 键 | 类型 | TTL | 写入方 | 用途 |
-| --- | --- | --- | --- | --- |
-| `utoken_<uid>` | string | 7 天，登录续期 | Status / Chat | 访问令牌；重置密码时删除 |
-| `ubaseinfo_<uid>` | string JSON | 1 小时 | Chat / Resource | 用户资料缓存 |
-| `nameinfo_<name>` | string | 1 小时 | Chat | 用户名 → uid |
-| `sess_<uid>` | hash | 90 秒 | Status | `sid / inst / epoch`，在线租约 |
-| `epoch_<uid>` | string | 24 小时 | Status | 近期租约序号 |
-| `sess_rate_<uid>` | string | 10 秒 | Status | 登录频率限制（5 次 / 10 秒） |
-| `inst_<name>` | hash | 90 秒 | Chat → Status | 实例地址、容量、连接数、排空标记 |
-| `code_<email>` | string | 600 秒 | Verify | 验证码 |
-| `code_cd_<email>` | string | 60 秒 | Gate | 验证码冷却 |
-| `code_hr_<email>_<bucket>` | string | 1 小时 | Gate | 邮箱小时配额（5 次） |
-| `code_ip_<ip>_<bucket>` | string | 1 小时 | Gate | IP 小时配额（20 次） |
-| `loginfail_<account>_<bucket>` | string | 60 秒 | Gate | 登录失败计数（5 次） |
-| `loginfail_ip_<ip>_<bucket>` | string | 60 秒 | Gate | IP 登录失败计数（20 次） |
-| `file_upload_<uid>_<md5>` | string JSON | 1 小时 | Resource | 上传进度、路径、归属 |
-
-约定：
-
-- 所有键都带业务前缀，禁止裸键；
-- 限流键的 bucket 用 `time / 窗口秒数`，跨窗口自然失效；
-- `sess_` 与 `epoch_` 必须落在同一 Redis 分片（按 uid 哈希），否则 Lua 原子性失效。
-
-## 4.5 客户端本地库
-
-路径 `<AppData>/YunJian/yunjian/users/<uid>/chat.db`，SQLite schema v4，WAL 模式。
-
-| 表 | 内容 |
+| 客户端数据 | 使用场景 |
 | --- | --- |
-| `thread` | 会话、置顶/免打扰/隐藏、草稿、最后一条预览、未读与 `at_me` |
-| `message` | 消息副本、状态、资源名、本地路径、撤回标记 |
-| `friend` | 好友资料与备注 |
-| `friend_tag` | 好友标签 |
-| `grp` | 群资料、角色、群头像、群昵称 |
-| `group_member` | 群成员缓存 |
+| `thread` | 会话预览、排序、同步游标、草稿及本地展示 |
+| `message` | 消息正文、资源元数据、服务端消息号与本地收发状态 |
+| `friend`、`friend_tag` | 登录过程可预展示的联系人与标签 |
+| `grp`、`group_member` | 群资料和成员的本地快照 |
+| `hidden_message` | 当前设备上隐藏的消息标识，避免同步后重新展示 |
 
-本地库只存"已经下发过的数据"，服务端仍是权威。清空本地库不会丢消息，重新登录会按 `last_message_id` 拉回。
+本地数据库启用 WAL，正常关闭会尝试合并 WAL。切换账号时关闭上一账号的连接，打开新账号的路径。搜索按当前设备已保存的历史查询，可以限制在单个会话。资源本地文件是否存在由客户端另行检查，聊天状态与本机已下载状态分别解释。 [SQLite 建表](../client/core/store/localstore.cpp) · [历史查询](../client/core/store/localstoremessages.cpp)
 
-## 4.6 数据保留
+## 新增字段时的核对范围
 
-| 数据 | 保留策略 |
-| --- | --- |
-| `chat_message` | 默认 365 天，之后搬到 `chat_message_archive` |
-| `chat_message_archive` | 长期保留，可另行归档到冷存储 |
-| `friend_apply` | 长期保留；重新申请复位状态 |
-| 已解散群 | `state = 1` 软删，成员与消息保留 |
-| 资源文件 | 删除好友或撤回消息不会删文件；由配额与人工清理控制 |
+1. 确认字段属于账号、关系、会话、成员或消息哪一层，追踪当前的写入事务和更新顺序。
+2. 评估读接口是否需要一起调整索引或成员过滤，尤其是会话列表、归档与附件授权。
+3. 同步更新两份 SQL 快照中的表结构。Docker 初始化脚本负责新环境建表，并在启动时应用代码中列出的结构检查。
+4. 涉及客户端缓存时，对照 SQLite 的建表、读取、批量写入、搜索与同步游标。 [配置与部署](12-deployment.md) · [测试与验收](14-testing.md)
