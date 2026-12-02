@@ -1,179 +1,163 @@
--- YunJian 数据库快照（干净库：仅 5 个演示账号，无好友/会话/消息）
--- 适用：MySQL 8.0+ / 9.x，字符集 utf8mb4
+-- 云笺空库快照：仅包含 UID 1003–1005 的测试账号。
 -- 导入：mysql -uroot -p yunjian < backup/yunjian_clean.sql
---
--- 表关系：
---   user                账号与公开资料
---   friend              每行保存一个方向的好友关系。互为好友时有两行。
---   friend_apply        好友申请，一对 (from_uid,to_uid) 只有一条，重新申请复位状态
---   conversation        单聊与群聊的统一会话；单聊用 dm_key 去重，群聊用 state 软删
---   conversation_member 成员、角色、群昵称、免打扰与已读游标
---   chat_message        消息主表；幂等键 (thread_id,sender_id,client_msg_id)
---   chat_message_archive 存放移出在线消息表的历史行。归档批次按 created_at 筛选。
+-- UID 1001、1002 留空，后续注册从 1006 开始。
 
 SET NAMES utf8mb4;
 SET TIME_ZONE = '+00:00';
-SET FOREIGN_KEY_CHECKS = 0;
-SET UNIQUE_CHECKS = 0;
 
-DROP TABLE IF EXISTS `chat_message`;
+-- 按依赖关系逆序删除，再正序建表。
+SET FOREIGN_KEY_CHECKS = 0;
 DROP TABLE IF EXISTS `chat_message_archive`;
+DROP TABLE IF EXISTS `chat_message`;
 DROP TABLE IF EXISTS `conversation_member`;
 DROP TABLE IF EXISTS `conversation`;
-DROP TABLE IF EXISTS `friend`;
 DROP TABLE IF EXISTS `friend_apply`;
+DROP TABLE IF EXISTS `friend`;
 DROP TABLE IF EXISTS `user`;
+SET FOREIGN_KEY_CHECKS = 1;
 
--- ---------------------------------------------------------------------------
--- 账号
--- name/email 唯一；pwd 存 libsodium Argon2id 字符串，不存明文
--- ---------------------------------------------------------------------------
+-- 账号与公开资料
 CREATE TABLE `user` (
-  `uid`   int NOT NULL AUTO_INCREMENT,
-  `name`  varchar(64)  COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  `email` varchar(254) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  `pwd`   varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  `nick`  varchar(64)  COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  `desc`  varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  `sex`   tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 未知 1 男 2 女',
-  `icon`  varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  `deleted_at` datetime DEFAULT NULL,
+  `uid`        int NOT NULL AUTO_INCREMENT COMMENT '账号 UID，注销后仍用于关联历史会话',
+  `name`       varchar(64)  NOT NULL DEFAULT '' COMMENT '唯一用户名，可按此搜索账号',
+  `email`      varchar(254) NOT NULL DEFAULT '' COMMENT '登录和接收验证码的邮箱',
+  `pwd`        varchar(255) NOT NULL DEFAULT '' COMMENT 'Argon2id 密码哈希',
+  `nick`       varchar(64)  NOT NULL DEFAULT '' COMMENT '显示昵称，为空时使用用户名',
+  `desc`       varchar(255) NOT NULL DEFAULT '' COMMENT '个性签名',
+  `sex`        tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 未知，1 男，2 女',
+  `icon`       varchar(255) NOT NULL DEFAULT '' COMMENT '头像资源名，为空时由界面显示占位头像',
+  `deleted_at` datetime DEFAULT NULL COMMENT '注销时间（UTC），NULL 表示账号未注销',
   PRIMARY KEY (`uid`),
   UNIQUE KEY `uk_user_name` (`name`),
   UNIQUE KEY `uk_user_email` (`email`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=1006 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='账号与公开资料';
 
--- ---------------------------------------------------------------------------
--- 好友关系按方向保存。删除自己这一行时，对方的备注与标签仍属于对方。
--- ---------------------------------------------------------------------------
+-- 按方向保存的好友关系
 CREATE TABLE `friend` (
-  `self_id`   int NOT NULL,
-  `friend_id` int NOT NULL,
-  `back`      varchar(64)  COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  `tags`      varchar(512) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '[]',
-  PRIMARY KEY (`self_id`,`friend_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `self_id`   int NOT NULL COMMENT '保存此方向关系的账号 UID',
+  `friend_id` int NOT NULL COMMENT '关系对端的 UID',
+  `back`      varchar(64)  NOT NULL DEFAULT '' COMMENT '当前账号给对端的备注，仅本方向可见',
+  `tags`      varchar(512) NOT NULL DEFAULT '[]' COMMENT '当前账号给对端添加的标签，保存为 JSON 数组文本',
+  PRIMARY KEY (`self_id`, `friend_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='按方向保存的好友关系';
 
--- ---------------------------------------------------------------------------
--- 好友申请：重新申请时复用同一行，只把状态复位为 0
--- ---------------------------------------------------------------------------
+-- 好友申请及处理状态
 CREATE TABLE `friend_apply` (
-  `id`        bigint unsigned NOT NULL AUTO_INCREMENT,
-  `from_uid`  int NOT NULL,
-  `to_uid`    int NOT NULL,
-  `status`    tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 待处理 1 已通过 2 已拒绝',
-  `descs`     varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  `back_name` varchar(64)  COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  `tags`      varchar(512) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '[]',
+  `id`        bigint unsigned NOT NULL AUTO_INCREMENT COMMENT '申请记录编号',
+  `from_uid`  int NOT NULL COMMENT '发起申请的账号 UID',
+  `to_uid`    int NOT NULL COMMENT '接收申请的账号 UID',
+  `status`    tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 待处理，1 已通过，2 已拒绝',
+  `descs`     varchar(255) NOT NULL DEFAULT '' COMMENT '发给对方的申请留言',
+  `back_name` varchar(64)  NOT NULL DEFAULT '' COMMENT '申请方预设的好友备注，通过后写入申请方的关系行',
+  `tags`      varchar(512) NOT NULL DEFAULT '[]' COMMENT '申请方预设的好友标签，保存为 JSON 数组文本',
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_apply_pair` (`from_uid`,`to_uid`),
-  KEY `idx_apply_to` (`to_uid`,`id`),
-  KEY `idx_apply_from` (`from_uid`,`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  UNIQUE KEY `uk_apply_pair` (`from_uid`, `to_uid`),
+  KEY `idx_apply_to` (`to_uid`, `id`),
+  KEY `idx_apply_from` (`from_uid`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='好友申请及处理状态';
 
--- ---------------------------------------------------------------------------
--- 会话：单聊与群聊共用；thread_type 1 单聊 / 2 群聊
--- state=1 表示群已解散，成员与消息保留，列表查询按 state=0 过滤
--- ---------------------------------------------------------------------------
+-- 单聊与群聊会话
 CREATE TABLE `conversation` (
-  `thread_id`       bigint unsigned NOT NULL AUTO_INCREMENT,
-  `thread_type`     tinyint unsigned NOT NULL DEFAULT 1,
-  `dm_key`          varchar(32) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '单聊去重键：小uid:大uid',
-  `name`            varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  `owner_id`        int NOT NULL DEFAULT 0,
-  `icon`            varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '群头像资源名，单聊为空',
-  `icon_owner`      int NOT NULL DEFAULT 0 COMMENT '群头像上传者，下载时按它定位目录',
-  `state`           tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 正常 1 已解散',
-  `notice`          varchar(500) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  change_revision bigint unsigned NOT NULL DEFAULT 0,
-  `last_message_id` bigint unsigned NOT NULL DEFAULT 0,
-  `last_message_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `created_at`      timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `thread_id`       bigint unsigned NOT NULL AUTO_INCREMENT COMMENT '会话 ID，单聊和群聊共用',
+  `thread_type`     tinyint unsigned NOT NULL DEFAULT 1 COMMENT '1 单聊，2 群聊',
+  `dm_key`          varchar(32) DEFAULT NULL COMMENT '单聊去重键，格式为小 UID:大 UID；群聊为 NULL',
+  `name`            varchar(64) NOT NULL DEFAULT '' COMMENT '群聊名称，单聊标题使用对端资料',
+  `owner_id`        int NOT NULL DEFAULT 0 COMMENT '群主 UID，单聊为 0',
+  `icon`            varchar(255) NOT NULL DEFAULT '' COMMENT '群头像资源名，单聊为空',
+  `icon_owner`      int NOT NULL DEFAULT 0 COMMENT '群头像上传者 UID，用于定位资源目录',
+  `state`           tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 正常，1 已解散',
+  `notice`          varchar(500) NOT NULL DEFAULT '' COMMENT '群公告',
+  `change_revision` bigint unsigned NOT NULL DEFAULT 0 COMMENT '会话内最新消息变更序号，供客户端增量同步',
+  `last_message_id` bigint unsigned NOT NULL DEFAULT 0 COMMENT '会话最新消息号，未发送消息时为 0',
+  `last_message_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '会话最近活动时间，供会话列表排序',
+  `created_at`      timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '会话创建时间',
   PRIMARY KEY (`thread_id`),
   UNIQUE KEY `uk_conversation_dm` (`dm_key`),
-  KEY `idx_conversation_owner` (`owner_id`,`state`),
-  KEY `idx_conversation_icon` (`icon_owner`,`icon`),
-  KEY `idx_conversation_last` (`state`,`last_message_at`,`thread_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  KEY `idx_conversation_owner` (`owner_id`, `state`),
+  KEY `idx_conversation_icon` (`icon_owner`, `icon`),
+  KEY `idx_conversation_last` (`state`, `last_message_at`, `thread_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='单聊与群聊会话';
 
--- ---------------------------------------------------------------------------
--- 会话成员：last_read_message_id 是唯一已读游标，未读数由它推导
--- ---------------------------------------------------------------------------
+-- 会话成员与个人设置
 CREATE TABLE `conversation_member` (
-  `thread_id`            bigint unsigned NOT NULL,
-  `uid`                  int NOT NULL,
-  `role`                 tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 成员 1 管理员 2 群主',
-  `nickname`             varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '我在本群的昵称',
-  `muted`                tinyint unsigned NOT NULL DEFAULT 0,
-  `last_read_message_id` bigint unsigned NOT NULL DEFAULT 0,
-  `joined_at`            timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`thread_id`,`uid`),
-  KEY `idx_member_uid` (`uid`,`thread_id`),
+  `thread_id`            bigint unsigned NOT NULL COMMENT '成员所在的会话 ID',
+  `uid`                  int NOT NULL COMMENT '成员账号 UID',
+  `role`                 tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 成员，1 管理员，2 群主',
+  `nickname`             varchar(32) NOT NULL DEFAULT '' COMMENT '成员在此群的昵称，为空时使用账号资料',
+  `muted`                tinyint unsigned NOT NULL DEFAULT 0 COMMENT '是否开启会话免打扰',
+  `last_read_message_id` bigint unsigned NOT NULL DEFAULT 0 COMMENT '该成员已读到的最大消息号，0 表示尚未上报',
+  `joined_at`            timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '成员加入此会话的时间',
+  PRIMARY KEY (`thread_id`, `uid`),
+  KEY `idx_member_uid` (`uid`, `thread_id`),
   CONSTRAINT `fk_member_conversation` FOREIGN KEY (`thread_id`)
     REFERENCES `conversation` (`thread_id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='会话成员与个人设置';
 
--- ---------------------------------------------------------------------------
--- 消息：created_at 与 message_id 同时提供时间显示与会话内排序
--- mentions 保存逗号分隔的成员 UID；正文显示名可随成员资料独立更新。
--- ---------------------------------------------------------------------------
+-- 在线聊天消息
 CREATE TABLE `chat_message` (
-  `message_id`   bigint unsigned NOT NULL AUTO_INCREMENT,
-  `thread_id`    bigint unsigned NOT NULL,
-  `sender_id`    int NOT NULL,
-  `recv_id`      int NOT NULL DEFAULT 0 COMMENT '单聊为接收者；群聊固定 0',
-  change_seq bigint unsigned NOT NULL DEFAULT 0,
-  `client_msg_id` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  `content`      text COLLATE utf8mb4_unicode_ci NOT NULL,
-  `created_at`   timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `state`        tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 正常 1 已撤回',
-  `upload_state` tinyint unsigned NOT NULL DEFAULT 1 COMMENT '0 资源未上传 1 已就绪',
-  `msg_type`     tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 文本 1 图片 2 视频 3 文件 4 群系统 7 合并转发',
-  `mentions`     varchar(2048) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
+  `message_id`    bigint unsigned NOT NULL AUTO_INCREMENT COMMENT '服务端消息号，用于定位和排序',
+  `thread_id`     bigint unsigned NOT NULL COMMENT '消息所属会话',
+  `sender_id`     int NOT NULL COMMENT '发送者 UID',
+  `recv_id`       int NOT NULL DEFAULT 0 COMMENT '单聊接收者 UID，群消息为 0',
+  `change_seq`    bigint unsigned NOT NULL DEFAULT 0 COMMENT '消息最近一次变更序号，用于同步撤回和附件就绪状态',
+  `client_msg_id` varchar(64) NOT NULL DEFAULT '' COMMENT '客户端或系统提供的消息标识，用于重发去重',
+  `content`       text NOT NULL COMMENT '消息内容，存储格式由 msg_type 决定',
+  `created_at`    timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '消息入库时间',
+  `state`         tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 正常，1 已撤回',
+  `upload_state`  tinyint unsigned NOT NULL DEFAULT 1 COMMENT '0 资源未上传，1 已就绪',
+  `msg_type`      tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 文本，1 图片，2 视频，3 文件，4 群系统，7 合并转发',
+  `mentions`      varchar(2048) NOT NULL DEFAULT '' COMMENT '被提及成员的 UID 列表，以逗号分隔',
   PRIMARY KEY (`message_id`),
-  UNIQUE KEY `uk_chat_client_msg` (`thread_id`,`sender_id`,`client_msg_id`),
-  KEY `idx_chat_message_thread` (`thread_id`,`message_id`),
-  KEY idx_chat_changes (thread_id,change_seq),
-  KEY `idx_chat_created` (`created_at`,`message_id`),
-  KEY `idx_chat_sender_resource` (`sender_id`,`msg_type`),
+  UNIQUE KEY `uk_chat_client_msg` (`thread_id`, `sender_id`, `client_msg_id`),
+  KEY `idx_chat_message_thread` (`thread_id`, `message_id`),
+  KEY `idx_chat_changes` (`thread_id`, `change_seq`),
+  KEY `idx_chat_created` (`created_at`, `message_id`),
+  KEY `idx_chat_sender_resource` (`sender_id`, `msg_type`),
   CONSTRAINT `fk_message_conversation` FOREIGN KEY (`thread_id`)
     REFERENCES `conversation` (`thread_id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='在线聊天消息';
 
--- ---------------------------------------------------------------------------
--- 归档：无外键；归档线程先 INSERT IGNORE 再 DELETE，重复执行安全
--- ---------------------------------------------------------------------------
+-- 归档聊天消息
 CREATE TABLE `chat_message_archive` (
-  `message_id`   bigint unsigned NOT NULL,
-  `thread_id`    bigint unsigned NOT NULL,
-  `sender_id`    int NOT NULL,
-  `recv_id`      int NOT NULL DEFAULT 0,
-  `client_msg_id` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  `content`      text COLLATE utf8mb4_unicode_ci NOT NULL,
-  `created_at`   timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `state`        tinyint unsigned NOT NULL DEFAULT 0,
-  `upload_state` tinyint unsigned NOT NULL DEFAULT 1,
-  `msg_type`     tinyint unsigned NOT NULL DEFAULT 0,
-  `mentions`     varchar(2048) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
-  `archived_at`  timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `message_id`    bigint unsigned NOT NULL COMMENT '服务端消息号，用于定位和排序',
+  `thread_id`     bigint unsigned NOT NULL COMMENT '消息所属会话',
+  `sender_id`     int NOT NULL COMMENT '发送者 UID',
+  `recv_id`       int NOT NULL DEFAULT 0 COMMENT '单聊接收者 UID，群消息为 0',
+  `client_msg_id` varchar(64) NOT NULL DEFAULT '' COMMENT '客户端或系统提供的消息标识，用于重发去重',
+  `content`       text NOT NULL COMMENT '消息内容，存储格式由 msg_type 决定',
+  `created_at`    timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '消息入库时间',
+  `state`         tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 正常，1 已撤回',
+  `upload_state`  tinyint unsigned NOT NULL DEFAULT 1 COMMENT '0 资源未上传，1 已就绪',
+  `msg_type`      tinyint unsigned NOT NULL DEFAULT 0 COMMENT '0 文本，1 图片，2 视频，3 文件，4 群系统，7 合并转发',
+  `mentions`      varchar(2048) NOT NULL DEFAULT '' COMMENT '被提及成员的 UID 列表，以逗号分隔',
+  `archived_at`   timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '消息移入归档表的时间',
   PRIMARY KEY (`message_id`),
-  KEY `idx_archive_thread` (`thread_id`,`message_id`),
+  KEY `idx_archive_thread` (`thread_id`, `message_id`),
   KEY `idx_archive_time` (`created_at`),
-  KEY `idx_archive_sender_resource` (`sender_id`,`msg_type`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  KEY `idx_archive_sender_resource` (`sender_id`, `msg_type`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='归档聊天消息';
 
--- ---------------------------------------------------------------------------
--- 演示账号（密码均为 123456，客户端 xor 后发送 745230）
--- ---------------------------------------------------------------------------
-INSERT INTO `user` (`uid`,`name`,`email`,`pwd`,`nick`,`desc`,`sex`,`icon`) VALUES
-(1001,'西故','3099154616@qq.com','$argon2id$v=19$m=262144,t=3,p=1$bD899q54K8vMwy+5fc7JKA$/jVJP8RyQj0mFzJqY/56T2F9f3SB74NSBm9Lxc0XoZ8','yunjian','',0,''),
-(1002,'霄宫','yunjian920@163.com','$argon2id$v=19$m=262144,t=3,p=1$o/CzQVrUYHFP1kQbYhSztw$7KdjCxJlu0I7uDrmqqIivmuBUfII15hYy66h3Q6H870','烟花','',1,''),
-(1003,'test1','123@123.com','$argon2id$v=19$m=65536,t=2,p=1$tXdYqduAQZKxtsyo3ac+rQ$voCSwFb/G2QfrcmexfKS8KLxyTaDS3TWC3bmVmzy6WU','','',0,''),
-(1004,'test2','456@456.com','$argon2id$v=19$m=65536,t=2,p=1$gNlpRDd7H5TFIwsvI/uZVQ$sh+mt+qXh0xQ0fA5Ij1E75KRnWrUVl4MMlFihDbccUs','','',0,''),
-(1005,'test3','789@789.com','$argon2id$v=19$m=65536,t=2,p=1$8B35hu43rJDUBr0yoqwExA$5HzrZBveaYnAXzXgcKc1d+lixv6vkbvVcWmxOi2F65Q','','',0,'');
+-- 快照数据
+START TRANSACTION;
 
--- 种子库只保留 5 个演示账号；好友、申请、会话、消息均为空，
--- 需要关系时由客户端重新发起申请，避免洗库后自带好友。
+INSERT INTO `user`
+  (`uid`, `name`, `email`, `pwd`, `nick`, `desc`, `sex`, `icon`)
+VALUES
+  (1003, 'test1', '123@123.com',
+    '$argon2id$v=19$m=65536,t=2,p=1$tXdYqduAQZKxtsyo3ac+rQ$voCSwFb/G2QfrcmexfKS8KLxyTaDS3TWC3bmVmzy6WU', '', '', 0,
+    ''),
+  (1004, 'test2', '456@456.com',
+    '$argon2id$v=19$m=65536,t=2,p=1$gNlpRDd7H5TFIwsvI/uZVQ$sh+mt+qXh0xQ0fA5Ij1E75KRnWrUVl4MMlFihDbccUs', '', '', 0,
+    ''),
+  (1005, 'test3', '789@789.com',
+    '$argon2id$v=19$m=65536,t=2,p=1$8B35hu43rJDUBr0yoqwExA$5HzrZBveaYnAXzXgcKc1d+lixv6vkbvVcWmxOi2F65Q', '', '', 0,
+    '');
 
-SET FOREIGN_KEY_CHECKS = 1;
-SET UNIQUE_CHECKS = 1;
+COMMIT;
