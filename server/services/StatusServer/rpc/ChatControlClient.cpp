@@ -8,14 +8,17 @@
 #include <string>
 #include <thread>
 
+//租约更替完成后再排队通知旧连接。远端超时不会阻塞新会话登记。
+
 ChatControlClient& ChatControlClient::Inst()
 {
-	static ChatControlClient client;
+	static ChatControlClient client; //状态服务进程共用一条断开通知队列。
 	return client;
 }
 
 ChatControlClient::ChatControlClient()
 {
+	//启动独立投递线程，租约接口提交任务后就能返回。
 	_worker = std::thread([this]() { WorkerLoop(); });
 }
 
@@ -26,6 +29,7 @@ ChatControlClient::~ChatControlClient()
 
 void ChatControlClient::Shutdown()
 {
+	//用原子交换认领这次收尾，重复路径看见已经置位。
 	if (_stop.exchange(true))
 		return;
 	_queue_cv.notify_all();
@@ -54,7 +58,7 @@ void ChatControlClient::KickAsync(const std::string& host, int port, int uid, lo
 		return;
 	{
 		std::lock_guard<std::mutex> guard(_queue_mutex);
-		_tasks.push_back(Task{host, port, uid, epoch, session_id, reason});
+		_tasks.push_back(Task{host, port, uid, epoch, session_id, reason}); //追加到任务队列。
 	}
 	_queue_cv.notify_one();
 }

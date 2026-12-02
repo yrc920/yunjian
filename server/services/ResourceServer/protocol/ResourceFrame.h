@@ -16,12 +16,13 @@
 #include <memory>
 #include <string>
 
+//外层 TCP 长度保护整个资源包，包体内部再区分 JSON 描述的长度与实际分片数据。
+
 namespace resource_frame {
 
 //头部是固定字段组成的对象，正常不超过 1 KB，上限用来拦住畸形帧
 constexpr std::size_t MAX_HEADER_LEN = 8192;
-//落盘文件名上限，与客户端选择文件时的限制保持一致
-constexpr std::size_t MAX_NAME_LEN = 128;
+constexpr std::size_t MAX_NAME_LEN = 128; //落盘文件名上限，与客户端选择文件时的限制保持一致
 
 //拆帧：header 得到 JSON 头，payload 指向 body 内部的原始分片，不复制。
 //payload 的生命周期跟随 body，调用方在 body 失效前把分片落盘或转发
@@ -61,13 +62,13 @@ inline std::string BuildFrame(
 	std::string frame;
 	frame.reserve(4 + text.size() + payload_len);
 	const auto len = static_cast<std::uint32_t>(text.size());
-	frame.push_back(static_cast<char>((len >> 24) & 0xFF));
-	frame.push_back(static_cast<char>((len >> 16) & 0xFF));
+	frame.push_back(static_cast<char>((len >> 24) & 0xFF)); //追加到协议帧。
+	frame.push_back(static_cast<char>((len >> 16) & 0xFF)); //追加到协议帧。
 	frame.push_back(static_cast<char>((len >> 8) & 0xFF));
-	frame.push_back(static_cast<char>(len & 0xFF));
+	frame.push_back(static_cast<char>(len & 0xFF)); //追加到协议帧。
 	frame += text;
 	if (payload_len > 0)
-		frame.append(payload, payload_len);
+		frame.append(payload, payload_len); //追加到协议帧。
 	return frame;
 }
 
@@ -86,6 +87,7 @@ inline bool IsMd5(const std::string& md5)
 //落盘文件名：不允许路径分隔符、不允许以点开头，防止写到 storage 之外
 inline bool IsSafeName(const std::string& name)
 {
+	//先拒绝没有内容或超过限制的文件名，再检查字符是否可用于资源路径。
 	if (name.empty() || name.size() > MAX_NAME_LEN)
 		return false;
 	if (name == "." || name == "..")

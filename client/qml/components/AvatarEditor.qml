@@ -4,6 +4,8 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import YunJian
 
+// 系统文件选择器和裁剪窗分开打开，取消以后把焦点交还给发起编辑的控件。
+
 // 系统选图与模态裁剪分开，取消选图或裁剪都不会改变当前头像。
 // 弹层本身不做图像处理，加载、缩放、保存都交给 ImageCropper。
 Popup {
@@ -25,6 +27,7 @@ Popup {
 
     // 打开系统选图前记住焦点，取消或关闭后还给原来的按钮
     function chooseImage() {
+        // 记下当前入口焦点，再打开系统选图。
         if (!root.opened && root.parent && root.parent.Window.window)
             root.returnFocusItem = root.parent.Window.window.activeFocusItem
         fileDialog.open()
@@ -58,7 +61,7 @@ Popup {
         fileMode: FileDialog.OpenFile
         nameFilters: ["图片 (*.png *.jpg *.jpeg *.bmp *.webp)"]
         onAccepted: {
-            cropper.loadImage(selectedFile)
+            cropper.loadImage(selectedFile) // 确认当前输入后提交给对应操作，具体结果由调用方处理。
             root.open()
             root.restoreEditorFocus()
         }

@@ -20,6 +20,9 @@
 #include <utility>
 
 //好友头像同样按登录账号隔离，避免换账号后读到上一个账号下载的缓存
+
+//发送进度按任务定位，接收文件按所有者和资源名定位，避免同内容或同名文件相互覆盖。
+
 QString UserMgr::ResourceCachePath(int ownerUid, const QString &name)
 {
     if (ownerUid <= 0 || name.isEmpty())
@@ -32,6 +35,7 @@ QString UserMgr::ResourceCachePath(int ownerUid, const QString &name)
     const QString safeName = QFileInfo(name).fileName();
     if (safeName.isEmpty())
         return {};
+    //按当前平台的路径规则生成本机文件位置。
     return QDir(account).filePath(QStringLiteral("contacts/%1/%2").arg(ownerUid).arg(safeName));
 }
 
@@ -62,6 +66,7 @@ QString UserMgr::ResourcePath(ChatMsgType type, const QString &name)
         folder = QStringLiteral("files");
         break;
     }
+    //按当前平台的路径规则生成本机文件位置。
     return QDir(account).filePath(folder + QLatin1Char('/') + safeName);
 }
 
@@ -81,9 +86,11 @@ QString UserMgr::ResourceThumbPath(ChatMsgType type, const QString &name)
         const QString base = QFileInfo(name).completeBaseName();
         if (base.isEmpty())
             return {};
+        //按当前平台的路径规则生成本机文件位置。
         return QDir(account).filePath(QStringLiteral("images/thumbs/%1_thumb.jpg").arg(base));
     }
     if (type == ChatMsgType::Video)
+        //按当前平台的路径规则生成本机文件位置。
         return QDir(account).filePath(QStringLiteral("videos/thumbs/") + safeName);
     return {};
 }
@@ -95,7 +102,7 @@ QString UserMgr::ChatImagePath(const QString &name)
 
 QString UserMgr::ChatImageThumbPath(const QString &name)
 {
-    return ResourceThumbPath(ChatMsgType::Image, name);
+    return ResourceThumbPath(ChatMsgType::Image, name); //图片缩略图仍放在当前账号资源根目录下。
 }
 
 QString UserMgr::PendingImageDir()
@@ -103,6 +110,7 @@ QString UserMgr::PendingImageDir()
     const QString account = AccountRootPath();
     if (account.isEmpty())
         return {};
+    //按当前平台的路径规则生成本机文件位置。
     return QDir(account).filePath(QStringLiteral("images/pending"));
 }
 
@@ -148,7 +156,7 @@ std::shared_ptr<UploadFileInfo> UserMgr::GetUploadFile(const QString &md5)
 void UserMgr::RemoveUploadFile(const QString &md5)
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
-    _uploads.remove(md5);
+    _uploads.remove(md5); //按键移除上传任务表。
     if (_uploads.isEmpty())
         _upload_paused = false; //没有在途任务，暂停标志复位
 }
@@ -220,8 +228,8 @@ void UserMgr::ForgetActiveResources()
             message->_msg_type == ChatMsgType::System)
             continue;
         message->_imageSource.clear();
-        message->_local_path.clear();
-        message->_imageWidth = 0;
+        message->_local_path.clear(); //清空文件路径。
+        message->_imageWidth = 0; //重置消息标识。
         message->_imageHeight = 0;
         message->_transferProgress = -1;
         message->_transfer_state = ResourceTransferState::None;
@@ -598,7 +606,7 @@ void UserMgr::MarkResourceMissing(qint64 message_id)
         for (const auto &message : thread->_chat_msgs) {
             if (!message || message->_message_id != message_id)
                 continue;
-            message->_local_path.clear();
+            message->_local_path.clear(); //清空文件路径。
             message->_transfer_state = ResourceTransferState::None;
             message->_transferProgress = -1;
             emit ConversationChanged(thread->_thread_id, peer);

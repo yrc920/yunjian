@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+//好友索引和显示顺序指向同一份对象。收到新快照时原地刷新资料，保留已经打开的会话和消息。
+
 namespace {
 StoredFriend storedFromFriend(const FriendInfo &info, qint64 added_at)
 {
@@ -66,11 +68,12 @@ void UserMgr::MarkFriendAccountClosed(int uid)
     info->_is_friend = false;
     info->_icon.clear();
     info->_desc.clear();
-    info->_sex = 0;
+    info->_sex = 0; //设置资料中的性别值。
+    //移除好友索引。
     _friend_list.erase(
         std::remove(_friend_list.begin(), _friend_list.end(), info), _friend_list.end());
     LocalStore::GetInstance()->SaveFriend(storedFromFriend(*info, 0));
-    emit FriendListChanged();
+    emit FriendListChanged(); //通知联系人列表刷新索引。
     emit FriendTagsChanged();
     emit FriendProfileChanged(uid);
     emit FriendIconChanged(uid);
@@ -116,6 +119,7 @@ void UserMgr::RestoreFriend(int uid)
         (*find_it)->isAccountClosed())
         return;
 
+    //在好友索引中检查是否有一项符合条件。
     const bool listed = std::any_of(_friend_list.begin(), _friend_list.end(),
         [uid](const auto &info) { return info && info->_uid == uid; });
     if (listed)
@@ -123,9 +127,9 @@ void UserMgr::RestoreFriend(int uid)
 
     emit FriendListAboutToChange();
     (*find_it)->_is_friend = true;
-    _friend_list.push_back(*find_it);
+    _friend_list.push_back(*find_it); //追加到好友索引。
     LocalStore::GetInstance()->SetFriendActive(uid, true);
-    emit FriendListChanged();
+    emit FriendListChanged(); //通知联系人列表刷新索引。
     emit FriendTagsChanged();
 }
 
@@ -182,7 +186,7 @@ void UserMgr::AppendApplyList(QJsonArray array)
         auto desc = value["desc"].toString();
         auto icon = value["icon"].toString();
         auto nick = value["nick"].toString();
-        auto sex = value["sex"].toInt();
+        auto sex = value["sex"].toInt(); //取出本次处理用的资料中的性别值。
         auto uid = value["uid"].toInt();
         auto status = value["status"].toInt();
         auto direction = value["direction"].toInt();
@@ -198,7 +202,7 @@ void UserMgr::AppendApplyList(QJsonArray array)
         if (existing != _apply_list.end())
             *existing = std::move(apply);
         else
-            _apply_list.push_back(std::move(apply));
+            _apply_list.push_back(std::move(apply)); //追加到好友申请列表。
     }
     //新的申请排在上面：登录首屏也按 id 倒序，和收到通知时的插入方向一致
     std::stable_sort(_apply_list.begin(), _apply_list.end(),
@@ -208,7 +212,7 @@ void UserMgr::AppendApplyList(QJsonArray array)
         if (apply)
             _apply_seq = qMax(_apply_seq, apply->_id);
 
-    emit ApplyListChanged();
+    emit ApplyListChanged(); //通知界面重新读取申请列表。
 }
 
 void UserMgr::AppendFriendList(QJsonArray array)
@@ -227,17 +231,16 @@ void UserMgr::AppendFriendList(QJsonArray array)
         auto desc = value["desc"].toString();
         auto icon = value["icon"].toString();
         auto nick = value["nick"].toString();
-        auto sex = value["sex"].toInt();
+        auto sex = value["sex"].toInt(); //取出本次处理用的资料中的性别值。
         auto uid = value["uid"].toInt();
         auto back = value["back"].toString();
         if (uid <= 0 || incoming.contains(uid))
             continue;
-        //标签随好友列表下发；缺字段时是空数组，不影响旧数据
-        QStringList tags;
+        QStringList tags; //标签随好友列表下发；缺字段时是空数组，不影响旧数据
         for (const auto &tag : value["tags"].toArray()) {
             const QString text = tag.toString();
             if (!text.isEmpty() && !tags.contains(text))
-                tags.append(text);
+                tags.append(text); //追加到联系人标签。
         }
 
         //本地缓存里已经有这个人时原地更新：登录前恢复过一份，直接 push 会出现两行
@@ -247,7 +250,7 @@ void UserMgr::AppendFriendList(QJsonArray array)
         incoming.insert(uid);
         if (!info) {
             info = std::make_shared<FriendInfo>(uid, name, nick, icon, sex, desc, back);
-            _friend_map.insert(uid, info);
+            _friend_map.insert(uid, info); //登记到好友索引。
         } else {
             info->_name = name;
             info->_nick = nick;
@@ -258,7 +261,7 @@ void UserMgr::AppendFriendList(QJsonArray array)
             info->_is_friend = true;
         }
         if (!listed.contains(uid))
-            _friend_list.push_back(info);
+            _friend_list.push_back(info); //追加到好友索引。
         info->_tags = tags;
         stored.push_back(storedFromFriend(*info, ++order));
     }
@@ -271,12 +274,13 @@ void UserMgr::AppendFriendList(QJsonArray array)
         info->_is_friend = false;
         stored.push_back(storedFromFriend(*info, ++order));
     }
+    //移除好友索引。
     _friend_list.erase(std::remove_if(_friend_list.begin(), _friend_list.end(),
                            [](const auto &info) { return info && !info->_is_friend; }),
         _friend_list.end());
 
     LocalStore::GetInstance()->SaveFriends(stored);
-    emit FriendListChanged();
+    emit FriendListChanged(); //通知联系人列表刷新索引。
     emit FriendTagsChanged(); //整表重建后筛选条按新的标签并集刷新
 }
 
@@ -298,13 +302,14 @@ void UserMgr::AddApplyList(std::shared_ptr<ApplyInfo> app)
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     emit ApplyListAboutToChange();
     app->_id = ++_apply_seq;
+    //在好友申请列表中查找对应项，查不到时保留末尾位置。
     auto existing = std::find_if(_apply_list.begin(), _apply_list.end(), [&app](const auto &item) {
         return item && item->_uid == app->_uid && item->_direction == app->_direction;
     });
     if (existing != _apply_list.end())
-        _apply_list.erase(existing);
-    _apply_list.insert(_apply_list.begin(), std::move(app));
-    emit ApplyListChanged();
+        _apply_list.erase(existing); //移除好友申请列表。
+    _apply_list.insert(_apply_list.begin(), std::move(app)); //登记到好友申请列表。
+    emit ApplyListChanged(); //通知界面重新读取申请列表。
 }
 
 //我发出的申请：同一个人只保留一条，重复申请时更新留言与状态
@@ -313,6 +318,7 @@ void UserMgr::AddSentApply(
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     for (auto it = _apply_list.begin(); it != _apply_list.end(); ++it) {
+        //先校验这条记录属于目标账号，再修改持久化状态。
         if (!(*it) || (*it)->_uid != uid || (*it)->_direction != 1)
             continue;
         emit ApplyListAboutToChange();
@@ -321,29 +327,31 @@ void UserMgr::AddSentApply(
         apply->_nick = nick;
         apply->_icon = icon;
         apply->_desc = desc;
-        apply->_status = 0;
+        apply->_status = 0; //设置状态码。
         apply->_id = ++_apply_seq;
-        _apply_list.erase(it);
+        _apply_list.erase(it); //移除好友申请列表。
         _apply_list.insert(_apply_list.begin(), apply); //刚发出的申请排最上面
-        emit ApplyListChanged();
+        emit ApplyListChanged(); //通知界面重新读取申请列表。
         return;
     }
 
     emit ApplyListAboutToChange();
+    //登记到好友申请列表。
     _apply_list.insert(_apply_list.begin(),
         std::make_shared<ApplyInfo>(uid, name, desc, icon, nick, 0, 0, 1, ++_apply_seq));
-    emit ApplyListChanged();
+    emit ApplyListChanged(); //通知界面重新读取申请列表。
 }
 
 void UserMgr::SetApplyStatus(int uid, int status, int direction)
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     for (auto &apply : _apply_list) {
+        //先校验这条记录属于目标账号，再修改持久化状态。
         if (apply->_uid != uid || apply->_direction != direction || apply->_status == status)
             continue;
         emit ApplyListAboutToChange();
         apply->_status = status;
-        emit ApplyListChanged();
+        emit ApplyListChanged(); //通知界面重新读取申请列表。
         return;
     }
 }
@@ -365,6 +373,7 @@ static void restoreFriendEntry(
     if (!info)
         return;
     info->_is_friend = true;
+    //在中检查是否有一项符合条件。
     const bool listed = std::any_of(list.begin(), list.end(),
         [&info](const auto &item) { return item && item->_uid == info->_uid; });
     if (!listed)
@@ -390,7 +399,7 @@ void UserMgr::AddFriend(std::shared_ptr<AuthRsp> auth_rsp)
         LocalStore::GetInstance()->SaveFriend(storedFromFriend(*existing, 0));
         if (!auth_rsp->_tags.isEmpty())
             LocalStore::GetInstance()->SaveFriendTags(existing->_uid, existing->_tags);
-        emit FriendListChanged();
+        emit FriendListChanged(); //通知联系人列表刷新索引。
         emit FriendTagsChanged();
         return;
     }
@@ -400,7 +409,7 @@ void UserMgr::AddFriend(std::shared_ptr<AuthRsp> auth_rsp)
     _friend_list.push_back(friend_info); //列表与索引必须同时维护，否则新好友不会出现在列表里
     LocalStore::GetInstance()->SaveFriend(
         storedFromFriend(*friend_info, QDateTime::currentSecsSinceEpoch()));
-    emit FriendListChanged();
+    emit FriendListChanged(); //通知联系人列表刷新索引。
 }
 
 void UserMgr::AddFriend(std::shared_ptr<AuthInfo> auth_info)
@@ -422,17 +431,17 @@ void UserMgr::AddFriend(std::shared_ptr<AuthInfo> auth_info)
         LocalStore::GetInstance()->SaveFriend(storedFromFriend(*existing, 0));
         if (!auth_info->_tags.isEmpty())
             LocalStore::GetInstance()->SaveFriendTags(existing->_uid, existing->_tags);
-        emit FriendListChanged();
+        emit FriendListChanged(); //通知联系人列表刷新索引。
         emit FriendTagsChanged();
         return;
     }
     auto friend_info = std::make_shared<FriendInfo>(auth_info);
     emit FriendListAboutToChange();
     _friend_map[friend_info->_uid] = friend_info;
-    _friend_list.push_back(friend_info);
+    _friend_list.push_back(friend_info); //追加到好友索引。
     LocalStore::GetInstance()->SaveFriend(
         storedFromFriend(*friend_info, QDateTime::currentSecsSinceEpoch()));
-    emit FriendListChanged();
+    emit FriendListChanged(); //通知联系人列表刷新索引。
 }
 
 //登录返回的会话列表是分页的，这里只负责把本页的会话合并进来。
@@ -442,7 +451,7 @@ void UserMgr::SetChatThreads(const QJsonArray &threads)
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     AppendChatThreads(threads);
-    emit FriendListChanged();
+    emit FriendListChanged(); //通知联系人列表刷新索引。
 }
 
 //会话列表同时含单聊与群聊：按 thread_type 分流，未读与最后活动时间都按 thread 记
@@ -458,9 +467,10 @@ void UserMgr::AppendChatThreads(const QJsonArray &threads)
         auto message = std::make_shared<TextChatData>(QString{}, preview.value("text").toString(),
             preview.value("sender").toInt(), item.value("uid").toInt(), 0, thread->_thread_id,
             ChatMessageStatus::Sent);
+        //取出本次处理用的消息类型。
         message->_msg_type = static_cast<ChatMsgType>(preview.value("type").toInt());
         message->_time = item.value("time").toInteger();
-        message->_recalled = preview.value("recalled").toBool();
+        message->_recalled = preview.value("recalled").toBool(); //取出本次处理用的撤回标记。
         thread->_chat_msgs.push_back(std::move(message));
     };
     for (const auto &value : threads) {
@@ -504,7 +514,7 @@ void UserMgr::AppendChatThreads(const QJsonArray &threads)
         if (unread > 0)
             _unread[thread_id] = unread;
         else
-            _unread.remove(thread_id);
+            _unread.remove(thread_id); //按键移除未读计数。
 
         auto store = LocalStore::GetInstance();
         store->EnsureThread(thread_id, static_cast<int>(ThreadType::Private), uid);
@@ -520,7 +530,7 @@ void UserMgr::RefreshFriendList()
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     emit FriendListAboutToChange();
-    emit FriendListChanged();
+    emit FriendListChanged(); //通知联系人列表刷新索引。
 }
 
 int UserMgr::FriendCount() const
@@ -564,12 +574,13 @@ void UserMgr::RemoveFriend(int uid)
 
     emit FriendListAboutToChange();
     (*find_it)->_is_friend = false;
+    //移除好友索引。
     _friend_list.erase(std::remove_if(_friend_list.begin(), _friend_list.end(),
                            [uid](const auto &info) { return !info || info->_uid == uid; }),
         _friend_list.end());
     //只置标志、不删行：历史会话与库里已经同步下来的消息都还要用这个 uid 渲染
     LocalStore::GetInstance()->SetFriendActive(uid, false);
-    emit FriendListChanged();
+    emit FriendListChanged(); //通知联系人列表刷新索引。
     emit FriendTagsChanged(); //标签筛选条要按新的好友集合重算
 }
 

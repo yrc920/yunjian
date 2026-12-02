@@ -7,11 +7,12 @@
 
 #include <string>
 
+//这里封装对口令记录的生成、验证和参数检查。实际调用由网关的密码工作线程承担。
+
 class PasswordHash
 {
 public:
-	//由明文密码生成可存储的字符串，失败返回空串
-	static std::string Hash(const std::string& plain);
+	static std::string Hash(const std::string& plain); //由明文密码生成可存储的字符串，失败返回空串
 	//校验明文密码是否与该存储串匹配
 	static bool Verify(const std::string& plain, const std::string& stored);
 	//存储串的哈希参数不符合当前策略时返回 true。

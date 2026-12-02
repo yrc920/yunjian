@@ -6,11 +6,13 @@
 #include <chrono>
 #include <string>
 
+//资源服务通过状态服务查询在线路由，用于向正确的聊天实例通知。
+
 StatusGrpcClient::StatusGrpcClient()
 {
 	auto& cfg = ConfigMgr::Inst();
-	const std::string host = cfg["StatusServer"]["Host"];
-	const std::string port = cfg["StatusServer"]["Port"];
+	const std::string host = cfg["StatusServer"]["Host"]; //读取服务地址。
+	const std::string port = cfg["StatusServer"]["Port"]; //读取服务端口。
 	if (host.empty() || port.empty()) {
 		Log::Warn() << "[ResourceServer] 未配置 [StatusServer]，在线位置查询将不可用";
 		return;
@@ -21,7 +23,7 @@ StatusGrpcClient::StatusGrpcClient()
 
 bool StatusGrpcClient::LookupRoute(int uid, std::string& instance)
 {
-	instance.clear();
+	instance.clear(); //清空实例名。
 	if (uid <= 0 || !_stub)
 		return false;
 

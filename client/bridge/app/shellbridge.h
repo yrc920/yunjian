@@ -26,8 +26,7 @@ public:
     explicit ShellBridge(QObject *parent = nullptr);
     ~ShellBridge() override;
 
-    //根窗口里只有一个实例；页面桥接对象通过它导航
-    static ShellBridge *instance();
+    static ShellBridge *instance(); //根窗口里只有一个实例；页面桥接对象通过它导航
 
     QString page() const { return _page; }
     QString notice() const { return _notice; }
@@ -35,11 +34,10 @@ public:
     QString reconnectText() const { return _reconnectText; }
     int unreadTotal() const;
 
-    Q_INVOKABLE void go(const QString &target);
+    Q_INVOKABLE void go(const QString &target); //切换应用级页面。聊天内部的页签由 ChatBridge 管理。
     Q_INVOKABLE void dismissNotice();
-    //主动退出登录：断开长连接、清空账号数据、回到登录页
-    Q_INVOKABLE void logout();
-    void finishAccountClosure(int uid);
+    Q_INVOKABLE void logout(); //主动退出登录：断开长连接、清空账号数据、回到登录页
+    void finishAccountClosure(int uid); //确认注销成功后退出当前会话并清理该账号的本地数据。
 
 signals:
     void pageChanged();
@@ -55,10 +53,10 @@ private:
     void showOfflineNotice(const QString &message);
     void setReconnecting(bool active, const QString &text = {});
 
-    QString _page = QStringLiteral("login");
-    QString _notice;
-    bool _reconnecting = false;
-    QString _reconnectText;
+    QString _page = QStringLiteral("login"); //应用当前挂载的页面。
+    QString _notice; //需要用户确认的会话中断说明。
+    bool _reconnecting = false; //仍可自动恢复的网络断线状态。
+    QString _reconnectText; //窗口顶部重连横条的说明文字。
 };
 
 #endif // SHELLBRIDGE_H

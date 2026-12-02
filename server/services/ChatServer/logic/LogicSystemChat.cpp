@@ -20,6 +20,8 @@
 #include <utility>
 #include <vector>
 
+//私聊与群聊在协议入口分流。成功先写库，然后回执或通知在线接收端。
+
 namespace {
 //@ 名单在请求里是 uid 数组，落库与未读查询用逗号分隔串。
 //去重并忽略非正数，避免客户端传入的脏值拼进 SQL 参数
@@ -29,15 +31,14 @@ std::string JoinMentions(const Json::Value& array)
 	if (!array.isArray())
 		return result;
 	for (const auto& item : array) {
-		//提及列表里的 UID 可以是 JSON 整数或数字字符串。
-		int uid = 0;
+		int uid = 0; //提及列表里的 UID 可以是 JSON 整数或数字字符串。
 		if (item.isInt()) {
 			uid = item.asInt();
 		} else if (item.isString()) {
 			const auto text = item.asString();
 			auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), uid);
 			if (error != std::errc{} || end != text.data() + text.size())
-				uid = 0;
+				uid = 0; //重置用户 UID。
 		}
 		if (uid <= 0)
 			continue;
@@ -58,7 +59,7 @@ void LogicSystem::DealChatTextMsg(
 
 	auto uid = root["fromuid"].asInt();
 	auto touid = root["touid"].asInt();
-	long long thread_id = root.get("thread_id", Json::Int64(0)).asInt64();
+	long long thread_id = root.get("thread_id", Json::Int64(0)).asInt64(); //读取会话编号。
 
 	const Json::Value arrays = root["text_array"];
 
@@ -82,9 +83,9 @@ void LogicSystem::DealChatTextMsg(
 	std::vector<ChatContentItem> contents;
 	for (const auto& item : arrays) {
 		ChatContentItem content;
-		content.client_msg_id = item["msgid"].asString();
-		content.content = item["content"].asString();
-		content.msg_type = item.isMember("type") ? item["type"].asInt() : 0;
+		content.client_msg_id = item["msgid"].asString(); //把收到的客户端消息号记入该对象。
+		content.content = item["content"].asString(); //把收到的消息正文记入该对象。
+		content.msg_type = item.isMember("type") ? item["type"].asInt() : 0; //把收到的消息类型记入该对象。
 		contents.push_back(std::move(content));
 	}
 	//会话类型以库里为准：同一个文本通道既能写单聊消息，也能写群消息。
@@ -114,6 +115,7 @@ void LogicSystem::DealChatTextMsg(
 		thread_id = saved.front().thread_id;
 	spdlog::debug("message saved thread={} sender={} count={} last_id={}", thread_id, uid,
 	    saved.size(), saved.empty() ? 0 : saved.back().message_id);
+	//到达读取边界或已经关闭时，不再安排新的网络操作。
 	if (session->IsClosed() || !_p_server->CheckValid(session->GetSessionId()))
 		return;
 	rtvalue["thread_id"] = Json::Int64(thread_id);
@@ -283,7 +285,7 @@ void LogicSystem::DealResourceChatMsg(
 	std::string content = writer.write(meta);
 	while (!content.empty() &&
 	       (content.back() == '\n' || content.back() == '\r' || content.back() == ' ')) {
-		content.pop_back();
+		content.pop_back(); //去掉容器末尾一项。
 	}
 
 	ChatMessageInfo saved;
@@ -342,7 +344,7 @@ void LogicSystem::LoadChatThreads(
 	//客户端把上一页最后一条的 thread_id 与 time 一起发回来当复合游标；首次都为0。
 	//仅提供会话 ID 时，使用升序游标。
 	const long long last_id = root["thread_id"].asInt64();
-	const long long last_time = root.get("last_time", Json::Int64(0)).asInt64();
+	const long long last_time = root.get("last_time", Json::Int64(0)).asInt64(); //读取最近活动时间。
 	std::vector<ChatThreadInfo> threads;
 	bool has_more = false;
 	Json::Value response;
@@ -357,6 +359,7 @@ void LogicSystem::LoadChatThreads(
 	session->Send(JsonToCompact(response), ID_LOAD_CHAT_THREAD_RSP);
 }
 
+//历史消息以会话内的编号翻页，撤回和资源就绪则走独立的变更游标。
 void LogicSystem::LoadChatMessages(
     std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
@@ -413,6 +416,7 @@ void LogicSystem::LoadChatMessages(
 void LogicSystem::PushChatEvent(
     int from_uid, int to_uid, long long thread_id, long long message_id, int event)
 {
+	//先确认本次操作涉及的编号有效，再访问对应记录。
 	if (from_uid <= 0 || to_uid <= 0 || thread_id <= 0)
 		return;
 	//投递交给独立线程：对端实例不可达时 RPC 会等到截止时间，
@@ -425,6 +429,7 @@ void LogicSystem::PushChatEvent(
 void LogicSystem::PushChatEventNow(
     int from_uid, int to_uid, long long thread_id, long long message_id, int event)
 {
+	//先确认本次操作涉及的编号有效，再访问对应记录。
 	if (from_uid <= 0 || to_uid <= 0 || thread_id <= 0)
 		return;
 

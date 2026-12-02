@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <string>
 
+//聊天字段长度按 UTF-8 字符计数，标签数量和群容量则按实际项控制。
+
 inline constexpr int kMaxTagLen = 12; //单个好友标签最多 12 个字符
 inline constexpr int kMaxTagCount = 10; //一个好友最多 10 个标签
 inline constexpr int kMaxGroupMember = 200; //单个群的人数上限，建群邀请与后续加人都按它校验

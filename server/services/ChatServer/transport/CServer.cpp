@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+//这里接受连接并维护连接表，定时向控制面上报负载与租约。
+
 namespace {
 constexpr int kLeaseRenewBatch = 200;
 constexpr int kHeartbeatIntervalSeconds = 30; //定时器周期：心跳检测、租约续期与实例上报共用
@@ -161,8 +163,7 @@ void CServer::RenewLeases(
 		auto reply = StatusGrpcClient::GetInstance()->RenewSessions(
 		    _self_name, leases, conn_count, session_count);
 		if (reply.error() == ErrorCodes::InstanceUnknown) {
-			//实例注册过期：下一轮重新注册，已有会话保持不动
-			_registered = false;
+			_registered = false; //实例注册过期：下一轮重新注册，已有会话保持不动
 			Log::Warn() << "[instance] registration expired name=" << _self_name;
 		} else if (reply.error() != ErrorCodes::Success) {
 			//连续失败只记日志：租约 TTL 到期由服务端判定离线，客户端不因此掉线
@@ -237,8 +238,7 @@ void CServer::on_timer(const boost::system::error_code& ec)
 		if (b_expired) {
 			//标记关闭并投递socket关闭操作，未完成的读取也可能随后报错，清理入口需要能处理重复调用
 			iter->second->Close();
-			//收集过期信息
-			expired_sessions.push_back(iter->second);
+			expired_sessions.push_back(iter->second); //收集过期信息
 			continue;
 		}
 		alive_sessions.push_back(iter->second);
@@ -283,7 +283,7 @@ void CServer::StartTimer()
 
 void CServer::StopTimer()
 {
-	_timer.cancel();
+	_timer.cancel(); //停止定时器, 停止清理无效会话。
 }
 
 void CServer::Stop()

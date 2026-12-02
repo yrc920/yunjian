@@ -16,6 +16,7 @@ class TlsContext;
 class CServer : public std::enable_shared_from_this<CServer>
 {
 public:
+	//用指定端口建一个接入点。连接分派到网络池后自行处理请求。
 	CServer(net::io_context& ioc, unsigned short& port, std::shared_ptr<TlsContext> tls);
 	void Start(); //开始监听连接
 

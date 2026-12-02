@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import YunJian
 
-// 发起群聊：勾选好友 + 群名，创建成功后由 ChatBridge 直接进入新群。
-// 至少选一位好友；群名留空时服务端回落到"群聊"。
+// 选好至少一位好友即可提交，群名可以留空。提交后暂时禁用确认按钮，
+// 等 ChatBridge 收到结果再决定关闭弹层还是保留当前表单。
 Popup {
     id: root
     property var controller: null
@@ -13,6 +13,7 @@ Popup {
     property var selected: []
 
     function toggle(uid) {
+        // 选中的好友按 UID 记录，再按同一 UID 取消选择。
         const next = []
         let found = false
         for (let i = 0; i < selected.length; ++i) {
@@ -27,7 +28,7 @@ Popup {
     }
 
     function reset() {
-        selected = []
+        selected = [] // 弹层再次打开时清掉上一轮的选择和输入。
         groupName.text = ""
     }
 
@@ -165,7 +166,7 @@ Popup {
                 variant: "secondary"
                 enabled: !root.busy
                 onClicked: {
-                    root.reset()
+                    root.reset() // 点击时关闭当前的浮层。
                     controller.closeCreateGroup()
                 }
             }

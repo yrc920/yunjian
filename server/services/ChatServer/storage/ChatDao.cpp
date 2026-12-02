@@ -13,10 +13,13 @@
 #include <utility>
 #include <vector>
 
+//单聊的读写都围绕会话和成员游标进行。重复消息写入后复用已分配的服务端编号。
+
 namespace {
 
 bool LockPrivateThread(MysqlSession& session, long long thread_id, int sender_id, int recv_id)
 {
+	//在写入前锁住所属单聊，同时确认双方仍保留相互关系。
 	return !session
 	            .sql(
 	                "SELECT 1 FROM conversation c "
@@ -41,7 +44,7 @@ int MysqlDao::AdvanceReadCursor(int uid, long long thread_id, long long message_
 	notify_uid = 0;
 	auto con = pool_->Acquire();
 	if (!con)
-		return ErrorCodes::RPCFailed;
+		return ErrorCodes::RPCFailed; //依赖服务请求失败。
 
 	try {
 		//单聊和群聊共用成员游标；只有单聊需要找到回执接收人
@@ -56,12 +59,13 @@ int MysqlDao::AdvanceReadCursor(int uid, long long thread_id, long long message_
 		        .execute()
 		        .fetchOne();
 		if (member.isNull())
-			return ErrorCodes::UidInvalid;
+			return ErrorCodes::UidInvalid; //用户或会话身份无效。
 		if (member[0].get<int64_t>() >= message_id)
 			return ErrorCodes::Success;
 
 		//游标只能指向本会话实际存在的消息；归档前后的消息编号保持一致
 		auto result =
+		    //写回会话成员表，只修改条件命中的记录。
 		    con->sql(
 		           "UPDATE conversation_member SET last_read_message_id = ? "
 		           "WHERE thread_id = ? AND uid = ? AND last_read_message_id < ? AND ("
@@ -76,6 +80,7 @@ int MysqlDao::AdvanceReadCursor(int uid, long long thread_id, long long message_
 		        .bind(message_id)
 		        .bind(thread_id)
 		        .execute();
+		//按受影响的行数判断数据库状态有没有实际变化。
 		if (result.getAffectedItemsCount() > 0) {
 			if (!member[1].isNull())
 				notify_uid = member[1].get<int>();
@@ -95,7 +100,7 @@ int MysqlDao::AdvanceReadCursor(int uid, long long thread_id, long long message_
 		           : ErrorCodes::Error_Json;
 	} catch (MysqlError& e) {
 		Log::Error() << "mysql error marking read: " << e.what();
-		return ErrorCodes::RPCFailed;
+		return ErrorCodes::RPCFailed; //依赖服务请求失败。
 	}
 }
 
@@ -108,7 +113,7 @@ int MysqlDao::RecallChatMessage(int uid, long long message_id, ChatMessageInfo& 
 
 	auto con = pool_->Acquire();
 	if (!con)
-		return ErrorCodes::RPCFailed;
+		return ErrorCodes::RPCFailed; //依赖服务请求失败。
 
 	try {
 		auto row =
@@ -118,18 +123,21 @@ int MysqlDao::RecallChatMessage(int uid, long long message_id, ChatMessageInfo& 
 		        .bind(static_cast<int64_t>(message_id))
 		        .execute()
 		        .fetchOne();
+		//查询没有返回有效记录时，不再使用下面的列值。
 		if (row.isNull() || row[1].get<int>() != uid)
 			return ErrorCodes::RecallDenied;
 		if (row[5].get<int>() != 0)
 			return ErrorCodes::RecallDenied;
 
-		const long long created_at = row[4].get<int64_t>();
+		const long long created_at = row[4].get<int64_t>(); //从结果行取入库时间。
 		if (std::time(nullptr) - created_at > kRecallWindowSeconds)
 			return ErrorCodes::RecallExpired;
 
 		con->startTransaction();
+		//用查到的会话号推进消息变更序号。
 		const auto revision = message_revision::Advance(*con, row[0].get<int64_t>());
 		auto updated =
+		    //写回消息表，只修改条件命中的记录。
 		    con->sql(
 		           "UPDATE chat_message SET state = 1, content = '', msg_type = 0, change_seq = ? "
 		           "WHERE message_id = ? AND state = 0")
@@ -137,6 +145,7 @@ int MysqlDao::RecallChatMessage(int uid, long long message_id, ChatMessageInfo& 
 		        .bind(static_cast<int64_t>(message_id))
 		        .execute();
 		con->commit();
+		//通过实际改变的行数确定本次写入是否生效。
 		if (updated.getAffectedItemsCount() == 0)
 			return ErrorCodes::RecallDenied;
 
@@ -146,10 +155,10 @@ int MysqlDao::RecallChatMessage(int uid, long long message_id, ChatMessageInfo& 
 		message.recv_id = row[2].get<int>();
 		message.client_msg_id = row[3].get<std::string>();
 		message.content.clear();
-		message.msg_type = 0;
+		message.msg_type = 0; //设置消息类型。
 		message.created_at = created_at;
 		message.is_read = false; //已读状态改由成员游标表示，撤回通知不需要它
-		message.recalled = true;
+		message.recalled = true; //设置撤回标记。
 		return ErrorCodes::Success;
 	} catch (MysqlError& e) {
 		try {
@@ -157,7 +166,7 @@ int MysqlDao::RecallChatMessage(int uid, long long message_id, ChatMessageInfo& 
 		} catch (...) {
 		}
 		Log::Error() << "mysql error recalling message: " << e.what();
-		return ErrorCodes::RPCFailed;
+		return ErrorCodes::RPCFailed; //依赖服务请求失败。
 	}
 }
 
@@ -176,6 +185,7 @@ long long MysqlDao::GetOrCreatePrivateChat(int user1, int user2)
 		if (!con)
 			return 0;
 		try {
+			//从好友关系读取这次处理需要的数据。
 			auto friendship = con->sql("SELECT 1 FROM friend WHERE self_id = ? AND friend_id = ?")
 			                      .bind(user1)
 			                      .bind(user2)
@@ -204,6 +214,7 @@ long long MysqlDao::GetOrCreatePrivateChat(int user1, int user2)
 			return 0;
 		try {
 			con->startTransaction();
+			//把本次收到的数据写入会话表。
 			con->sql("INSERT INTO conversation (thread_type, dm_key) VALUES (1, ?)")
 			    .bind(dm_key)
 			    .execute();
@@ -279,6 +290,7 @@ long long MysqlDao::ArchiveChatMessages(int retention_days, int batch_size)
 				break;
 			}
 			const auto filter = " WHERE message_id IN (" + placeholders + ")";
+			//把本次收到的数据写入归档消息表。
 			auto insert = con->sql(
 			    "INSERT INTO chat_message_archive "
 			    "(message_id, thread_id, sender_id, recv_id, client_msg_id, content, "
@@ -286,7 +298,7 @@ long long MysqlDao::ArchiveChatMessages(int retention_days, int batch_size)
 			    "SELECT message_id, thread_id, sender_id, recv_id, client_msg_id, content, "
 			    "msg_type, state, upload_state, mentions, created_at FROM chat_message" +
 			    filter + " ON DUPLICATE KEY UPDATE message_id = chat_message_archive.message_id");
-			auto remove = con->sql("DELETE FROM chat_message" + filter);
+			auto remove = con->sql("DELETE FROM chat_message" + filter); //按条件从消息表删除相关记录。
 			for (auto id : ids) {
 				insert.bind(id);
 				remove.bind(id);
@@ -346,7 +358,7 @@ bool MysqlDao::GetThreadSyncState(int uid, long long after, Json::Value& items, 
 			const int closed_uid = row[4].get<int>();
 			if (closed_uid > 0)
 				item["closed_peer"] = closed_uid;
-			items.append(std::move(item));
+			items.append(std::move(item)); //追加到当前批次的条目。
 		}
 		return true;
 	} catch (const MysqlError& error) {
@@ -359,9 +371,8 @@ bool MysqlDao::GetChatThreads(int uid, long long last_thread_id, int limit,
     std::vector<ChatThreadInfo>& threads, bool& has_more, long long last_time)
 {
 	threads.clear();
-	has_more = false;
-	//单页上限固定为100, 防止客户端传过大的值
-	limit = std::clamp(limit, 1, 100);
+	has_more = false; //重置后面是否还有数据。
+	limit = std::clamp(limit, 1, 100); //单页上限固定为100, 防止客户端传过大的值
 	auto con = pool_->Acquire();
 	if (!con)
 		return false;
@@ -480,9 +491,9 @@ bool MysqlDao::GetChatThreads(int uid, long long last_thread_id, int limit,
 bool MysqlDao::GetChatMessages(int uid, long long thread_id, long long last_message_id, int limit,
     std::vector<ChatMessageInfo>& messages, bool& has_more, bool changes)
 {
-	messages.clear();
-	has_more = false;
-	limit = std::clamp(limit, 1, 100);
+	messages.clear(); //清空这批消息。
+	has_more = false; //重置后面是否还有数据。
+	limit = std::clamp(limit, 1, 100); //把本页上限限制在可用范围内。
 	auto con = pool_->Acquire();
 	if (!con)
 		return false;
@@ -528,6 +539,7 @@ bool MysqlDao::GetChatMessages(int uid, long long thread_id, long long last_mess
 			info.recv_id = row[2].get<int>();
 			info.client_msg_id = row[3].get<std::string>();
 			info.content = row[4].get<std::string>();
+			//读取落库的时间戳，界面显示时再做格式化。
 			info.created_at = row[5].isNull() ? 0 : row[5].get<int64_t>();
 			info.msg_type = row[6].get<int>();
 			info.recalled = row[7].get<int>() != 0;
@@ -535,7 +547,7 @@ bool MysqlDao::GetChatMessages(int uid, long long thread_id, long long last_mess
 			info.mentions = row[9].get<std::string>();
 			info.is_read = row[10].get<int>() != 0;
 			info.change_seq = row[11].get<int64_t>();
-			messages.push_back(std::move(info));
+			messages.push_back(std::move(info)); //追加到这批消息。
 			row = res.fetchOne();
 		}
 		return true;
@@ -554,10 +566,11 @@ long long MysqlDao::EnsureChatThread(int sender_id, int recv_id, long long threa
 	return GetOrCreatePrivateChat(sender_id, recv_id);
 }
 
+//以会话、发送者和客户端消息号识别重发，回执取回数据库中已经确定的编号。
 bool MysqlDao::SaveChatMessages(int sender_id, int recv_id, long long thread_id,
     const std::vector<ChatContentItem>& contents, std::vector<ChatMessageInfo>& messages)
 {
-	messages.clear();
+	messages.clear(); //清空这批消息。
 	if (contents.empty())
 		return true;
 	//客户端还没拿到会话ID时才走创建路径；正常聊天都带 thread_id
@@ -625,6 +638,7 @@ bool MysqlDao::SaveChatMessages(int sender_id, int recv_id, long long thread_id,
 			info.recv_id = recv_id;
 			info.client_msg_id = client_id;
 			info.message_id = row[1].get<int64_t>();
+			//读取落库的时间戳，界面显示时再做格式化。
 			info.created_at = row[2].isNull() ? 0 : row[2].get<int64_t>();
 			info.content = row[3].get<std::string>();
 			info.msg_type = row[4].get<int>();
@@ -637,7 +651,7 @@ bool MysqlDao::SaveChatMessages(int sender_id, int recv_id, long long thread_id,
 				con->rollback();
 				return false;
 			}
-			messages.push_back(iter->second);
+			messages.push_back(iter->second); //追加到这批消息。
 		}
 
 		long long newest_id = 0;
@@ -648,6 +662,7 @@ bool MysqlDao::SaveChatMessages(int sender_id, int recv_id, long long thread_id,
 				newest_time = message.created_at;
 			}
 		}
+		//写回会话表，只修改条件命中的记录。
 		con->sql("UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
 		         "WHERE thread_id = ? AND last_message_id < ?")
 		    .bind(static_cast<int64_t>(newest_id))
@@ -716,6 +731,7 @@ bool MysqlDao::SaveResourceMessage(int sender_id, int recv_id, long long thread_
 		        .execute()
 		        .fetchOne();
 		const long long created_at = time_row.isNull() ? 0 : time_row[0].get<int64_t>();
+		//写回会话表，只修改条件命中的记录。
 		con->sql("UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
 		         "WHERE thread_id = ? AND last_message_id < ?")
 		    .bind(static_cast<int64_t>(message_id))
@@ -732,7 +748,7 @@ bool MysqlDao::SaveResourceMessage(int sender_id, int recv_id, long long thread_
 		message.client_msg_id = client_msg_id;
 		message.content = content;
 		message.msg_type = msg_type;
-		message.status = 0;
+		message.status = 0; //设置状态码。
 		message.created_at = created_at;
 		return true;
 	} catch (MysqlError& e) {
@@ -771,7 +787,7 @@ bool MysqlDao::GetChatMessage(long long message_id, ChatMessageInfo& message)
 		message.content = row[5].get<std::string>();
 		message.status = row[6].get<int>();
 		message.msg_type = row[7].get<int>();
-		message.created_at = row[8].get<int64_t>();
+		message.created_at = row[8].get<int64_t>(); //读取落库的时间戳，界面显示时再做格式化。
 		message.is_read = false; //逐条已读已被成员游标取代，通知路径不依赖它
 		message.recalled = row[9].get<int>() != 0;
 		return true;

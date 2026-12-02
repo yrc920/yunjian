@@ -3,14 +3,15 @@ import QtCore
 import QtQuick.Controls
 import YunJian
 
-// 聊天工作区：一级导航、索引列表和右侧内容共用一套桌面节奏。
-// 这里只负责布局与焦点，导航状态和业务动作都交给 ChatBridge。
+// 聊天、联系人和设置共用同一条导航与索引栏。这里随宽度重排入口和焦点，
+// 当前会话、搜索词与业务动作继续由 ChatBridge 管理。
 Item {
     id: root
     onEnabledChanged: if (!enabled) avatarEditor.dismiss()
 
     // 系统通知点击时由 Main.qml 调进来，避免再复制一份导航状态
     readonly property var chatBridge: bridge
+    // 注销成功时先关闭个人资料区域的确认弹层。
     function closeAccountDialog() { userInfoPage.closeAccountConfirmation() }
 
     readonly property int sidebarWidth: Theme.sidebarWidth
@@ -66,7 +67,7 @@ Item {
     }
     // 分隔条与把手共用一套拖动：从 60 的头像条也能直接拖出来
     function beginIndexDrag(sceneX) {
-        indexDragStartX = sceneX
+        indexDragStartX = sceneX // 记住拖动起点和当前栏宽，移动距离都从这两个初值计算。
         indexDragStartWidth = indexPanelWidth
         indexDragFromCompact = compactIndex
         dragPanelWidth = indexDragStartWidth
@@ -75,6 +76,7 @@ Item {
         indexDragging = true
     }
     function updateIndexDrag(sceneX) {
+        // 按起始宽度和鼠标位移得到目标宽度，再夹在允许范围内。
         if (!indexDragging)
             return
         const dx = sceneX - indexDragStartX
@@ -128,6 +130,7 @@ Item {
         Math.min(Theme.indexWidth - 2 * listSearchInset, width - lookupLeft - 14))
 
     function restoreLookupFocus() {
+        // 搜索输入可能刚被搬到另一个容器，布局落定后把键盘焦点交回它。
         if (root.modalOpen || !root.lookupAvailable)
             return
         if (bridge.addFriendOpen && bridge.mode === ChatBridge.ContactMode && !root.groupTab)
@@ -149,7 +152,7 @@ Item {
 
     function closeLocalLookup() {
         if (lookupForGroups) {
-            groupSearch.setText("")
+            groupSearch.setText("") // 更新组件或剪贴板中的文本。
             bridge.groups.setFilter("")
             groupSearch.clearInputFocus()
         } else {
@@ -203,6 +206,7 @@ Item {
 
     // 会话搜索无结果时，带关键词去联系人搜索
     function openContactSearchFor(keyword) {
+        // 会话筛选没找到时，用原关键词打开联系人搜索。
         const q = String(keyword || "").trim()
         if (q.length === 0)
             return
@@ -213,7 +217,7 @@ Item {
     }
 
     function clearConversationFilter() {
-        chatSearch.setText("")
+        chatSearch.setText("") // 更新组件或剪贴板中的文本。
         bridge.filteredConversations.filterText = ""
         conversationList.currentIndex = -1
     }
@@ -239,6 +243,7 @@ Item {
     readonly property int unreadTotal: bridge.unreadTotal
     readonly property var hostWindow: Window.window
     function refreshWindowTitle() {
+        // 宿主窗口存在时用当前登录状态刷新它的标题。
         if (!hostWindow)
             return
         const count = bridge.unreadTotal
@@ -389,9 +394,9 @@ Item {
         bridge.clearSearch()
         bridge.groups.setFilter("")
         if (typeof addSearch !== "undefined")
-            addSearch.setText("")
+            addSearch.setText("") // 更新组件或剪贴板中的文本。
         if (typeof groupSearch !== "undefined")
-            groupSearch.setText("")
+            groupSearch.setText("") // 更新组件或剪贴板中的文本。
         if (bridge.mode === ChatBridge.ContactMode
                 && ((index === 0 && bridge.pane === ChatBridge.GroupInfoPage)
                     || (index === 1 && (bridge.pane === ChatBridge.FriendInfoPage
@@ -411,11 +416,12 @@ Item {
     // 必须定义在根对象上：MouseArea 的 onClicked 处于自己的作用域，
     // 直接写 openGroupCreator() 会在运行时报 ReferenceError（父项里的函数不在作用域链上）
     function openGroupCreator() {
-        root.closeFunctionMenu()
+        root.closeFunctionMenu() // 把界面上的建群动作交给 bridge 保存表单状态。
         bridge.openCreateGroup()
     }
 
     function runEmptyAction() {
+        // 右侧空态根据当前区域执行不同入口，例如添加联系人或发起群聊。
         if (bridge.mode === ChatBridge.ContactMode) {
             if (root.groupTab) {
                 bridge.openCreateGroup()
@@ -448,7 +454,7 @@ Item {
     Connections {
         target: bridge
         function onSearchTextChanged() {
-            addSearch.setText(bridge.searchText)
+            addSearch.setText(bridge.searchText) // 更新组件或剪贴板中的文本。
         }
         function onModeChanged() {
             root.localLookupActive = false
@@ -503,6 +509,7 @@ Item {
 
         onEntered: (drag) => { drag.accepted = drag.hasUrls }
         onDropped: (drop) => {
+            // 把放入区域的文件交给当前控件，按它支持的类型处理。
             if (drop.hasUrls)
                 chatPage.acceptFiles(drop.urls)
             drop.acceptProposedAction()
@@ -762,6 +769,7 @@ Item {
                     placeholder: "搜索会话"
                     inputObjectName: "chatSearchInput"
                     onTextEdited: (value) => {
+                        // 把用户手动编辑后的文字同步到页面的表单状态。
                         bridge.filteredConversations.filterText = value
                         conversationList.currentIndex = -1
                     }
@@ -795,7 +803,7 @@ Item {
                     onFocusGained: root.localLookupActive = true
                     onEscapePressed: root.closeLocalLookup()
                     onClearRequested: {
-                        groupSearch.setText("")
+                        groupSearch.setText("") // 更新组件或剪贴板中的文本。
                         bridge.groups.setFilter("")
                     }
                 }
@@ -832,9 +840,11 @@ Item {
                 readonly property int gap: 18
                 readonly property int moreWidth: 40
                 function chipWidth(text) {
+                    // 用实际文字和卡片边距估算标签所占宽度。
                     return Math.max(28, Math.ceil(tagFont.advanceWidth(text)))
                 }
                 function countVisibleTags() {
+                    // 逐个预留标签的宽度，给最后的“更多”入口留位置。
                     const options = bridge.tagOptions
                     let used = chipWidth("全部") + gap
                     let count = 0
@@ -895,7 +905,7 @@ Item {
                             anchors.bottomMargin: -6
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                root.tagFilterOpen = false
+                                root.tagFilterOpen = false // 清除这组输入或选择。
                                 bridge.clearTagFilter()
                             }
                         }
@@ -931,6 +941,7 @@ Item {
                                 anchors.bottomMargin: -6
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
+                                    // 选定标签后收起筛选面板，再把条件交给联系人列表。
                                     root.tagFilterOpen = false
                                     bridge.setTagFilter(modelData)
                                 }
@@ -988,7 +999,7 @@ Item {
                 z: 26
                 controller: bridge
                 onTagChosen: (tag) => {
-                    root.tagFilterOpen = false
+                    root.tagFilterOpen = false // 将所选标签交给联系人模型，再收起筛选浮层。
                     bridge.setTagFilter(tag)
                 }
                 onDismissed: root.tagFilterOpen = false
@@ -1091,12 +1102,13 @@ Item {
                     && !(chatSearch.text.trim().length > 0
                          && bridge.filteredConversations.count === 0)
                 onClearFilterRequested: {
-                    root.localLookupActive = false
+                    root.localLookupActive = false // 清掉此处的列表筛选，而不是重建聊天会话。
                     if (chatSearch.text.length > 0)
                         root.clearConversationFilter()
                 }
                 onComposerFocusRequested: { root.localLookupActive = false; chatPage.focusComposer() }
                 onMenuRequested: (x, y, items) => {
+                    // 把行内菜单坐标转换到工作区坐标再打开弹层。
                     const point = conversationList.mapToItem(root, x, y)
                     friendMenu.open(point.x, point.y, items)
                 }
@@ -1253,6 +1265,7 @@ Item {
                     cursorShape: Qt.SizeHorCursor
                     onPressed: (mouse) => root.beginIndexDrag(mapToItem(null, mouse.x, mouse.y).x)
                     onPositionChanged: (mouse) => {
+                        // 用当前指针位置更新拖动中的布局或滚动状态。
                         if (pressed)
                             root.updateIndexDrag(mapToItem(null, mouse.x, mouse.y).x)
                     }
@@ -1323,6 +1336,7 @@ Item {
                     cursorShape: Qt.PointingHandCursor
                     onPressed: (mouse) => root.beginIndexDrag(mapToItem(null, mouse.x, mouse.y).x)
                     onPositionChanged: (mouse) => {
+                        // 用当前指针位置更新拖动中的布局或滚动状态。
                         if (pressed)
                             root.updateIndexDrag(mapToItem(null, mouse.x, mouse.y).x)
                     }
@@ -1403,6 +1417,7 @@ Item {
                 onGroupInfoRequested: bridge.openGroupInfo()
                 onMediaViewRequested: (items, index) => viewer.openPlaylist(items, index)
                 onSendRequested: (parts) => {
+                    // 把输入内容交给桥接发送，随后按实际接受的条数收尾。
                     const sentCount = bridge.sendParts(parts)
                     if (sentCount <= 0)
                         return
@@ -1549,7 +1564,7 @@ Item {
         mergeMode: chatPage.mergeMode
         onTargetChosen: (threadId, kind, uid) => chatPage.chooseForwardTarget(threadId, kind, uid)
         onCloseRequested: {
-            chatPage.forwardOpen = false
+            chatPage.forwardOpen = false // 关闭时清理本弹层持有的状态，并回到原交互位置。
             if (!chatPage.selecting)
                 chatPage.selectedItems = []
         }
@@ -1600,6 +1615,7 @@ Item {
         confirmText: bridge.clearConfirmDelete ? "删除会话" : "清除聊天记录"
         danger: true
         onConfirmed: {
+            // 确认后才把选定的目标交给业务入口，关闭弹层本身不会提交。
             bridge.confirmClearHistory()
             close()
         }
@@ -1614,6 +1630,7 @@ Item {
         confirmText: "删除好友"
         danger: true
         onConfirmed: {
+            // 确认后才把选定的目标交给业务入口，关闭弹层本身不会提交。
             bridge.confirmDeleteFriend()
             close()
         }
@@ -1628,6 +1645,7 @@ Item {
         confirmText: "退出登录"
         danger: false
         onConfirmed: {
+            // 确认后才把选定的目标交给业务入口，关闭弹层本身不会提交。
             bridge.confirmLogout()
             close()
         }

@@ -1,6 +1,8 @@
 import QtQuick
 import QtQuick.Effects
 
+// 文件和视频的卡片沿用消息气泡边距，正在上传、可下载和本地已就绪分别显示对应动作。
+
 // 视频与文件消息共用一张资源卡片：
 // 视频用首帧做预览，未下载时点击卡片开始下载；文件按 QQ 的文档卡片展示，
 // 右侧按钮负责下载/暂停/继续/打开，下载完成后额外提供“另存为”。
@@ -90,6 +92,7 @@ Item {
     }
 
     function formatSize(bytes) {
+        // 没有可靠的文件字节数时，不在卡片上虚构大小。
         if (!bytes || bytes <= 0)
             return "0 B"
         if (bytes < 1024)
@@ -495,6 +498,7 @@ Item {
         anchors.fill: card
         acceptedButtons: Qt.RightButton
         onPressed: (mouse) => {
+            // 先记录按下时的目标和坐标，后续动作以这次按下为基准。
             const p = mapToItem(root, mouse.x, mouse.y)
             root.contextRequested(p.x, p.y)
         }

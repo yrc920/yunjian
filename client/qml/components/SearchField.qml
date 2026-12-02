@@ -1,5 +1,7 @@
 import QtQuick
 
+// 搜索框只负责输入、清除和焦点，把具体筛选交给各页面。
+
 // 联系人页与聊天页共用的搜索框：只负责输入、焦点和清空，查询由调用方决定。
 // text 是只读的输入内容，外部要改内容时调用 setText，避免绑定被打断后不同步。
 Rectangle {
@@ -26,10 +28,11 @@ Rectangle {
     }
 
     function clearInputFocus() {
-        input.focus = false
+        input.focus = false // 收起操作面板时主动放开搜索框的编辑焦点。
     }
 
     function setText(value) {
+        // 设置消息正文。
         if (input.text !== value)
             input.text = value
     }
@@ -64,7 +67,7 @@ Rectangle {
         onAccepted: root.accepted()
         onActiveFocusChanged: if (activeFocus) root.focusGained()
         Keys.onEscapePressed: {
-            root.escapePressed()
+            root.escapePressed() // Esc 结束当前输入或选中状态，交给调用方恢复焦点。
             root.clearInputFocus()
         }
     }
@@ -75,8 +78,7 @@ Rectangle {
         visible: input.length === 0 && !input.inputMethodComposing
         text: root.placeholder
         color: Theme.textHint
-        // 占位比输入文字小一档：14 在 36 高的框里显得压不住
-        font.pixelSize: Theme.fontSmall
+        font.pixelSize: Theme.fontSmall // 占位比输入文字小一档：14 在 36 高的框里显得压不住
     }
 
     Rectangle {

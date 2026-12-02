@@ -1,6 +1,8 @@
 import QtQuick
 import YunJian
 
+// 三个区域入口和本人头像共享纵向位置，列表栏收起也不会改变切页方式。
+
 Rectangle {
     required property ChatBridge controller
 
@@ -69,7 +71,7 @@ Rectangle {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: controller.openMyProfile()
+            onClicked: controller.openMyProfile() // 本人头像直达个人资料，不先停留在设置列表。
         }
         AppToolTip {
             text: "个人资料"

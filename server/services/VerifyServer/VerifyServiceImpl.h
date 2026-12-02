@@ -12,6 +12,7 @@ class VerifyServiceImpl final : public message::VerifyService::Service
 {
 public:
 	//RPC 入口：request 携带邮箱，response 回填错误码与邮箱
+	//为请求邮箱生成或复用有效验证码，再通过邮件发送。
 	grpc::Status GetVerifyCode(grpc::ServerContext* context, const message::GetVerifyReq* request,
 	    message::GetVerifyRsp* response) override;
 

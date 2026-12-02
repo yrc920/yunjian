@@ -1,6 +1,8 @@
 import QtQuick
 import YunJian
 
+// 申请和通过共用模态外框。操作完成后回到原先的搜索结果或申请列表。
+
 // 好友表单共用一个弹层；标题和操作始终可见，内容按需滚动。
 // overlay 只有两种形态：apply 填写申请、auth 通过申请。
 FocusScope {
@@ -28,12 +30,12 @@ FocusScope {
     readonly property string actionText: overlay === "apply" ? "发送申请" : "通过"
 
     function closeDialog() {
-        overlay = ""
+        overlay = "" // 关闭表单本身，由工作区恢复原搜索或列表。
     }
 
     // 同意方不需要写留言，只确认备注名；服务端会补一句默认欢迎语
     function openAuthDialog(uid, name, desc) {
-        pendingUid = uid
+        pendingUid = uid // 用收到的申请资料和对方标识准备通过表单。
         pendingName = name
         pendingDesc = desc
         pendingIcon = ""
@@ -46,7 +48,7 @@ FocusScope {
 
     // 申请表单只给一个默认文案，用户可以删空；空串原样提交，由服务端兜底
     function defaultWelcome() {
-        return controller.myUserName.length > 0
+        return controller.myUserName.length > 0 // 以当前可见数据的数量判断这项状态。
             ? "你好，我是" + controller.myUserName
             : "你好，很高兴认识你"
     }
@@ -59,8 +61,7 @@ FocusScope {
         pendingIcon = controller.searchResult.icon || ""
         selectedTags = []
         verifyInput.text = defaultWelcome()
-        // 备注是可选项：不填就不写库，之后在好友资料页随时可以补
-        applyRemarkInput.text = ""
+        applyRemarkInput.text = "" // 备注是可选项：不填就不写库，之后在好友资料页随时可以补
         overlay = "apply"
         content.contentY = 0
         verifyInput.forceInputFocus()
@@ -73,8 +74,7 @@ FocusScope {
                                verifyInput.text.trim(),
                                applyRemarkInput.text.trim(),
                                selectedTags)
-            // 浮层留在原地，由它显示「发送中 / 已发送 / 失败」
-            overlay = ""
+            overlay = "" // 浮层留在原地，由它显示「发送中 / 已发送 / 失败」
         } else if (overlay === "auth") {
             controller.authApply(pendingUid, authRemarkInput.text.trim(), authTags)
             overlay = ""

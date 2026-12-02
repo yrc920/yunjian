@@ -1,5 +1,7 @@
 import QtQuick
 
+// 读取状态显示值；进入编辑才显示输入框和保存或取消操作。
+
 // 资料页唯一的字段行：左侧标签、右侧值，铅笔只在悬停/聚焦时贴着值出现。
 // 整行可点即编辑，但不铺整行选中色——鼠标扫过时只有铅笔浮现，内容保持稳定。
 // 单项编辑在原地展开，Enter 保存、Esc 取消；失败留在原处，不弹整表。
@@ -64,16 +66,17 @@ Column {
             return
         editor.visible = false
         localError = ""
-        // 收起后不再保留行焦点，避免铅笔和底线一直留在这一行
-        displayRow.focus = false
+        displayRow.focus = false // 收起后不再保留行焦点，避免铅笔和底线一直留在这一行
         editFinished()
     }
 
     function fail(message) {
+        // 保存失败时保留输入，让用户直接调整后再试。
         localError = message.length > 0 ? message : "没有保存，检查网络后重试"
     }
 
     function cancel() {
+        // 取消本次编辑，恢复到页面传入的当前值。
         if (!editing)
             return
         editor.visible = false
@@ -83,6 +86,7 @@ Column {
     }
 
     function save() {
+        // 把规范化后的值交给调用页确认并保存。
         if (busy)
             return
         if (mode === "tags")
@@ -448,7 +452,7 @@ Column {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    root.choiceDraft = modelData.value
+                                    root.choiceDraft = modelData.value // 把当前填写的值提交给页面。
                                     root.save()
                                 }
                             }

@@ -17,6 +17,8 @@
 #include <QString>
 #include <QtGlobal>
 
+//统一把 Qt 分类日志写到本机轮转文件。启动时还没有 UID，登录后才附上账号上下文。
+
 Q_LOGGING_CATEGORY(lcNet, "xc.net")
 Q_LOGGING_CATEGORY(lcStore, "xc.store")
 Q_LOGGING_CATEGORY(lcApp, "xc.app")
@@ -40,6 +42,7 @@ void RestrictPermissions(const QString &path, bool directory);
 
 int toLevel(QtMsgType type)
 {
+    //将 Qt 的消息类型映射到日志内部的严重级别。
     switch (type) {
     case QtDebugMsg:
         return 0;
@@ -57,6 +60,7 @@ int toLevel(QtMsgType type)
 
 char levelLetter(QtMsgType type)
 {
+    //把这个级别缩写成日志行里可扫读的单字母。
     switch (type) {
     case QtDebugMsg:
         return 'D';
@@ -75,6 +79,7 @@ char levelLetter(QtMsgType type)
 //类别名去掉统一前缀，日志里读作 [net] / [store] / [app]
 QString shortCategory(const QMessageLogContext &context)
 {
+    //分类缺失时归到 app；其他分类按日志约定缩短显示。
     if (!context.category)
         return QStringLiteral("app");
     const QString full = QString::fromLatin1(context.category);
@@ -142,7 +147,7 @@ void messageHandler(QtMsgType type, const QMessageLogContext &context, const QSt
 
 int parseLevel(const QString &text, int fallback)
 {
-    const QString value = text.trimmed().toLower();
+    const QString value = text.trimmed().toLower(); //先统一配置文本的大小写，再确定最低记录级别。
     if (value == QStringLiteral("debug"))
         return kLevelDebug;
     if (value == QStringLiteral("info"))
@@ -212,6 +217,7 @@ void Init()
         const QString root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
         if (!root.isEmpty()) {
             const QString dir = QDir(root).filePath(QStringLiteral("logs"));
+            //先建好保存目录，之后才能创建目标文件。
             if (QDir().mkpath(dir)) {
                 RestrictPermissions(dir, true);
                 g_path = QDir(dir).filePath(QStringLiteral("client.log"));
@@ -224,7 +230,7 @@ void Init()
                         rotateLocked();
                     }
                 } else {
-                    g_path.clear();
+                    g_path.clear(); //清空文件路径。
                 }
             }
         }
@@ -245,14 +251,14 @@ void Shutdown()
     qInstallMessageHandler(nullptr);
     QMutexLocker locker(&g_mutex);
     if (g_file.isOpen()) {
-        g_file.flush();
+        g_file.flush(); //把缓冲的数据提交出去。
         g_file.close();
     }
 }
 
 void SetUser(int uid)
 {
-    g_uid.storeRelease(uid > 0 ? uid : 0);
+    g_uid.storeRelease(uid > 0 ? uid : 0); //后续日志加上当前账号 UID；退出时用 0 去掉账号上下文。
 }
 
 QString FilePath()

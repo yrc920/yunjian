@@ -12,6 +12,8 @@
 #include <QUrl>
 #include <QVector>
 
+//群资料、成员与消息历史分别更新。移出或解散只改变会话可操作状态。
+
 namespace {
 StoredGroup storedFromGroup(const GroupInfo &group)
 {
@@ -55,7 +57,7 @@ void UserMgr::EnsureGroup(qint64 thread_id)
     auto group = std::make_shared<GroupInfo>(thread_id);
     group->_name = QStringLiteral("群聊");
     _group_map[thread_id] = group;
-    _group_list.push_back(group);
+    _group_list.push_back(group); //追加到群聊索引。
     LocalStore::GetInstance()->SaveGroup(storedFromGroup(*group));
     emit GroupListChanged();
 }
@@ -83,7 +85,7 @@ void UserMgr::MarkGroupLeft(qint64 thread_id, int state)
     if (!group || state <= 0 || group->_left_state == state)
         return;
     group->_left_state = state;
-    _unread.remove(thread_id);
+    _unread.remove(thread_id); //按键移除未读计数。
     _at_me_threads.remove(thread_id);
     auto store = LocalStore::GetInstance();
     store->SaveGroup(storedFromGroup(*group));
@@ -126,25 +128,25 @@ void UserMgr::UpsertGroupThread(const QJsonObject &item)
     if (created) {
         group = std::make_shared<GroupInfo>(thread_id);
         _group_map[thread_id] = group;
-        _group_list.push_back(group);
+        _group_list.push_back(group); //追加到群聊索引。
     }
-    group->_name = item.value("group_name").toString();
+    group->_name = item.value("group_name").toString(); //把收到的名称记入该对象。
     if (group->_name.isEmpty())
         group->_name = QStringLiteral("群聊");
-    group->_owner_id = item.value("owner").toInt();
-    group->_icon = item.value("icon").toString();
-    group->_icon_owner = item.value("icon_owner").toInt();
-    group->_member_count = item.value("member_count").toInt();
-    group->_my_role = item.value("my_role").toInt();
+    group->_owner_id = item.value("owner").toInt(); //把收到的资源或群的所有者 UID记入该对象。
+    group->_icon = item.value("icon").toString(); //把收到的头像资源记入该对象。
+    group->_icon_owner = item.value("icon_owner").toInt(); //把收到的资源所有者记入该对象。
+    group->_member_count = item.value("member_count").toInt(); //把收到的成员总数记入该对象。
+    group->_my_role = item.value("my_role").toInt(); //把收到的本人在群里的角色记入该对象。
     //会话列表里出现且带我的角色，说明我又是成员了（被重新拉回群）：离开标记要清掉
     if (item.contains("my_role"))
-        group->_left_state = 0;
-    group->_muted = item.value("muted").toBool();
+        group->_left_state = 0; //设置群离开状态。
+    group->_muted = item.value("muted").toBool(); //把收到的免打扰标记记入该对象。
     //服务端会话列表暂不下发 at_me：字段缺省时保留本地记录，
     //否则每次登录都会把"[有人@我]"清掉，未读还在但提醒没了
     if (item.contains("at_me"))
         group->_at_me = item.value("at_me").toBool();
-    group->_last_time = item.value("time").toVariant().toLongLong();
+    group->_last_time = item.value("time").toVariant().toLongLong(); //把收到的最近活动时间记入该对象。
     group->_chat_thread->_thread_id = thread_id;
 
     group->_chat_thread->_first_unread_id = item.value("first_unread_id").toInteger();
@@ -152,7 +154,7 @@ void UserMgr::UpsertGroupThread(const QJsonObject &item)
     if (unread > 0)
         _unread[thread_id] = unread;
     else
-        _unread.remove(thread_id);
+        _unread.remove(thread_id); //按键移除未读计数。
     if (group->_at_me)
         _at_me_threads.insert(thread_id);
     else
@@ -177,30 +179,31 @@ void UserMgr::ApplyGroupProfile(const QJsonObject &group_json)
         //收到未知群的资料（刚被邀请）：先建对象，成员列表由后续 5004 补齐
         group = std::make_shared<GroupInfo>(thread_id);
         _group_map[thread_id] = group;
-        _group_list.push_back(group);
+        _group_list.push_back(group); //追加到群聊索引。
         emit GroupListChanged();
     }
     if (group_json.contains("name"))
-        group->_name = group_json.value("name").toString();
+        group->_name = group_json.value("name").toString(); //取出本次处理用的显示名。
     if (group_json.contains("notice"))
-        group->_notice = group_json.value("notice").toString();
+        group->_notice = group_json.value("notice").toString(); //取出本次处理用的窗口中断提示。
     if (group_json.contains("icon"))
-        group->_icon = group_json.value("icon").toString();
+        group->_icon = group_json.value("icon").toString(); //取出本次处理用的头像资源。
     if (group_json.contains("icon_owner"))
-        group->_icon_owner = group_json.value("icon_owner").toInt();
+        group->_icon_owner = group_json.value("icon_owner").toInt(); //取出本次处理用的资源所有者。
     if (group_json.contains("owner"))
-        group->_owner_id = group_json.value("owner").toInt();
+        group->_owner_id = group_json.value("owner").toInt(); //取出本次处理用的资源或群的所有者 UID。
     if (group_json.contains("member_count"))
-        group->_member_count = group_json.value("member_count").toInt();
+        group->_member_count = group_json.value("member_count").toInt(); //取出本次处理用的成员总数。
     if (group_json.contains("my_role")) {
-        group->_my_role = group_json.value("my_role").toInt();
+        group->_my_role = group_json.value("my_role").toInt(); //取出本次处理用的本人在群里的角色。
         group->_left_state = 0; //重新入群后资料能拉到，说明成员身份已恢复
     }
     if (group_json.contains("muted"))
-        group->_muted = group_json.value("muted").toBool();
+        group->_muted = group_json.value("muted").toBool(); //取出本次处理用的免打扰标记。
     if (group_json.contains("my_nick"))
-        group->_my_nick = group_json.value("my_nick").toString();
+        group->_my_nick = group_json.value("my_nick").toString(); //取出本次处理用的本人的群昵称。
     if (group_json.contains("created_at"))
+        //取出本次处理用的入库时间。
         group->_created_at = group_json.value("created_at").toVariant().toLongLong();
     group->_chat_thread->_thread_id = thread_id;
     LocalStore::GetInstance()->SaveGroup(storedFromGroup(*group));
@@ -246,6 +249,7 @@ void UserMgr::AddGroupMember(qint64 thread_id, const GroupMember &member)
     emit GroupInfoChanged(thread_id);
 }
 
+//人数单独更新，成员资料还在拉取时也可以先显示正确总数。
 void UserMgr::SetGroupMemberCount(qint64 thread_id, int count)
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);

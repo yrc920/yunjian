@@ -11,6 +11,8 @@
 #include <spdlog/spdlog.h>
 #include <string>
 
+//网关读配置并建立 HTTP 监听，密码计算由独立线程池执行。
+
 int main()
 {
 	Log::Init("GateServer"); //日志最先初始化，后面所有启动与业务日志都走这里
@@ -59,8 +61,7 @@ int main()
 			tls->StartWatch(ioc, reload_seconds);
 		}
 
-		//创建服务器实例, 开始监听端口, 接受连接
-		std::make_shared<CServer>(ioc, port, tls)->Start();
+		std::make_shared<CServer>(ioc, port, tls)->Start(); //创建服务器实例, 开始监听端口, 接受连接
 		if (tls)
 			spdlog::info("https listening on :{} cert={} expires_in_days={}", port, tls->CertFile(),
 			    tls->ExpiresInDays());

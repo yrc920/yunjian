@@ -1,5 +1,7 @@
 import QtQuick
 
+// 信封角色的动画跟随当前输入阶段，状态变化只影响角色绘制。
+
 // 折纸信封的表情只由交互状态驱动；折盖会在密码输入时遮住眼睛。
 // 内部按 240×168 的画布坐标绘制，再整体缩放到控件大小，所以下面的坐标都是固定值。
 Item {
@@ -80,6 +82,7 @@ Item {
                 id: seams
                 anchors.fill: parent
                 onPaint: {
+                    // 根据当前尺寸和主题令牌重画这块 Canvas。
                     const c = getContext("2d")
                     c.reset(); c.strokeStyle = Theme.paperFold; c.lineWidth = 1.5
                     c.beginPath()
@@ -125,6 +128,7 @@ Item {
                 id: flap
                 anchors.fill: parent
                 onPaint: {
+                    // 根据当前尺寸和主题令牌重画这块 Canvas。
                     const c = getContext("2d")
                     c.reset(); c.fillStyle = Theme.paperFold; c.strokeStyle = Theme.paperInk; c.lineWidth = 1.5
                     c.beginPath(); c.moveTo(1, 5); c.quadraticCurveTo(1, 1, 6, 1)

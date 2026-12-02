@@ -18,6 +18,8 @@
 #include <QVector>
 #include <utility>
 
+//会话行只保留定位键，显示名、最近消息、草稿和未读都从状态层实时取得。
+
 namespace {
 //会话预览里的类型占位符，与单聊保持一致
 QString typePreview(const std::shared_ptr<TextChatData> &message)
@@ -102,6 +104,7 @@ ConversationModel::ConversationModel(QObject *parent) : QAbstractListModel(paren
         emit dataChanged(idx, idx,
             {DisplayNameRole, InitialRole, MemberCountRole, SubtitleRole, MutedRole, LastTextRole});
     });
+    //刷新会话行和左栏的未读角标。
     connect(mgr, &UserMgr::UnreadChanged, this, [this] {
         if (_rows.isEmpty())
             return;
@@ -112,6 +115,7 @@ ConversationModel::ConversationModel(QObject *parent) : QAbstractListModel(paren
         if (row < 0)
             return;
         const auto ordered = computeRows();
+        //在中查找对应项，查不到时保留末尾位置。
         const auto it = std::find_if(ordered.cbegin(), ordered.cend(),
             [thread_id](const Row &item) { return item.thread == thread_id; });
         if (it != ordered.cend()) {
@@ -158,8 +162,7 @@ ConversationModel::ConversationModel(QObject *parent) : QAbstractListModel(paren
             }
         }
     });
-    //登录或刷新后先建一次行视图，避免首屏空白
-    _rows = computeRows();
+    _rows = computeRows(); //登录或刷新后先建一次行视图，避免首屏空白
 }
 
 QVector<ConversationModel::Row> ConversationModel::computeRows() const
@@ -171,6 +174,7 @@ QVector<ConversationModel::Row> ConversationModel::computeRows() const
         auto info = mgr->PeerAt(i);
         if (!info)
             continue;
+        //先给会话编号一个空值或默认状态，下面根据结果填写。
         const qint64 thread = info->_chat_thread ? info->_chat_thread->_thread_id : 0;
         //还没建立会话的好友只在联系人里出现；打开会话（4001）后才进这张表
         if (thread <= 0)
@@ -184,7 +188,7 @@ QVector<ConversationModel::Row> ConversationModel::computeRows() const
         row.uid = info->_uid;
         row.thread = thread;
         row.pinned = info->_chat_thread->_pinned;
-        rows.push_back(row);
+        rows.push_back(row); //追加到查询结果。
     }
     for (int i = 0; i < mgr->GroupCount(); ++i) {
         auto group = mgr->GroupAt(i);
@@ -197,13 +201,14 @@ QVector<ConversationModel::Row> ConversationModel::computeRows() const
         row.kind = 2;
         row.thread = group->_thread_id;
         row.pinned = group->_chat_thread && group->_chat_thread->_pinned;
-        rows.push_back(row);
+        rows.push_back(row); //追加到查询结果。
     }
     //置顶优先；同一组里没有消息的会话排在后面，stable_sort 让同时间的行保持原顺序
     const auto activity = [this, mgr](const Row &row) {
         const auto thread = mgr->ThreadData(row.thread);
         return qMax(lastMessageTime(row) * 1000, thread ? thread->_draft_activity : 0);
     };
+    //先把条目排成最终展示所需的顺序。
     std::stable_sort(rows.begin(), rows.end(), [&activity](const Row &left, const Row &right) {
         if (left.pinned != right.pinned)
             return left.pinned;
@@ -238,6 +243,7 @@ qint64 ConversationModel::lastMessageTime(const std::shared_ptr<GroupInfo> &info
 
 qint64 ConversationModel::lastMessageTime(const Row &row) const
 {
+    //优先用消息的时间作为排序依据，首次加载历史前使用会话摘要。
     auto *mgr = UserMgr::GetInstance().get();
     if (row.kind == 2)
         return lastMessageTime(mgr->GetGroup(row.thread));
@@ -273,6 +279,7 @@ QString ConversationModel::lastText(const std::shared_ptr<GroupInfo> &info) cons
 
 int ConversationModel::rowCount(const QModelIndex &parent) const
 {
+    //视图只能访问当前索引表中的顶层会话行。
     if (parent.isValid())
         return 0;
     return _rows.size();
@@ -392,6 +399,7 @@ QVariant ConversationModel::data(const QModelIndex &index, int role) const
 
 QHash<int, QByteArray> ConversationModel::roleNames() const
 {
+    //这里定义 QML 委托可以读取的字段名称。
     return {
         {KindRole, "kind"},
         {ThreadIdRole, "threadId"},
@@ -415,6 +423,7 @@ QHash<int, QByteArray> ConversationModel::roleNames() const
 
 int ConversationModel::indexOfRow(const Row &row) const
 {
+    //准备i，下面的处理使用这个值。
     for (int i = 0; i < _rows.size(); ++i) {
         if (_rows[i].kind != row.kind)
             continue;
@@ -428,6 +437,7 @@ int ConversationModel::indexOfRow(const Row &row) const
 
 int ConversationModel::indexOfThreadInternal(qint64 thread_id) const
 {
+    //在会话行索引中比较会话 ID，不依赖显示名。
     for (int i = 0; i < _rows.size(); ++i) {
         if (_rows[i].kind == 2 && _rows[i].thread == thread_id)
             return i;

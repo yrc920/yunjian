@@ -1,5 +1,7 @@
 import QtQuick
 
+// 从应用自带图标集合绘制指定图形，颜色和大小由使用位置决定。
+
 // 共用 24 单位画布与圆头线条，在任意缩放和主题下保持一致。
 Canvas {
     id: root
@@ -24,21 +26,25 @@ Canvas {
         c.lineCap = "round"
         c.lineJoin = "round"
         function line(x1, y1, x2, y2) {
+            // 按给定两个坐标绘制一段线。
             c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke()
         }
         function circle(x, y, r) {
+            // 先建立圆形轮廓，再按当前线条样式描边。
             c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.stroke()
         }
         function dot(x, y, r) {
+            // 使用实心圆点，而不是只画圆的边界。
             c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill()
         }
         function poly(points, closed) {
-            c.beginPath(); c.moveTo(points[0], points[1])
+            c.beginPath(); c.moveTo(points[0], points[1]) // 从第一个顶点开始连接后续路径点。
             for (let i = 2; i < points.length; i += 2) c.lineTo(points[i], points[i + 1])
             if (closed) c.closePath()
             c.stroke()
         }
         function rounded(x, y, w, h, r) {
+            // 路径在每个角处用指定的半径过渡为圆角。
             c.moveTo(x + r, y); c.lineTo(x + w - r, y); c.quadraticCurveTo(x + w, y, x + w, y + r)
             c.lineTo(x + w, y + h - r); c.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
             c.lineTo(x + r, y + h); c.quadraticCurveTo(x, y + h, x, y + h - r)

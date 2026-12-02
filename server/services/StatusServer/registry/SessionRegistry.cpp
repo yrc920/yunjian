@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+//租约的核对与修改用 Redis 脚本完成。连接编号和世代号一起区分迟到的续租或释放。
+
 namespace {
 constexpr int kAllocateRateWindowSeconds = 10;
 constexpr int kAllocateRateLimit = 5;
@@ -102,21 +104,22 @@ return out
 
 std::string SessionKey(int uid)
 {
-	return UserLeaseKey(uid);
+	return UserLeaseKey(uid); //把 UID 转成 Redis 中的会话租约键。
 }
 
 std::string EpochKey(int uid)
 {
-	return UserEpochKey(uid);
+	return UserEpochKey(uid); //租约序号与会话地址分开保存。
 }
 
 std::string RateKey(int uid)
 {
-	return "sess_rate_" + std::to_string(uid);
+	return "sess_rate_" + std::to_string(uid); //给同一账号的登录申请限流使用独立计数键。
 }
 
 long long ReplyInt(redisReply* reply, size_t index)
 {
+	//从 Redis 对应位置取整数，交给上层解释业务状态。
 	if (!reply || reply->type != REDIS_REPLY_ARRAY || index >= reply->elements)
 		return 0;
 	const auto* element = reply->element[index];
@@ -131,6 +134,7 @@ long long ReplyInt(redisReply* reply, size_t index)
 
 std::string ReplyString(redisReply* reply, size_t index)
 {
+	//从 Redis 对应位置取字符串结果，供租约和路由字段使用。
 	if (!reply || reply->type != REDIS_REPLY_ARRAY || index >= reply->elements)
 		return "";
 	const auto* element = reply->element[index];
@@ -147,7 +151,7 @@ SessionRegistry::SessionRegistry() : _shards(64)
 
 SessionRegistry& SessionRegistry::Inst()
 {
-	static SessionRegistry registry;
+	static SessionRegistry registry; //取得本进程访问 Redis 租约的入口。
 	return registry;
 }
 
@@ -161,7 +165,7 @@ bool SessionRegistry::Allocate(int uid, const std::string& session_id, const std
     const std::string& token, long long& epoch, std::string& kicked_instance,
     std::string& kicked_session_id, bool& rate_limited)
 {
-	epoch = 0;
+	epoch = 0; //重置租约序号。
 	kicked_instance.clear();
 	kicked_session_id.clear();
 	rate_limited = false;
@@ -200,7 +204,7 @@ bool SessionRegistry::Allocate(int uid, const std::string& session_id, const std
 int SessionRegistry::Renew(int uid, const std::string& session_id, const std::string& instance,
     long long previous_epoch, long long& epoch)
 {
-	epoch = 0;
+	epoch = 0; //重置租约序号。
 	if (uid <= 0 || session_id.empty() || instance.empty())
 		return 3;
 

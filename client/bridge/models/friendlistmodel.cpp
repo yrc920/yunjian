@@ -12,6 +12,8 @@
 #include <QVariant>
 #include <QVector>
 
+//可见行缓存的是筛选后的 UID。备注、标签或好友状态变化时按受影响的范围刷新。
+
 FriendListModel::FriendListModel(QObject *parent) : QAbstractListModel(parent)
 {
     auto *mgr = UserMgr::GetInstance().get();
@@ -87,6 +89,7 @@ QVector<int> FriendListModel::computeView() const
 
 int FriendListModel::rowCount(const QModelIndex &parent) const
 {
+    //列表不提供子项。顶层行数来自标签筛选后的 UID 索引。
     if (parent.isValid())
         return 0;
     return _viewUids.size();
@@ -158,6 +161,7 @@ QVariant FriendListModel::data(const QModelIndex &index, int role) const
 
 QHash<int, QByteArray> FriendListModel::roleNames() const
 {
+    //这里定义 QML 委托可以读取的字段名称。
     return {
         {UidRole, "uid"},
         {NameRole, "name"},
@@ -174,13 +178,13 @@ QHash<int, QByteArray> FriendListModel::roleNames() const
 //按 uid 找当前视图中的行号；筛选时不在结果里的好友返回 -1，调用方跳过刷新
 int FriendListModel::indexOfUid(int uid) const
 {
-    return _viewUids.indexOf(uid);
+    return _viewUids.indexOf(uid); //只有在当前筛选结果中的人才能定位到行号。
 }
 
 //把一行摊平成 map，字段与 roleNames 保持一致
 QVariantMap FriendListModel::get(int row) const
 {
-    const QModelIndex idx = index(row, 0);
+    const QModelIndex idx = index(row, 0); //按行读取供 QML 使用的角色集合。
     return {
         {QStringLiteral("uid"), data(idx, UidRole)},
         {QStringLiteral("name"), data(idx, NameRole)},

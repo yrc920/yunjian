@@ -62,9 +62,11 @@ public:
 
     explicit MessageModel(QObject *parent = nullptr);
 
+    //当前窗口内消息条数，比本机缓存的历史总量小。
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     //按行摊平成 map，字段与 roleNames 一致；会话页与调试都按它一次性读取
     Q_INVOKABLE QVariantMap get(int row) const;
+    //按角色返回一行的正文、资源和交互状态。
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
@@ -85,12 +87,12 @@ private:
     void syncCache(const std::vector<std::shared_ptr<TextChatData>> &msgs);
     std::shared_ptr<ChatThreadData> threadData() const;
 
-    qint64 _threadId = 0;
-    int _kind = static_cast<int>(ThreadType::Private);
-    int _peerUid = 0;
-    int _cachedCount = 0;
-    int _lastOwnRow = -1;
-    QVector<QString> _cachedIds;
+    qint64 _threadId = 0; //当前消息窗口归属的会话。
+    int _kind = static_cast<int>(ThreadType::Private); //用于区分单聊和群聊的展示规则。
+    int _peerUid = 0; //私聊对端的 UID，建会话回包前也能找到本地待发消息。
+    int _cachedCount = 0; //已经通知给 QML 的行数。
+    int _lastOwnRow = -1; //最后一条本人消息的行，用于显示单聊回执。
+    QVector<QString> _cachedIds; //上次渲染时的行标识，比较后决定插入还是重置。
 };
 
 #endif // MESSAGEMODEL_H

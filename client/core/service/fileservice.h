@@ -21,12 +21,12 @@ class FileService : public QObject, public Singleton<FileService>
 
 public:
     friend class Singleton<FileService>;
-    ~FileService();
+    ~FileService(); //释放资源连接相关的信号绑定和传输状态。
 
     void ConnectToResource(const ServerInfo &info); //建立资源服务器连接
     void CloseResource(); //退出登录/换账号时断开，并清理下载归属
     void OnSessionReady(); //聊天登录完成，可以拉取缺失头像
-    void RefreshFriendIcons();
+    void RefreshFriendIcons(); //好友页补齐后检查头像缓存，缺失的文件排队下载。
 
     void UploadAvatar(const QString &path); //裁剪器保存后的PNG路径
     //聊天资源（图片/视频/文件，以及视频首帧）走通用上传通道(6001)；
@@ -38,9 +38,10 @@ public:
     void ToggleUploadPaused(); //QML按钮用
     //视频/文件单独暂停，不影响头像与其他资源；继续前同样先同步服务器进度
     bool PauseResourceUpload(const QString &uniqueId);
+    //重新同步服务端分片位置，继续指定消息的上传。
     bool ResumeResourceUpload(const QString &uniqueId);
-    bool PauseDownload(const QString &name);
-    bool ResumeDownload(const QString &name);
+    bool PauseDownload(const QString &name); //暂缓指定名称的下载，保留本机已有分片。
+    bool ResumeDownload(const QString &name); //接着请求尚未保存的分片。
 
     bool IsUploading() const { return _uploading; } //是否显示进度条
     bool IsConnected() const { return _connected; } //资源连接是否可用，聊天图片下载要先确认
@@ -49,6 +50,7 @@ public:
     QString Message() const { return _message; } //个人资料页提示
     //好友换了头像：按新的文件名查缓存或重新下载，内部与登录时补拉走同一条路径
     void RefreshContactIcon(int uid, const QString &iconName);
+    //查找群头像缓存，缺失时按上传者 UID 下载。
     void CacheGroupIcon(qint64 threadId, const QString &iconName, int ownerUid);
     QString UploadGroupIcon(const QString &path); //返回资源名，失败返回空
 
@@ -58,11 +60,13 @@ signals:
     //聊天资源的进度按资源名转发给 ChatService，头像上传仍走上面的状态属性
     void chatResourceProgress(
         const QString &name, const QString &uniqueId, qint64 trans, qint64 total);
+    //聊天附件已上传完毕，通知消息层刷新对应气泡。
     void chatResourceFinished(const QString &name, const QString &uniqueId);
+    //附件上传结束但未成功。消息层保留原因并允许重试。
     void chatResourceFailed(const QString &name, const QString &uniqueId, int error);
 
 private:
-    FileService();
+    FileService(); //把资源线程的连接、进度和完成信号接到业务层。
 
     void TryStartResourceSync(); //连接与登录都完成后补拉头像
     void CacheContactIcon(int uid, const QString &iconName); //查缓存或发起下载

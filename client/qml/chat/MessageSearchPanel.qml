@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import YunJian
 
+// 搜索词和当前范围留在浮层内。选中结果后把原会话和消息号交给 bridge 定位。
+
 // 消息搜索：检索本机已同步的文本消息，点结果回到原会话并定位到那一条。
 // 面板只负责输入与展示，查询、会话切换、上下文装载都在 ChatBridge 里。
 FocusScope {
@@ -27,7 +29,7 @@ FocusScope {
     onOpenChanged: {
         if (open) {
             currentOnly = currentThreadId > 0
-            input.setText("")
+            input.setText("") // 更新组件或剪贴板中的文本。
             if (controller)
                 controller.clearMessageSearch()
             Qt.callLater(input.forceInputFocus)
@@ -39,6 +41,7 @@ FocusScope {
     }
 
     function runSearch() {
+        // 当前词和搜索范围一起提交；空词恢复提示，不发查询。
         if (!controller)
             return
         if (query.length === 0) {
@@ -60,6 +63,7 @@ FocusScope {
     }
 
     function openResult(result) {
+        // 打开响应。
         if (!controller || !result)
             return
         controller.openMessageResult(result.threadId, result.kind, result.peerUid, result.messageId)
@@ -108,7 +112,7 @@ FocusScope {
                 onAccepted: root.runSearch()
                 onEscapePressed: root.closeRequested()
                 onClearRequested: {
-                    input.setText("")
+                    input.setText("") // 更新组件或剪贴板中的文本。
                     if (root.controller)
                         root.controller.clearMessageSearch()
                     debounce.stop()
@@ -230,8 +234,7 @@ FocusScope {
             keyNavigationEnabled: true
             onActiveFocusChanged: if (activeFocus && currentIndex < 0 && count > 0) currentIndex = 0
             Keys.onReturnPressed: if (currentItem) root.openResult(currentItem.modelData)
-            // 右侧留 12px 给滚动条，行与时间都不被压住
-            ScrollBar.vertical: ScrollBar { width: 8 }
+            ScrollBar.vertical: ScrollBar { width: 8 } // 右侧留 12px 给滚动条，行与时间都不被压住
 
             delegate: Rectangle {
                 required property var modelData

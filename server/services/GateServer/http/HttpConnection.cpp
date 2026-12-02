@@ -14,6 +14,8 @@
 #include <string>
 #include <utility>
 
+//一次连接处理一次 HTTP 请求。口令任务经后台完成时，响应仍由拥有该连接的线程写出。
+
 namespace {
 //握手与请求读取的截止时间。默认构造的 steady_timer 永不过期，
 //必须显式设置，否则半开连接与慢速请求会一直占着 socket
@@ -27,14 +29,14 @@ HttpConnection::HttpConnection(boost::asio::io_context& ioc, std::shared_ptr<Tls
 
 void HttpConnection::Start()
 {
-	auto self = shared_from_this();
+	auto self = shared_from_this(); //持有连接直到异步回调结束。
 	//先给整条连接一个截止时间：握手、读请求、同步业务处理都算在内
 	deadline_.expires_after(std::chrono::seconds(kRequestTimeoutSeconds));
 	if (_tls_context) {
 		//整条连接持有同一份证书上下文：热加载只影响之后建立的连接
 		_tls_stream = std::make_unique<ssl::stream<tcp::socket>>(std::move(_socket), *_tls_context);
-		//握手同样受截止时间约束，半开连接不会一直占着 socket
-		CheckDeadline();
+		CheckDeadline(); //握手同样受截止时间约束，半开连接不会一直占着 socket
+		//先完成 TLS 握手，握手成功以后才能读 HTTP。
 		_tls_stream->async_handshake(ssl::stream_base::server, [self](beast::error_code ec) {
 			if (ec) {
 				//扫描器往 443 发明文、客户端不信任证书都会走到这里，属于常见的正常噪声
@@ -55,7 +57,7 @@ void HttpConnection::Start()
 
 void HttpConnection::DoRead()
 {
-	auto self = shared_from_this();
+	auto self = shared_from_this(); //持有连接直到异步回调结束。
 	//同一个处理体接两种流：出错判断、异常兜底、交给 HandleReq 都不必写两遍
 	auto on_read = [self](beast::error_code ec, std::size_t bytes_transferred) {
 		try {
@@ -79,15 +81,15 @@ void HttpConnection::DoRead()
 	};
 
 	if (_tls_stream)
-		http::async_read(*_tls_stream, _buffer, _request, on_read);
+		http::async_read(*_tls_stream, _buffer, _request, on_read); //将收到的 HTTP 请求解包到 _request。
 	else
-		http::async_read(_socket, _buffer, _request, on_read);
+		http::async_read(_socket, _buffer, _request, on_read); //将收到的 HTTP 请求解包到 _request。
 }
 
 //将十进制的char转为16进制
 unsigned char ToHex(unsigned char x)
 {
-	return x > 9 ? x + 55 : x + 48;
+	return x > 9 ? x + 55 : x + 48; //把一个四位数映射为百分号转义要用的十六进制字符。
 }
 
 //将16进制转为十进制的char
@@ -119,8 +121,7 @@ std::string UrlEncode(const std::string& str)
 		else if (str[i] == ' ') //为空字符
 			strTemp += "+";
 		else {
-			//其他字符需要提前加%并且高四位和低四位分别转为16进制
-			strTemp += '%';
+			strTemp += '%'; //其他字符需要提前加%并且高四位和低四位分别转为16进制
 			strTemp += ToHex((unsigned char)str[i] >> 4);
 			strTemp += ToHex((unsigned char)str[i] & 0x0F);
 		}
@@ -153,10 +154,8 @@ std::string UrlDecode(const std::string& str)
 
 void HttpConnection::PreParseGetParam()
 {
-	//提取 URI
-	auto uri = _request.target();
-	//查找查询字符串的开始位置（即 '?' 的位置）
-	auto query_pos = uri.find('?');
+	auto uri = _request.target(); //提取 URI
+	auto query_pos = uri.find('?'); //查找查询字符串的开始位置（即 '?' 的位置）
 	//如果没有查询字符串，直接返回
 	if (query_pos == std::string::npos) {
 		_get_url = uri;
@@ -185,8 +184,8 @@ void HttpConnection::PreParseGetParam()
 		size_t eq_pos = query_string.find('='); //查找参数对中 '=' 的位置, 用于分隔键和值
 		//如果找到了 '=', 则将 '=' 前的部分作为键, '=' 后的部分作为值, 并进行URL解码后存储到_get_params中
 		if (eq_pos != std::string::npos) {
-			key = UrlDecode(query_string.substr(0, eq_pos));
-			value = UrlDecode(query_string.substr(eq_pos + 1));
+			key = UrlDecode(query_string.substr(0, eq_pos)); //按问号位置拆出这一段 URI。
+			value = UrlDecode(query_string.substr(eq_pos + 1)); //按问号位置拆出这一段 URI。
 			_get_params[key] = value;
 		}
 	}
@@ -194,9 +193,8 @@ void HttpConnection::PreParseGetParam()
 
 void HttpConnection::HandleReq()
 {
-	//设置响应的HTTP版本和连接选项
-	_response.version(_request.version());
-	_response.keep_alive(false);
+	_response.version(_request.version()); //设置响应的HTTP版本和连接选项
+	_response.keep_alive(false); //响应完成后关闭本连接。
 
 	//如果是GET方法
 	if (_request.method() == http::verb::get) {
@@ -222,6 +220,7 @@ void HttpConnection::HandleReq()
 	if (_request.method() == http::verb::post) {
 		//调用LogicSystem处理POST请求, 传入URL
 		bool success =
+		    //取出完整 URI，后续将路由与查询参数分开。
 		    LogicSystem::GetInstance()->HandlePost(_request.target(), shared_from_this());
 		//如果LogicSystem没有处理这个URL, 则返回404错误
 		if (!success) {
@@ -252,14 +251,14 @@ void HttpConnection::HandleReq()
 
 void HttpConnection::SetResult(http::status status)
 {
-	_result_set = true;
-	_response.result(status);
+	_result_set = true; //状态码已由处理器指定，分发层不用再覆盖它。
+	_response.result(status); //将这条路径的 HTTP 状态写入响应。
 }
 
 void HttpConnection::DeferResponse()
 {
-	_deferred = true;
-	_response.result(http::status::ok);
+	_deferred = true; //业务还没返回，分发层暂时不写响应。
+	_response.result(http::status::ok); //将这条路径的 HTTP 状态写入响应。
 	_response.set(http::field::server, "GateServer");
 	//异步链路（口令线程池）没有经过 WriteJson，内容类型要在这里补齐
 	_response.set(http::field::content_type, "application/json");
@@ -267,6 +266,7 @@ void HttpConnection::DeferResponse()
 
 void HttpConnection::SendDeferred(const std::string& body)
 {
+	//耗时任务回到连接线程后填写 JSON，再走同一条写响应路径。
 	beast::ostream(_response.body()) << body;
 	WriteResponse();
 }
@@ -279,7 +279,7 @@ void HttpConnection::WriteResponse()
 
 void HttpConnection::DoWrite()
 {
-	auto self = shared_from_this();
+	auto self = shared_from_this(); //持有连接直到异步回调结束。
 	auto on_write = [self](beast::error_code ec, std::size_t) {
 		if (ec && ec != ssl::error::stream_truncated)
 			Log::Debug() << "http write err: " << ec.message() << " (" << ec.value() << ")";
@@ -287,14 +287,14 @@ void HttpConnection::DoWrite()
 	};
 
 	if (_tls_stream)
-		http::async_write(*_tls_stream, _response, on_write);
+		http::async_write(*_tls_stream, _response, on_write); //把构建完毕的响应异步交给已接入的协议流。
 	else
-		http::async_write(_socket, _response, on_write);
+		http::async_write(_socket, _response, on_write); //把构建完毕的响应异步交给已接入的协议流。
 }
 
 void HttpConnection::FinishWrite()
 {
-	auto self = shared_from_this();
+	auto self = shared_from_this(); //持有连接直到异步回调结束。
 	if (_tls_stream) {
 		//先发 close_notify 再关，客户端才不会把响应当成被截断；
 		//对端不回 close_notify 也无妨，5 秒后由定时器兜底关闭
@@ -302,9 +302,8 @@ void HttpConnection::FinishWrite()
 		_tls_stream->async_shutdown([self](beast::error_code) { self->Close(); });
 		return;
 	}
-	//发送完成后关闭服务器端
-	beast::error_code ec;
-	self->_socket.shutdown(tcp::socket::shutdown_send, ec);
+	beast::error_code ec; //发送完成后关闭服务器端
+	self->_socket.shutdown(tcp::socket::shutdown_send, ec); //停止对应方向的收发。
 	self->deadline_.cancel(); //取消超时检查
 }
 
@@ -312,17 +311,16 @@ void HttpConnection::Close()
 {
 	beast::error_code ec;
 	deadline_.cancel();
-	GetSocket().close(ec);
+	GetSocket().close(ec); //关闭底层套接字。
 }
 
 void HttpConnection::CheckDeadline()
 {
-	auto self = shared_from_this();
+	auto self = shared_from_this(); //持有连接直到异步回调结束。
 	//异步等待截止时间到达
 	deadline_.async_wait([self](beast::error_code ec) {
 		if (!ec) {
-			//关闭套接字以取消任何未完成的操作
-			self->Close();
+			self->Close(); //关闭套接字以取消任何未完成的操作
 		}
 	});
 }

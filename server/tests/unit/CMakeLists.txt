@@ -1,3 +1,5 @@
+# 单元测试直接覆盖数据校验和帧编解码，无需启动数据库或服务监听器。
+
 set(chat_server "${PROJECT_SOURCE_DIR}/services/ChatServer")
 set(resource_server "${PROJECT_SOURCE_DIR}/services/ResourceServer")
 

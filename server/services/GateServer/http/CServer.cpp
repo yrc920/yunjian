@@ -8,6 +8,8 @@
 #include <memory>
 #include <utility>
 
+//监听器把新接入的 socket 交给 HttpConnection。同一次接入完成后再安排下一次 accept。
+
 CServer::CServer(net::io_context& ioc, unsigned short& port, std::shared_ptr<TlsContext> tls)
     : _acceptor(ioc, tcp::endpoint(tcp::v4(), port)), _tls(std::move(tls))
 {
@@ -26,6 +28,7 @@ void CServer::Start()
 	_acceptor.async_accept(new_con->GetSocket(), [self, new_con](beast::error_code ec) {
 		try {
 			//出错放弃这链接, 继续监听其他链接
+			//接入出现错误后让这一轮退出，是否再挂接入由监听器控制。
 			if (ec) {
 				self->Start();
 				return;

@@ -24,6 +24,8 @@
 #include <QVector>
 #include <vector>
 
+//消息操作以服务端消息号或本地消息号定位。历史查询在后台读 SQLite，结果回来后再切换会话。
+
 namespace {
 struct SelectedMessage {
     QString client_id;
@@ -40,7 +42,7 @@ QVector<SelectedMessage> parseSelectedMessages(const QVariantList &keys)
         message.client_id = item.value(QStringLiteral("msgId")).toString();
         message.server_id = item.value(QStringLiteral("messageId")).toLongLong();
         if (!message.client_id.isEmpty() || message.server_id > 0)
-            selected.push_back(message);
+            selected.push_back(message); //追加到当前选中项。
     }
     return selected;
 }
@@ -63,6 +65,7 @@ bool isSelectedMessage(
 //撤回：只发消息号，服务端按库里的记录判断归属与时间窗
 void ChatBridge::recallMessage(qint64 messageId)
 {
+    //按服务端消息号提交撤回请求，是否成功由回包决定。
     ChatService::GetInstance()->RecallMessage(messageId);
 }
 
@@ -81,6 +84,7 @@ int ChatBridge::retryMessage(const QString &msgId)
 //多选转发：按当前消息顺序逐条重发，文本用原文，媒体复用本机文件重新上传
 //合并转发：选中消息打成快照，最多 20 条、整包 6KB，作为一条 type=7 的消息发出。
 //快照只存展示需要的字段，不引用原消息 id——换会话之后原消息的可见性不成立
+//合并转发携带消息快照，不依赖目标会话能读取原聊天记录。
 int ChatBridge::mergeForwardMessages(
     const QVariantList &keys, qint64 targetThreadId, int targetKind, int targetPeerUid)
 {
@@ -92,8 +96,7 @@ int ChatBridge::mergeForwardMessages(
     if (selected.isEmpty())
         return 0;
 
-    //先快照：发送过程中模型会继续追加消息
-    std::vector<std::shared_ptr<TextChatData>> chosen;
+    std::vector<std::shared_ptr<TextChatData>> chosen; //先快照：发送过程中模型会继续追加消息
     for (const auto &message : data->_chat_msgs) {
         if (message && isSelectedMessage(message, selected) && !message->_recalled)
             chosen.push_back(message);
@@ -144,7 +147,7 @@ int ChatBridge::mergeForwardMessages(
             break;
         }
         }
-        items.append(item);
+        items.append(item); //追加到当前批次的条目。
     }
 
     QString title;
@@ -264,6 +267,7 @@ int ChatBridge::forwardMessages(
 }
 
 //本机删除：库与内存一起移除；服务端记录保持不动，重新安装/清库后仍可能同步回来
+//把已入库和仍在发送的消息分别按各自编号归类，之后一次更新本机缓存。
 int ChatBridge::deleteMessages(const QVariantList &keys)
 {
     if (_currentThreadId <= 0)
@@ -355,6 +359,7 @@ int ChatBridge::sendParts(const QVariantList &parts)
             kind == "image" ? item.value("upload").toString() : item.value("path").toString();
         if ((kind == "image" && path.isEmpty()) || kind == "text")
             continue;
+        //先核实这个路径仍在本机文件系统中。
         if (!QFileInfo(path).isFile()) {
             _chatNotice = tr("找不到附件，请移除后重新添加");
             emit chatNoticeChanged();

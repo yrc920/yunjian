@@ -15,8 +15,7 @@ class SessionRouter
 public:
 	static SessionRouter& Inst();
 
-	//查询单个用户所在实例，离线或查询失败返回 false
-	bool Lookup(int uid, std::string& instance);
+	bool Lookup(int uid, std::string& instance); //查询单个用户所在实例，离线或查询失败返回 false
 
 	//批量查询，返回 uid -> 实例名；离线的 uid 不出现在结果里
 	std::map<int, std::string> LookupBatch(const std::vector<int>& uids);
@@ -38,6 +37,6 @@ private:
 	    int negative_seconds = kRouteNegativeCacheSeconds);
 	void TrimIfNeeded();
 
-	std::mutex _mutex;
-	std::unordered_map<int, CacheEntry> _cache;
+	std::mutex _mutex; //保护缓存内容及容量维护。
+	std::unordered_map<int, CacheEntry> _cache; //按用户 UID 缓存实例路由，包括短期离线结果。
 };

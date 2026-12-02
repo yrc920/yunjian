@@ -1,5 +1,7 @@
 import QtQuick
 
+// 右侧内容页共用标题和返回布局；调用方只决定是否要显示副标题。
+
 // 右侧内容页共用标题栏，切换资料、申请和设置时标题基线保持不变。
 Item {
     id: root
@@ -28,7 +30,7 @@ Item {
 
     Rectangle {
         id: backButton
-        visible: root.backVisible
+        visible: root.backVisible // 同一标题栏既可做独立页面标题，也可按页面层级显示返回。
         anchors.left: parent.left
         anchors.leftMargin: root.inset
         anchors.verticalCenter: parent.verticalCenter

@@ -40,6 +40,7 @@ public:
 	std::pair<std::size_t, std::size_t> QueueDepth();
 	void PostMessage(
 	    std::shared_ptr<LogicNode> msg); //将消息节点添加到消息队列中，供逻辑处理线程处理
+	//开始接收客户端前，登记可供业务线程查询的服务器实例。
 	void SetServer(std::shared_ptr<CServer> pserver);
 	//资料变更后推给在线好友: 改资料成功后由逻辑层调用, 换头像时经 gRPC 从资源服务器触发
 	void NotifyFriendsProfileChanged(int uid);
@@ -105,6 +106,7 @@ private:
 	//两个事件的实际投递实现，只在投递线程中执行
 	void PushChatEventNow(
 	    int from_uid, int to_uid, long long thread_id, long long message_id, int event);
+	//把群通知分成本机投递与按实例聚合的 RPC。
 	void BroadcastGroupEventNow(long long thread_id, const std::vector<int>& members,
 	    int except_uid, const Json::Value& payload, int notify_id);
 	//删除好友：只删自己这一侧的关系，不通知对方，会话与历史保留
@@ -128,8 +130,7 @@ private:
 	//群资料或成员变化后推送 5009：event 为 info/members/removed/dismissed
 	void PushGroupChanged(long long thread_id, const std::vector<int>& members, int except_uid,
 	    const std::string& event, const Json::Value& detail);
-	//按会话 ID 查询类型，查不到时按单聊处理。
-	int ThreadTypeOf(long long thread_id);
+	int ThreadTypeOf(long long thread_id); //按会话 ID 查询类型，查不到时按单聊处理。
 	//把一条已落库的消息组装成客户端通知里的字段，文本/图片/视频文件共用
 	Json::Value BuildMessageItem(const ChatMessageInfo& message, int status);
 	//会话行统一序列化：登录首屏与 4004 分页共用，避免两处字段不一致
@@ -138,15 +139,17 @@ private:
 	bool isPureDigit(const std::string& str); //判断字符串是否纯数字
 	//获取好友申请信息列表
 	bool GetFriendApplyInfo(int to_uid, std::vector<std::shared_ptr<ApplyInfo>>& list);
+	//按 UID 游标分页返回当前用户的好友。
 	void ListFriends(std::shared_ptr<CSession> session, const short&, const Json::Value& root);
 
 	//逻辑线程数：4 个分片足以覆盖几千并发，又不至于让会话热点行争用过度。
 	//分片键是会话ID，保证同一连接的消息按到达顺序处理
 	static constexpr std::size_t kLogicShards = 4;
-	std::vector<std::thread> _workers;
+	std::vector<std::thread> _workers; //每个分片各自运行一条消费线程。
+	//同一连接的请求按到达顺序进入固定队列。
 	std::array<std::queue<std::shared_ptr<LogicNode>>, kLogicShards> _msg_ques;
-	std::array<std::mutex, kLogicShards> _mutexes;
-	std::array<std::condition_variable, kLogicShards> _consumes;
+	std::array<std::mutex, kLogicShards> _mutexes; //接入线程与消费线程共同访问队列时使用。
+	std::array<std::condition_variable, kLogicShards> _consumes; //队列从空变为非空时唤醒对应分片。
 	std::atomic<bool> _b_stop; //停服标志，所有分片共享
 
 	//同一 uid 的登录必须串行：分片后两个并发登录可能各自拿到租约，
@@ -155,6 +158,7 @@ private:
 	std::array<std::mutex, 64> _login_locks;
 	std::mutex& LoginLock(int uid)
 	{
+		//同一 UID 总是进入同一条带锁，不同用户仍可并行登录。
 		return _login_locks[static_cast<std::size_t>(uid) % _login_locks.size()];
 	}
 
@@ -163,11 +167,11 @@ private:
 	void PostDeliveryTask(std::function<void()> task);
 	void DeliveryLoop();
 	static constexpr std::size_t kDeliveryQueueMax = 5000; //积压上限，超出只丢实时投递
-	std::thread _delivery_thread;
-	std::deque<std::function<void()>> _delivery_queue;
-	std::mutex _delivery_mutex;
-	std::condition_variable _delivery_cv;
-	bool _delivery_stop;
+	std::thread _delivery_thread; //独立处理跨实例网络调用，避免卡住业务消费。
+	std::deque<std::function<void()>> _delivery_queue; //已写库消息衍生出的待投递任务。
+	std::mutex _delivery_mutex; //保护实时投递队列以及停止状态。
+	std::condition_variable _delivery_cv; //有任务或开始停服时唤醒投递线程。
+	bool _delivery_stop; //置位后不接受新的实时投递任务。
 
 	//消息ID到处理函数的映射表，用于根据消息ID分发消息到对应的处理函数
 	std::map<short, FunCallBack> _fun_callbacks;

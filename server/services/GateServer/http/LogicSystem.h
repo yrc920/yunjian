@@ -22,7 +22,7 @@ public:
 	void RegPost(std::string, HttpHandler handler); //注册POST请求的URL和对应的处理函数
 
 private:
-	LogicSystem();
+	LogicSystem(); //注册健康检查和账号相关的 HTTP 路由。
 	std::map<std::string, HttpHandler> _post_handlers; //处理POST请求的URL和对应的处理函数
 	std::map<std::string, HttpHandler> _get_handlers; //处理GET请求的URL和对应的处理函数
 };

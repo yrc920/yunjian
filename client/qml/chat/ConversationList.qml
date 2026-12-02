@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import YunJian
 
+// 点击当前会话行可以回到空态，键盘浏览与菜单复用同一份会话索引。
+
 ListView {
     id: conversationList
 
@@ -39,8 +41,14 @@ ListView {
     spacing: 2
     boundsBehavior: Flickable.StopAtBounds
     activeFocusOnTab: true
-    Keys.onDownPressed: (event) => { conversationList.step(1); event.accepted = true }
-    Keys.onUpPressed: (event) => { conversationList.step(-1); event.accepted = true }
+    Keys.onDownPressed: (event) => {
+        conversationList.step(1);
+        event.accepted = true
+    }
+    Keys.onUpPressed: (event) => {
+        conversationList.step(-1);
+        event.accepted = true
+    }
     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
     delegate: Item {
@@ -63,10 +71,21 @@ ListView {
         Keys.onSpacePressed: activate(true)
         Keys.onReturnPressed: activate(true)
         Keys.onEnterPressed: activate(true)
-        Keys.onDownPressed: (event) => { conversationList.step(1); event.accepted = true }
-        Keys.onUpPressed: (event) => { conversationList.step(-1); event.accepted = true }
-        Keys.onEscapePressed: (event) => { conversationList.composerFocusRequested(); event.accepted = true }
+        Keys.onDownPressed: (event) => {
+            conversationList.step(1);
+            event.accepted = true
+        }
+        Keys.onUpPressed: (event) => {
+            conversationList.step(-1);
+            event.accepted = true
+        }
+        // Esc 结束当前输入或选中状态，交给调用方恢复焦点。
+        Keys.onEscapePressed: (event) => {
+            conversationList.composerFocusRequested();
+            event.accepted = true
+        }
         onActiveFocusChanged: {
+            // 键盘焦点进入时同步当前选中控件与列表位置。
             if (activeFocus)
                 conversationList.positionViewAtIndex(index, ListView.Contain)
         }
@@ -127,6 +146,7 @@ ListView {
             anchors.fill: parent
             acceptedButtons: Qt.RightButton
             onClicked: (mouse) => {
+                // 点击后打开对应的页面或浮层。
                 const point = mapToItem(conversationList, mouse.x, mouse.y)
                 convRow.openMenu(point.x, point.y)
             }
@@ -202,8 +222,7 @@ ListView {
             width: Math.max(0, parent.width - (convAvatar.x + convAvatar.width + 12) - 24)
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6
-            // 索引栏收起时先淡出文字。
-            opacity: conversationList.compactIndex ? 0 : 1
+            opacity: conversationList.compactIndex ? 0 : 1 // 索引栏收起时先淡出文字。
             // 收起时留到动画结束再隐藏，文字才有时间淡出
             visible: !conversationList.compactIndex || conversationList.indexAnimating
             Behavior on opacity { NumberAnimation { duration: conversationList.indexDragging ? 0 : 160 } }
@@ -215,8 +234,7 @@ ListView {
                 Text {
                     id: convName
                     anchors.left: parent.left
-                    // 群标记占在名字与时间之间，名字先让位给这两个标记
-                    anchors.right: convTime.left
+                    anchors.right: convTime.left // 群标记占在名字与时间之间，名字先让位给这两个标记
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
                     text: model.displayName
@@ -285,7 +303,8 @@ ListView {
                     maximumLineCount: 1
                     textFormat: Text.PlainText
                 }
-            }        }
+            }
+        }
 
         // 未读：免打扰的群只显示一个小圆点，不报数字（和微信一致）
         Rectangle {
@@ -342,7 +361,7 @@ ListView {
                 || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
                 const point = convRow.mapToItem(conversationList, 0, 0)
                 convRow.openMenu(point.x + 48, point.y + 40)
-                event.accepted = true
+                event.accepted = true // 由当前控件消费这个输入事件。
             }
         }
     }

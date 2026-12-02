@@ -5,6 +5,8 @@
 #include <string>
 #include <utility>
 
+//上传按文件名选定写盘线程，让同一个资源的磁盘写入顺序可控。
+
 namespace {
 constexpr int kFileWorkerCount = 4; //按文件名分派的落盘线程数
 constexpr int kDownloadWorkerCount = 2; //按文件名分派的下载线程数
@@ -37,6 +39,7 @@ bool FileSystem::PostDownloadTask(std::shared_ptr<DownloadTask> task)
 	if (_download_workers.empty())
 		return false;
 	auto index = std::hash<std::string>{}(task->_name) % _download_workers.size(); //同一文件顺序读
+	//将读取任务交给分配到的工作线程，资源套接字无需等待读盘。
 	return _download_workers[index]->PostTask(std::move(task));
 }
 

@@ -9,6 +9,8 @@
 #include <QStringList>
 #include <vector>
 
+//消息对象随会话窗口读写。服务端编号支持定位和排序，客户端编号用于匹配在途发送和重试。
+
 class QJsonArray;
 
 //消息状态：只影响自己发的消息，对方消息不显示状态图标
@@ -27,6 +29,7 @@ struct ConversationRef {
     int _peer_uid = 0;
 
     bool IsGroup() const { return _kind == ThreadType::Group; }
+    //会话已经取得服务端编号时，才可按会话号发送或同步。
     bool Valid() const { return _thread_id > 0; }
 };
 
@@ -72,10 +75,8 @@ struct TextChatData {
     QStringList _mentions;
     int _from_uid;
     int _to_uid;
-    //入库时间使用 UNIX 秒。尚无入库时间时取 0。
-    qint64 _time = 0;
-    //已撤回：正文已清空，界面只显示一行提示，不再显示气泡
-    bool _recalled = false;
+    qint64 _time = 0; //入库时间使用 UNIX 秒。尚无入库时间时取 0。
+    bool _recalled = false; //已撤回：正文已清空，界面只显示一行提示，不再显示气泡
     //自己撤回时本地保留原文，供「重新编辑」填回输入框；服务端那份已经清空
     QString _recalled_text;
 };
@@ -105,10 +106,10 @@ struct ChatThreadData {
     bool _pinned = false;
     bool _muted = false;
     bool _hidden = false;
-    //搜索窗口尚未读到最新时，会话预览仍跟随最新一条
-    std::shared_ptr<TextChatData> _later_preview;
+    std::shared_ptr<TextChatData> _later_preview; //搜索窗口尚未读到最新时，会话预览仍跟随最新一条
     std::shared_ptr<TextChatData> LatestMessage() const
     {
+        //根据当前数据是否可用，选择实际值或默认结果。
         return _later_preview ? _later_preview : (_chat_msgs.empty() ? nullptr : _chat_msgs.back());
     }
     qint64 _peer_read_id = 0; //对端已读游标，处理先到的已读通知与后到的发送回执

@@ -19,6 +19,8 @@
 #include <string>
 #include <unordered_map>
 
+//按目标实例复用 RPC 通道。调用方决定发送给哪个实例，接收侧再核对对应连接。
+
 using grpc::Channel;
 using grpc::Status;
 using grpc::ClientContext;

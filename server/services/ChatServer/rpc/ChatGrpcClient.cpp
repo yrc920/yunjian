@@ -11,14 +11,15 @@
 #include <utility>
 #include <vector>
 
+//跨实例发送复用按地址登记的 RPC 客户端，每一次投递都要在给定期限内结束。
+
 namespace {
 constexpr int kDeliveryRpcDeadlineMs = 800;
 }
 
 ChatGrpcClient::ChatGrpcClient()
 {
-	//从配置文件中读取服务器列表
-	auto& cfg = ConfigMgr::Inst();
+	auto& cfg = ConfigMgr::Inst(); //从配置文件中读取服务器列表
 	auto server_list = cfg["PeerServer"]["Servers"];
 
 	std::vector<std::string> words; //存储服务器列表中的单个服务器地址
@@ -257,8 +258,7 @@ std::unique_ptr<ChatService::Stub> ChatConPool::getConnection()
 		return nullptr;
 	}
 
-	//从连接池中获取一个可用连接对象(Stub)
-	auto context = std::move(connections_.front());
+	auto context = std::move(connections_.front()); //从连接池中获取一个可用连接对象(Stub)
 	connections_.pop();
 	return context;
 }

@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Effects
 import YunJian
 
+// 同一气泡根据消息类型显示正文、表情或资源。撤回和传输状态由外层消息提供。
+
 // 文本用气泡，图片直接显示圆角缩略图；自己发的消息左侧留状态位。
 // 图片上方没有百分比数字，只在底部叠一条随上传推进的细进度条，完成后整条消失。
 Item {
@@ -198,6 +200,7 @@ Item {
             anchors.fill: parent
             acceptedButtons: Qt.RightButton
             onPressed: (mouse) => {
+                // 先记录按下时的目标和坐标，后续动作以这次按下为基准。
                 const p = mapToItem(root, mouse.x, mouse.y)
                 root.contextRequested(p.x, p.y)
             }
@@ -360,6 +363,7 @@ Item {
         anchors.fill: pictureFrame
         acceptedButtons: Qt.RightButton
         onPressed: (mouse) => {
+            // 先记录按下时的目标和坐标，后续动作以这次按下为基准。
             const p = mapToItem(root, mouse.x, mouse.y)
             root.contextRequested(p.x, p.y)
         }

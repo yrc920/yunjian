@@ -40,10 +40,9 @@ public:
     bool remember() const { return _remember; }
     void setRemember(bool value);
 
-    //提交登录：先做本地校验，再走 HTTP 登录 + 长连接登录
-    Q_INVOKABLE void login();
+    Q_INVOKABLE void login(); //提交登录：先做本地校验，再走 HTTP 登录 + 长连接登录
     Q_INVOKABLE void togglePasswordVisible();
-    Q_INVOKABLE void clearError();
+    Q_INVOKABLE void clearError(); //用户开始修改表单时，清掉上一轮请求的错误。
     //有可用凭据时直接用令牌恢复会话；返回 false 表示需要手工登录
     Q_INVOKABLE bool tryAutoLogin();
 
@@ -55,8 +54,7 @@ signals:
     void busyTextChanged();
     void errorTextChanged();
     void rememberChanged();
-    //自动登录失败：凭据已清除，界面应把焦点交给密码框
-    void autoLoginExpired();
+    void autoLoginExpired(); //自动登录失败：凭据已清除，界面应把焦点交给密码框
 
 private:
     bool navigationBlocked() const override { return _busy; }
@@ -67,17 +65,17 @@ private:
     void setError(const QString &text);
     void handleConnectFailure(const QString &message, int code);
 
-    QString _email;
-    QString _password;
-    QString _busyText;
-    QString _errorText;
-    bool _passwordVisible = false;
-    bool _busy = false;
+    QString _email; //登录表单输入的邮箱。
+    QString _password; //仅供当前请求使用的密码输入。
+    QString _busyText; //告诉用户当前在校验密码，还是在连接聊天服务。
+    QString _errorText; //最近一次校验或登录失败的提示。
+    bool _passwordVisible = false; //表示密码框是否明文显示，影响显示方式。
+    bool _busy = false; //认证或接入聊天服务的请求尚未结束。
     bool _remember = true; //默认记住，用户可在登录页取消
     bool _autoLogin = false; //当前这次忙状态是否由自动登录触发
-    bool _waitingAutoRoute = false;
+    bool _waitingAutoRoute = false; //自动登录正在等待网关用令牌重新分配地址。
     ServerInfo _session; //登录成功后待落盘的会话信息
-    QString _sessionEmail;
+    QString _sessionEmail; //本次登录对应的邮箱，登录完成后才与令牌一起保存。
 };
 
 #endif // LOGINBRIDGE_H

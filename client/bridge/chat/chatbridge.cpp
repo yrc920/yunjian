@@ -19,6 +19,8 @@
 #include <QUrl>
 #include <QVariant>
 
+//这里把业务信号接到工作区状态。数据先写进 UserMgr，界面模型和提示随后刷新。
+
 ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
 {
     _messageSearchPool.setMaxThreadCount(1);
@@ -31,7 +33,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
         });
     _conversations = new ConversationModel(this);
     _filteredConversations = new ConversationFilterModel(this);
-    _filteredConversations->setSource(_conversations);
+    _filteredConversations->setSource(_conversations); //设置预览或加载来源。
     _friends = new FriendListModel(this);
     _groups = new GroupListModel(this);
     _applies = new ApplyListModel(this);
@@ -56,14 +58,14 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
             const qint64 thread = _pendingGroupThread;
             const QString path = _pendingGroupIconPath;
             _pendingGroupIcon.clear();
-            _pendingGroupIconPath.clear();
+            _pendingGroupIconPath.clear(); //清空文件路径。
             _pendingGroupThread = 0;
             UserMgr::GetInstance()->SetGroupIcon(thread, QUrl::fromLocalFile(path).toString());
             GroupService::GetInstance()->UpdateGroup(thread, QStringLiteral("icon"), name);
         });
     connect(FileService::GetInstance().get(), &FileService::chatResourceFailed, this,
         [this](const QString &name, const QString &uniqueId, int error) {
-            qint64 thread = 0;
+            qint64 thread = 0; //先给会话编号一个空值或默认状态，下面根据结果填写。
             if (!uniqueId.isEmpty() &&
                 UserMgr::GetInstance()->FindMessageByUniqueId(uniqueId, &thread) &&
                 thread == _currentThreadId) {
@@ -75,7 +77,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
             if (name != _pendingGroupIcon)
                 return;
             _pendingGroupIcon.clear();
-            _pendingGroupIconPath.clear();
+            _pendingGroupIconPath.clear(); //清空文件路径。
             _pendingGroupThread = 0;
             emit groupIconFailed(tr("群头像上传失败，请重试"));
         });
@@ -91,7 +93,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
     //标签并集变化后筛选条重算；当前选中的标签被删空时退回"全部"
     connect(UserMgr::GetInstance().get(), &UserMgr::FriendTagsChanged, this, [this] {
         if (!_tagFilter.isEmpty() && !tagOptions().contains(_tagFilter))
-            _tagFilter.clear();
+            _tagFilter.clear(); //清空联系人标签。
         emit tagFilterChanged();
     });
     //未读总数变化：左侧栏徽标跟着刷新
@@ -171,7 +173,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
             //用户在等待期间改了关键词：这次结果已经过期，回到空闲让界面重新搜
             if (_searchText.trimmed() != _pendingQuery) {
                 _searchState = SearchIdle;
-                _searchResult.clear();
+                _searchResult.clear(); //清空搜索结果。
                 emit searchResultChanged();
                 emit searchStateChanged();
                 return;
@@ -200,8 +202,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
             } else if (relation == 0) {
                 _searchState = SearchStranger;
             } else if (UserMgr::GetInstance()->CheckFriendById(uid)) {
-                //回包缺少关系字段时，使用本地好友与申请状态。
-                _searchState = SearchAlreadyFriend;
+                _searchState = SearchAlreadyFriend; //回包缺少关系字段时，使用本地好友与申请状态。
             } else if (UserMgr::GetInstance()->AlreadySentApply(uid)) {
                 _searchState = SearchAlreadyApplied;
             } else {
@@ -215,12 +216,12 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
             return;
         if (_searchText.trimmed() != _pendingQuery) {
             _searchState = SearchIdle;
-            _searchResult.clear();
+            _searchResult.clear(); //清空搜索结果。
             emit searchResultChanged();
             emit searchStateChanged();
             return;
         }
-        _searchResult.clear();
+        _searchResult.clear(); //清空搜索结果。
         _searchState = SearchNotFound;
         _searchMessage = message;
         emit searchResultChanged();
@@ -229,9 +230,9 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
 
     //好友列表变化时，聊天页的过滤结果要跟着更新；没有查询词就不用算
     auto *userMgr = UserMgr::GetInstance().get();
+    //在收到通知后通知联系人列表刷新索引。
     connect(userMgr, &UserMgr::FriendListChanged, this, [this] {
-        //关系恢复（重新通过验证）后顶部的关系提示要立刻收起来
-        emit chatBlockedChanged();
+        emit chatBlockedChanged(); //关系恢复（重新通过验证）后顶部的关系提示要立刻收起来
         //新好友第一次建会话：4001 之后 4002 才带回 thread_id。这里接住它，
         //否则会一直停在 thread_id=0 上，新消息只能留下最新一条预览
         if (!isGroup() && _currentUid > 0 && _currentThreadId <= 0) {
@@ -246,6 +247,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
             }
         }
     });
+    //在收到通知后通知对应会话的窗口与预览刷新。
     connect(userMgr, &UserMgr::ConversationChanged, this, [this](qint64, int) {
         //下载完成信号发出时 UserMgr 还持有自己的锁，排到事件循环末尾再复制文件
         if (!_pending_saves.isEmpty())
@@ -253,7 +255,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
     });
     //换账号后消息 ID 与本地目录都换了，旧的另存记录不能继续用
     connect(userMgr, &UserMgr::SessionCleared, this, [this] {
-        _pending_saves.clear();
+        _pending_saves.clear(); //清空等待下载完成的另存任务。
         _saved_paths.clear();
     });
 
@@ -360,7 +362,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
     connect(
         SessionService::GetInstance().get(), &SessionService::friendAdded, this, [this](int uid) {
             if (_notFriendUid == uid || _reAddSentUid == uid) {
-                _notFriendUid = 0;
+                _notFriendUid = 0; //重置对端 UID。
                 _reAddSentUid = 0;
                 emit chatBlockedChanged();
             }
@@ -372,7 +374,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
         [this](int uid) {
             if (_notFriendUid != uid && _reAddSentUid != uid)
                 return;
-            _notFriendUid = 0;
+            _notFriendUid = 0; //重置对端 UID。
             _reAddSentUid = 0;
             emit chatBlockedChanged();
         });
@@ -388,13 +390,14 @@ void ChatBridge::clearChatNotice()
 
 void ChatBridge::showChatMode()
 {
+    //先收起联系人浮层。有已选会话时回聊天内容，没有时落空态。
     closeAddFriend();
     navigate(ChatMode, _currentThreadId > 0 || _currentUid > 0 ? ChatPage : EmptyPane);
 }
 
 void ChatBridge::showContactMode()
 {
-    closeAddFriend();
+    closeAddFriend(); //恢复上次的联系人页面前，再确认当时选中的好友仍可展示。
     if (_lastContactPane == FriendInfoPage) {
         auto info = UserMgr::GetInstance()->GetFriendById(_contactProfileUid);
         if (info && info->_is_friend)
@@ -407,25 +410,26 @@ void ChatBridge::showContactMode()
 
 void ChatBridge::showSettings()
 {
-    closeAddFriend();
+    closeAddFriend(); //设置区域回到上次停留的右侧页面。
     navigate(SettingsMode, _lastSettingsPane);
 }
 
 void ChatBridge::openMyProfile()
 {
-    closeAddFriend();
+    closeAddFriend(); //直接从侧栏头像进入本人资料，不经过其他设置页面。
     navigate(SettingsMode, UserInfoPage);
 }
 
 void ChatBridge::openGeneralSettings()
 {
-    closeAddFriend();
+    closeAddFriend(); //结束当前联系人搜索，再显示通用设置页。
     navigate(SettingsMode, GeneralPage);
 }
 
 //退出登录交给外壳处理：它负责切页与关闭会话，ChatBridge 只做转发
 void ChatBridge::logout()
 {
+    //应用级退出由 ShellBridge 负责，聊天页只转交退出动作。
     if (auto *shell = ShellBridge::instance())
         shell->logout();
 }
@@ -460,6 +464,7 @@ void ChatBridge::cancelLogout()
 //资料页返回打开它的区域：聊天回到原会话，联系人回到列表。
 void ChatBridge::backFromProfile()
 {
+    //资料打开方式不同，返回时要恢复对应的聊天或联系人页面。
     if (_mode == ChatMode) {
         showChatMode();
         return;
@@ -488,11 +493,12 @@ void ChatBridge::navigate(int mode, int pane)
 
 void ChatBridge::setPane(int pane)
 {
-    navigate(_mode, pane);
+    navigate(_mode, pane); //保留一级区域；这里只改变右侧页面。
 }
 
 void ChatBridge::closeAccount(const QString &password)
 {
+    //将当前账号和令牌与用户输入的密码一起交给认证服务。
     auto *manager = UserMgr::GetInstance().get();
     AuthService::GetInstance()->closeAccount(manager->GetUid(), manager->GetToken(), password);
 }

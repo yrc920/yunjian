@@ -6,11 +6,14 @@
 #include <QStringList>
 #include <QVector>
 
+//联系人和群资料是客户端缓存。把一组标签或一页成员写入时尽量保持同一份快照。
+
 void LocalStore::SaveFriend(const StoredFriend &item)
 {
     if (!IsOpen() || item.uid <= 0)
         return;
     QSqlQuery query(_db);
+    //把本次收到的数据写入好友关系。
     query.prepare(QStringLiteral(
         "INSERT INTO friend(uid, name, nick, remark, icon, sex, signature, is_friend, added_at) "
         "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) "
@@ -77,6 +80,7 @@ void LocalStore::SetFriendActive(int uid, bool active)
     if (!IsOpen() || uid <= 0)
         return;
     QSqlQuery query(_db);
+    //写回好友关系，只修改条件命中的记录。
     query.prepare(QStringLiteral("UPDATE friend SET is_friend = ? WHERE uid = ?"));
     query.addBindValue(active ? 1 : 0);
     query.addBindValue(uid);
@@ -88,10 +92,13 @@ void LocalStore::SaveFriendTags(int uid, const QStringList &tags)
 {
     if (!IsOpen() || uid <= 0)
         return;
+
+    //旧标签的删除和新标签的写入必须一起提交。
     if (!_db.transaction()) {
         logError(QStringLiteral("BEGIN"));
         return;
     }
+
     QSqlQuery clear(_db);
     clear.prepare(QStringLiteral("DELETE FROM friend_tag WHERE uid = ?"));
     clear.addBindValue(uid);
@@ -102,8 +109,11 @@ void LocalStore::SaveFriendTags(int uid, const QStringList &tags)
     QSqlQuery insert(_db);
     insert.prepare(QStringLiteral("INSERT OR IGNORE INTO friend_tag(uid, tag) VALUES(?, ?)"));
     for (const QString &value : tags) {
-        if (!ok || value.isEmpty())
+        if (!ok)
+            break;
+        if (value.isEmpty())
             continue;
+
         insert.bindValue(0, uid);
         insert.bindValue(1, textValue(value));
         if (!insert.exec()) {
@@ -111,6 +121,7 @@ void LocalStore::SaveFriendTags(int uid, const QStringList &tags)
             ok = false;
         }
     }
+
     if (ok)
         _db.commit();
     else
@@ -128,6 +139,7 @@ QVector<StoredFriend> LocalStore::LoadFriends() const
         QSqlQuery query(_db);
         if (query.exec(QStringLiteral("SELECT uid, tag FROM friend_tag ORDER BY uid, tag"))) {
             while (query.next())
+                //第一列是 UID，第二列是标签，按联系人把多行归在一起。
                 tags[query.value(0).toInt()].append(query.value(1).toString());
         }
     }
@@ -162,6 +174,7 @@ void LocalStore::SaveGroup(const StoredGroup &item)
         return;
     EnsureThread(item.thread_id, 2, 0);
     QSqlQuery query(_db);
+    //把本次收到的数据写入本机群资料。
     query.prepare(QStringLiteral(
         "INSERT INTO grp(thread_id, name, notice, owner_id, my_role, my_nick, muted, "
         "left_state, member_count, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
@@ -203,12 +216,12 @@ QVector<StoredGroup> LocalStore::LoadGroups() const
         item.notice = query.value(2).toString();
         item.owner_id = query.value(3).toInt();
         item.my_role = query.value(4).toInt();
-        item.my_nick = query.value(5).toString();
+        item.my_nick = query.value(5).toString(); //缓存当前账号在群里的昵称。
         item.muted = query.value(6).toBool();
-        item.left_state = query.value(7).toInt();
-        item.member_count = query.value(8).toInt();
-        item.created_at = query.value(9).toLongLong();
-        groups.push_back(item);
+        item.left_state = query.value(7).toInt(); //存群的离开状态，离开后本机记录仍能打开。
+        item.member_count = query.value(8).toInt(); //保存服务端给出的成员总数。
+        item.created_at = query.value(9).toLongLong(); //读取落库的时间戳，界面显示时再做格式化。
+        groups.push_back(item); //追加到群资料。
     }
     return groups;
 }
@@ -305,7 +318,7 @@ QVector<StoredMember> LocalStore::LoadMembers() const
         member.nick = query.value(6).toString();
         member.icon = query.value(7).toString();
         member.sex = query.value(8).toInt();
-        members.push_back(member);
+        members.push_back(member); //追加到群成员列表。
     }
     return members;
 }

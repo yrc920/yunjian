@@ -10,12 +10,13 @@
 #include <string>
 #include <utility>
 
+//向状态服务请求可用聊天地址，并通知已经撤销认证的会话断开。
+
 StatusGrpcClient::StatusGrpcClient()
 {
-	//从配置管理器中获取Grpc服务器的主机地址和端口号
-	auto& gCfgMgr = ConfigMgr::Inst();
-	std::string host = gCfgMgr["StatusServer"]["Host"];
-	std::string port = gCfgMgr["StatusServer"]["Port"];
+	auto& gCfgMgr = ConfigMgr::Inst(); //从配置管理器中获取Grpc服务器的主机地址和端口号
+	std::string host = gCfgMgr["StatusServer"]["Host"]; //读取服务地址。
+	std::string port = gCfgMgr["StatusServer"]["Port"]; //读取服务端口。
 	pool_.reset(new StatusConPool(5, host, port)); //初始化连接池对象
 }
 
@@ -91,8 +92,7 @@ std::unique_ptr<StatusService::Stub> StatusConPool::getConnection()
 		return nullptr;
 	}
 
-	//从连接池中获取一个可用的连接对象(Stub)
-	auto context = std::move(connections_.front());
+	auto context = std::move(connections_.front()); //从连接池中获取一个可用的连接对象(Stub)
 	connections_.pop();
 	return context;
 }

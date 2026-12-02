@@ -1,3 +1,5 @@
+// 服务之间通过这里的 RPC 描述传递登录、会话和投递数据，客户端 TCP 消息帧另有公共定义。
+
 syntax = "proto3";
 
 package message;

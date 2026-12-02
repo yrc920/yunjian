@@ -18,6 +18,7 @@ public:
 	std::shared_ptr<CSession> GetSession(int uid); //根据用户ID获取对应的会话对象
 	//将用户ID和会话对象关联起来, 存储在UserMgr中
 	void SetSession(int uid, std::shared_ptr<CSession> session);
+	//只移除仍指向该连接 ID 的条目，防止迟到的断开清掉新登录。
 	void RemoveSession(int uid, std::string session_id);
 
 private:

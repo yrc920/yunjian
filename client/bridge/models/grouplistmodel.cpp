@@ -11,6 +11,8 @@
 #include <QString>
 #include <QVariant>
 
+//群名称筛选只影响这里的结果；群角色和人数继续从同一份群资料读取。
+
 GroupListModel::GroupListModel(QObject *parent) : QAbstractListModel(parent)
 {
     auto *mgr = UserMgr::GetInstance().get();
@@ -29,7 +31,7 @@ GroupListModel::GroupListModel(QObject *parent) : QAbstractListModel(parent)
 
 int GroupListModel::rowCount(const QModelIndex &parent) const
 {
-    return parent.isValid() ? 0 : _view.size();
+    return parent.isValid() ? 0 : _view.size(); //行数取筛选后可见的群，不改总群数。
 }
 
 std::shared_ptr<GroupInfo> GroupListModel::groupAtRow(int row) const
@@ -71,6 +73,7 @@ QVariant GroupListModel::data(const QModelIndex &index, int role) const
 
 QHash<int, QByteArray> GroupListModel::roleNames() const
 {
+    //这里定义 QML 委托可以读取的字段名称。
     return {{ThreadIdRole, "threadId"}, {NameRole, "name"}, {IconRole, "icon"},
         {MemberCountRole, "memberCount"}, {RoleRole, "role"}, {MutedRole, "muted"},
         {LeftStateRole, "leftState"}, {InitialRole, "initial"}};
@@ -78,6 +81,7 @@ QHash<int, QByteArray> GroupListModel::roleNames() const
 
 void GroupListModel::setFilter(const QString &text)
 {
+    //和现有筛选词相同时不重建列表。
     if (_filter == text)
         return;
     _filter = text;
@@ -111,7 +115,7 @@ void GroupListModel::reload()
 {
     beginResetModel();
     _view.clear();
-    _total = 0;
+    _total = 0; //重置总数或总量。
     auto *mgr = UserMgr::GetInstance().get();
     const int size = mgr->GroupCount();
     for (int i = 0; i < size; ++i) {

@@ -21,6 +21,8 @@
 #include <string>
 #include <vector>
 
+//群操作先校验身份和角色，再更新资料、成员或系统消息。通知发送给操作后仍相关的会话。
+
 namespace {
 constexpr int kMaxGroupNameLen = 30; //群名称最多 30 个字符，与界面输入上限一致
 constexpr int kMaxGroupNoticeLen = 200; //群公告最多 200 个字符
@@ -129,7 +131,7 @@ void LogicSystem::CreateGroup(
 		for (const auto& item : root["members"]) {
 			const int member = item.asInt();
 			if (member > 0)
-				members.push_back(member);
+				members.push_back(member); //追加到群成员列表。
 		}
 	}
 	if (static_cast<int>(members.size()) > kMaxCreateGroupMember) {
@@ -230,7 +232,7 @@ void LogicSystem::GetGroupInfo(
 		return;
 	}
 	response["thread_id"] = Json::Int64(thread_id);
-	const auto offset = root.get("offset", 0).asUInt();
+	const auto offset = root.get("offset", 0).asUInt(); //读取偏移。
 	response["offset"] = offset;
 	if (root["request_id"].isInt64())
 		response["request_id"] = root["request_id"];
@@ -482,13 +484,16 @@ void LogicSystem::GroupMemberOp(
 		int member_count = 0;
 		std::string text;
 		if (action == "remove") {
+			//取出本次处理用的验证码。
 			code = MysqlDao::GetInstance()->RemoveGroupMember(thread_id, uid, target, member_count);
 			text = userName(uid) + " 将 " + userName(target) + " 移出群聊";
 		} else if (action == "transfer_owner") {
+			//取出本次处理用的验证码。
 			code = MysqlDao::GetInstance()->TransferGroupOwner(thread_id, uid, target);
 			text = userName(uid) + " 将群主转让给 " + userName(target);
 		} else {
 			const bool admin = action == "set_admin";
+			//取出本次处理用的验证码。
 			code = MysqlDao::GetInstance()->SetGroupAdmin(thread_id, uid, target, admin);
 			text = userName(uid) + (admin ? " 将 " : " 取消 ") + userName(target) +
 			       (admin ? " 设为管理员" : " 的管理员");

@@ -10,12 +10,14 @@
 #include <sstream>
 #include <string>
 
+//文件完整落盘后才能向对应聊天实例发送消息就绪或头像变更通知。
+
 namespace {
 std::string trim(std::string value)
 {
 	auto not_space = [](unsigned char ch) { return !std::isspace(ch); };
-	value.erase(value.begin(), std::find_if(value.begin(), value.end(), not_space));
-	value.erase(std::find_if(value.rbegin(), value.rend(), not_space).base(), value.end());
+	value.erase(value.begin(), std::find_if(value.begin(), value.end(), not_space)); //移除字段值。
+	value.erase(std::find_if(value.rbegin(), value.rend(), not_space).base(), value.end()); //移除字段值。
 	return value;
 }
 }
@@ -30,8 +32,8 @@ ChatGrpcClient::ChatGrpcClient()
 		name = trim(name);
 		if (name.empty())
 			continue;
-		const std::string host = cfg[name]["Host"];
-		const std::string port = cfg[name]["Port"];
+		const std::string host = cfg[name]["Host"]; //读取服务地址。
+		const std::string port = cfg[name]["Port"]; //读取服务端口。
 		if (host.empty() || port.empty()) {
 			Log::Warn() << "[ResourceServer] ChatServer 实例 " << name << " 缺少 Host/Port，已跳过";
 			continue;

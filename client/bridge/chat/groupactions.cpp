@@ -17,6 +17,8 @@
 #include <QUuid>
 #include <QVariant>
 
+//群权限、成员变化和资料只读状态都来自群快照；页面只在回包后切换相应状态。
+
 QVariantMap ChatBridge::groupInfo() const
 {
     auto group = UserMgr::GetInstance()->GetGroup(_currentThreadId);
@@ -148,7 +150,7 @@ void ChatBridge::createGroup(const QString &name, const QVariantList &uids)
     for (const QVariant &value : uids) {
         const int uid = value.toInt();
         if (uid > 0 && !members.contains(uid))
-            members.append(uid);
+            members.append(uid); //追加到群成员列表。
     }
     if (members.isEmpty()) {
         _createGroupMessage = tr("至少选择一位好友");
@@ -169,8 +171,7 @@ void ChatBridge::openGroupInfoFor(qint64 threadId)
         openGroup(threadId);
     if (_currentThreadId != threadId || !isGroup())
         return;
-    //留在联系人模式：左侧仍是好友/群聊列表，右侧显示群资料
-    navigate(ContactMode, GroupInfoPage);
+    navigate(ContactMode, GroupInfoPage); //留在联系人模式：左侧仍是好友/群聊列表，右侧显示群资料
     _groupMessage.clear();
     setGroupState(false, QString());
     GroupService::GetInstance()->RequestGroupInfo(threadId);
@@ -178,7 +179,7 @@ void ChatBridge::openGroupInfoFor(qint64 threadId)
 
 void ChatBridge::backToContactList()
 {
-    _lastContactPane = EmptyPane;
+    _lastContactPane = EmptyPane; //从联系人里的群资料退回联系人列表（不切到聊天）。
     navigate(ContactMode, EmptyPane);
 }
 
@@ -205,6 +206,7 @@ void ChatBridge::backToChat()
 
 void ChatBridge::updateGroupField(const QString &action, const QString &value)
 {
+    //必须在有效的群会话中才允许修改群资料。
     if (!isGroup() || _currentThreadId <= 0)
         return;
     setGroupState(true, QString());
@@ -227,7 +229,7 @@ bool ChatBridge::updateGroupIcon(const QUrl &fileUrl)
         emit groupIconFailed(tr("图片无法读取，请换一张试试"));
         return false;
     }
-    const int side = qMin(image.width(), image.height());
+    const int side = qMin(image.width(), image.height()); //按下面的边界取值，避免读到范围之外。
     image = image.copy((image.width() - side) / 2, (image.height() - side) / 2, side, side)
                 .scaled(512, 512, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 
@@ -272,7 +274,7 @@ void ChatBridge::inviteGroupMembers(const QVariantList &uids)
     for (const QVariant &value : uids) {
         const int uid = value.toInt();
         if (uid > 0 && !members.contains(uid))
-            members.append(uid);
+            members.append(uid); //追加到群成员列表。
     }
     if (members.isEmpty())
         return;
@@ -282,6 +284,7 @@ void ChatBridge::inviteGroupMembers(const QVariantList &uids)
 
 void ChatBridge::removeGroupMember(int uid)
 {
+    //先确认目前的状态允许这一步，再执行下面的操作。
     if (!isGroup() || _currentThreadId <= 0 || uid <= 0)
         return;
     setGroupState(true, QString());
@@ -290,6 +293,7 @@ void ChatBridge::removeGroupMember(int uid)
 
 void ChatBridge::setGroupAdmin(int uid, bool admin)
 {
+    //先确认目前的状态允许这一步，再执行下面的操作。
     if (!isGroup() || _currentThreadId <= 0 || uid <= 0)
         return;
     setGroupState(true, QString());
@@ -298,6 +302,7 @@ void ChatBridge::setGroupAdmin(int uid, bool admin)
 
 void ChatBridge::leaveGroup()
 {
+    //只有群会话才能提交退群操作，本地历史会话不在这里删除。
     if (!isGroup() || _currentThreadId <= 0)
         return;
     setGroupState(true, QString());
@@ -306,6 +311,7 @@ void ChatBridge::leaveGroup()
 
 void ChatBridge::dismissGroup()
 {
+    //将当前群的解散请求交给群业务层。
     if (!isGroup() || _currentThreadId <= 0)
         return;
     setGroupState(true, QString());
@@ -331,6 +337,7 @@ void ChatBridge::setGroupState(bool busy, const QString &message)
 
 void ChatBridge::transferGroupOwner(int uid)
 {
+    //先核对当前账号仍是群主，再提交有效的成员 UID。
     if (!isGroupOwner() || _currentThreadId <= 0 || uid <= 0)
         return;
     setGroupState(true, QString());

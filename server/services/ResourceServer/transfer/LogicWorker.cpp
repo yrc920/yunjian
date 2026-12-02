@@ -12,6 +12,8 @@
 #include <thread>
 #include <utility>
 
+//从自己的队列取出资源帧，按请求号交给处理器。真正的磁盘操作继续发到文件线程。
+
 LogicWorker::LogicWorker()
 {
 	RegisterCallbacks(); //先建消息表，再启动线程
@@ -53,6 +55,7 @@ bool LogicWorker::PostTask(std::shared_ptr<LogicNode> task)
 
 void LogicWorker::Stop()
 {
+	//用原子交换认领这次收尾，重复路径看见已经置位。
 	if (_b_stop.exchange(true))
 		return; //已经停过
 	_cv.notify_all();
@@ -78,18 +81,22 @@ void LogicWorker::TaskCallback(std::shared_ptr<LogicNode> task)
 
 void LogicWorker::RegisterCallbacks()
 {
+	//注册文件上传的接收处理。
 	_handlers[ID_UPLOAD_FILE_REQ] = [](std::shared_ptr<CSession> session, std::uint16_t,
 	                                    const std::string& data) {
 		resource::HandleUpload(session, data, false); //通用文件
 	};
+	//注册头像上传的接收处理。
 	_handlers[ID_UPLOAD_HEAD_ICON_REQ] = [](std::shared_ptr<CSession> session, std::uint16_t,
 	                                         const std::string& data) {
 		resource::HandleUpload(session, data, true); //头像，最后一片写user.icon
 	};
+	//注册查询续传进度的接收处理。
 	_handlers[ID_SYNC_FILE_REQ] = [](std::shared_ptr<CSession> session, std::uint16_t,
 	                                  const std::string& data) {
 		resource::HandleSync(session, data); //暂停/重连后查进度
 	};
+	//注册下载分片的接收处理。
 	_handlers[ID_DOWN_LOAD_FILE_REQ] = [](std::shared_ptr<CSession> session, std::uint16_t,
 	                                       const std::string& data) {
 		resource::HandleDownload(session, data); //按seq读一片

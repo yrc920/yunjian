@@ -4,6 +4,8 @@
 #include <QObject>
 #include <QWindow>
 
+//把应用主题同步给 AppKit 窗口，并根据系统标题栏布局处理 macOS 原生控件。
+
 #import <Cocoa/Cocoa.h>
 
 //只处理标题栏本身：不启用 FullSizeContentView，内容仍从标题栏下方开始，
@@ -23,6 +25,7 @@ void WindowChrome::apply(QWindow *window, bool dark)
         return;
 
     const WId handle = window->winId();
+    //QWindow 还没有系统句柄时，先等它完成创建。
     if (handle == 0)
         return;
 

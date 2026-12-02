@@ -16,6 +16,8 @@
 #include <Poco/Net/StringPartSource.h>
 #include <string>
 
+//根据邮件配置建立 SMTP/TLS 连接，发送结果回给验证码调用方。
+
 namespace {
 
 //先使用配置中指定且存在的CA证书包，便于连接使用私有CA证书的邮件服务
@@ -46,8 +48,7 @@ std::string ResolveCAPath(const std::string& configured)
 
 void EmailSender::InitSSL()
 {
-	//POCO 使用 OpenSSL 前必须先初始化 NetSSL 库
-	Poco::Net::initializeSSL();
+	Poco::Net::initializeSSL(); //POCO 使用 OpenSSL 前必须先初始化 NetSSL 库
 
 	//证书链校验失败时终止邮件发送。
 	Poco::Net::SSLManager::instance().initializeClient(

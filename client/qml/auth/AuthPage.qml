@@ -1,9 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 
-// 认证页：桌面底上放一张信纸卡，卡内只有角色与表单。
-// 返回和外观按钮固定在卡片页眉，表单在下方滚动。
-// 表单列与卡片同宽居中；内容超过窗口时在卡内滚动。
+// 返回和外观按钮留在页眉，下面的表单可以独立滚动。
+// 窗口较矮时，键盘焦点进入卡片下方的字段会把它带进视口。
 Item {
     id: root
 
@@ -13,6 +12,7 @@ Item {
     signal backRequested()
 
     function revealFocusedControl() {
+        // 只在焦点控件被滚动视口遮住时调整位置。
         const win = root.Window.window
         const focused = win ? win.activeFocusItem : null
         if (!root.visible || !focused || !scroll.interactive)

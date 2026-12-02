@@ -5,6 +5,8 @@
 #include <memory>
 #include <string>
 
+//这里建立聊天服务的数据库入口，并保留用户资料和共用缓存查询。
+
 MysqlDao::MysqlDao()
 {
 	//连接参数从 [Mysql] 段读：Host/Port/User/Passwd/Schema，可选 QueryTimeoutMs/PoolSize

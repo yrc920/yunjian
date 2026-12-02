@@ -8,17 +8,21 @@
 #include <QString>
 #include <QTimer>
 
+//发验证码、提交注册和注册成功后的返回动作分别计时，倒计时从邮件请求成功后开始。
+
 namespace {
 constexpr int kResendSeconds = 60;
 
 bool validEmail(const QString &email)
 {
+    //用固定的邮箱表达式检查用户输入，重复校验共用同一个表达式对象。
     static const QRegularExpression regex(QStringLiteral(R"((\w+)(\.|_)?(\w*)@(\w+)(\.(\w+))+)"));
     return regex.match(email).hasMatch();
 }
 
 bool validPassword(const QString &password)
 {
+    //先核对表单允许的长度，再检查密码中的字符。
     if (password.length() < 6 || password.length() > 15)
         return false;
     static const QRegularExpression regex(QStringLiteral("^[a-zA-Z0-9!@#$%^&*.]{6,15}$"));
@@ -118,6 +122,7 @@ void RegisterBridge::setConfirm(const QString &value)
 }
 
 //请求邮箱验证码，成功后开始 60 秒倒计时
+//发送前先校验邮箱和冷却状态。失败时仍留在表单供用户编辑。
 void RegisterBridge::sendCode()
 {
     if (_countdown > 0 || _codeBusy || _busy || _done)
@@ -134,6 +139,7 @@ void RegisterBridge::sendCode()
 //逐项校验后提交注册；任一校验失败就地给提示，不发请求
 void RegisterBridge::submit()
 {
+    //发送验证码或注册请求尚未结束时，忽略重复提交。
     if (_busy || _done || _codeBusy)
         return;
 
@@ -162,6 +168,7 @@ void RegisterBridge::submit()
 //邮箱格式校验
 bool RegisterBridge::checkEmail()
 {
+    //邮箱格式不符时直接给出表单提示。
     if (!validEmail(_email)) {
         setTip(QStringLiteral("邮箱地址不正确"), false);
         return false;
@@ -172,6 +179,7 @@ bool RegisterBridge::checkEmail()
 //密码长度与字符集校验
 bool RegisterBridge::checkPassword()
 {
+    //长度不合格时先结束校验，后面只处理长度合适的密码。
     if (_password.length() < 6 || _password.length() > 15) {
         setTip(QStringLiteral("密码长度应为 6~15"), false);
         return false;
@@ -198,5 +206,5 @@ void RegisterBridge::setBusy(bool busy)
     if (_busy == busy)
         return;
     _busy = busy;
-    emit busyChanged();
+    emit busyChanged(); //通知表单刷新等待状态。
 }

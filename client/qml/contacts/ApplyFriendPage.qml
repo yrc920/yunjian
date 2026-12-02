@@ -1,5 +1,7 @@
 import QtQuick
 
+// 发出与收到的申请使用同一列表。只有待处理的入站申请显示通过入口。
+
 // 好友申请只在服务端确认后变为已添加。
 // 列表数据来自 ApplyListModel，点击「添加」只发出请求，不改本地状态。
 Item {
@@ -91,6 +93,7 @@ Item {
 
                 AppButton {
                     anchors.fill: parent
+                    // 收到且尚未处理的申请才显示确认按钮。
                     visible: model.direction === 0 && model.status === 0
                     text: "添加"
                     onClicked: root.authRequested(model.uid, model.displayName, model.desc)

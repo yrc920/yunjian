@@ -5,6 +5,8 @@
 #include <memory>
 #include <utility>
 
+//接入层和业务层共用同一套收发接口。握手与关闭在套接字所属事件循环中执行。
+
 TlsSocket::TlsSocket(net::io_context& ioc, std::shared_ptr<TlsContext> tls)
     : _socket(ioc), _context(tls ? tls->Get() : nullptr), _executor(_socket.get_executor()),
       _handshake_deadline(_socket.get_executor())
@@ -13,6 +15,7 @@ TlsSocket::TlsSocket(net::io_context& ioc, std::shared_ptr<TlsContext> tls)
 
 void TlsSocket::AdoptTls()
 {
+	//将裸套接字移进新建的 TLS 流，之后读写走流接口。
 	if (_stream || !_context)
 		return;
 	_stream = std::make_unique<ssl::stream<tcp::socket>>(std::move(_socket), *_context);

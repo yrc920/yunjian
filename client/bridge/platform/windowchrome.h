@@ -18,6 +18,7 @@ class WindowChrome : public QObject
 public:
     explicit WindowChrome(QObject *parent = nullptr);
 
+    //把应用当前的深浅色设置交给对应平台的窗口装饰。
     Q_INVOKABLE void apply(QWindow *window, bool dark);
 };
 

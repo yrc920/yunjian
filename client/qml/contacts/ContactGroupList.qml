@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import YunJian
 
+// 宽栏区分我管理和我加入的群，窄栏保留头像入口与同样的群资料动作。
+
 ListView {
     id: groupsList
     signal groupChosen()
@@ -13,6 +15,7 @@ ListView {
     property int visiblePane: ChatBridge.EmptyPane
 
     function openFirstMatch() {
+        // 回车时取搜索结果中的第一个群并打开资料。
         if (!controller || controller.groups.count <= 0)
             return
         const first = controller.groups.get(0)
@@ -88,6 +91,7 @@ ListView {
         }
 
         function addSection(key, title, entries, collapsed) {
+            // 把分组标题和群行按当前展开状态装入可见列表。
             if (entries.length === 0)
                 return
             groupRowsModel.append({
@@ -115,6 +119,7 @@ ListView {
     }
 
     function toggleGroupSection(key) {
+        // 只切换该分组的展开状态，不清掉群的结果。
         if (key === "managed")
             groupsList.managedGroupsCollapsed = !groupsList.managedGroupsCollapsed
         else
@@ -136,8 +141,14 @@ ListView {
     spacing: 2
     boundsBehavior: Flickable.StopAtBounds
     activeFocusOnTab: true
-    Keys.onDownPressed: (event) => { groupsList.step(1); event.accepted = true }
-    Keys.onUpPressed: (event) => { groupsList.step(-1); event.accepted = true }
+    Keys.onDownPressed: (event) => {
+        groupsList.step(1);
+        event.accepted = true
+    }
+    Keys.onUpPressed: (event) => {
+        groupsList.step(-1);
+        event.accepted = true
+    }
 
     delegate: Item {
         id: groupRow
@@ -153,9 +164,16 @@ ListView {
         Keys.onSpacePressed: if (!model.header) activate()
         Keys.onReturnPressed: if (!model.header) activate()
         Keys.onEnterPressed: if (!model.header) activate()
-        Keys.onDownPressed: (event) => { groupsList.step(1); event.accepted = true }
-        Keys.onUpPressed: (event) => { groupsList.step(-1); event.accepted = true }
+        Keys.onDownPressed: (event) => {
+            groupsList.step(1);
+            event.accepted = true
+        }
+        Keys.onUpPressed: (event) => {
+            groupsList.step(-1);
+            event.accepted = true
+        }
         onActiveFocusChanged: {
+            // 键盘焦点进入时同步当前选中控件与列表位置。
             if (activeFocus)
                 groupsList.positionViewAtIndex(index, ListView.Contain)
         }

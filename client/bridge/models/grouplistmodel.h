@@ -39,7 +39,9 @@ public:
 
     explicit GroupListModel(QObject *parent = nullptr);
 
+    //返回当前搜索结果里的群聊条数。
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    //向界面提供群名、头像、角色和群人数。
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
@@ -57,8 +59,8 @@ private:
     std::shared_ptr<GroupInfo> groupAtRow(int row) const;
 
     QVector<int> _view; //_group_list 的下标，按当前筛选
-    QString _filter;
-    int _total = 0;
+    QString _filter; //用于搜索群名称的本地关键词。
+    int _total = 0; //未筛选的群数量，供空态和会话统计判断。
 };
 
 #endif // GROUPLISTMODEL_H

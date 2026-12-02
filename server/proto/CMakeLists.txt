@@ -1,3 +1,5 @@
+# gRPC 和 protobuf 生成的源码进入同一个协议目标，各服务从这里取得生成头文件。
+
 #  yunjian_proto — message.proto 构建期生成 + 编译为静态库
 #
 #  作用:

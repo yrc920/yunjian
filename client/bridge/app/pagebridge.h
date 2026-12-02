@@ -16,8 +16,10 @@ class PageBridge : public QObject
 public:
     using QObject::QObject;
 
+    //把认证页跳转交给 ShellBridge，后台请求没结束时留在当前页。
     Q_INVOKABLE void go(const QString &target)
     {
+        //认证请求未结束时先留在当前页，防止异步结果写到错误页面。
         if (navigationBlocked())
             return;
         if (auto *shell = ShellBridge::instance())
@@ -25,6 +27,8 @@ public:
     }
 
 protected:
+    //走到这里没有完成操作，调用方按失败处理。
+    //走到这里没有完成操作，调用方按失败处理。
     virtual bool navigationBlocked() const { return false; }
 };
 

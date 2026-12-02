@@ -1,1 +1,3 @@
+/* Windows 可执行文件的应用图标由资源编译器嵌入。 */
+
 IDI_YUNJIAN ICON "yunjian.ico"

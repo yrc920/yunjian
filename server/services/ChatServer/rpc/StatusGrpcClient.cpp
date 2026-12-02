@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+//聊天实例通过状态服务登记、续租和释放在线会话。普通断连不等同于撤销令牌。
+
 namespace {
 
 void SetDeadline(grpc::ClientContext& context, int milliseconds)
@@ -37,6 +39,7 @@ StatusGrpcClient::~StatusGrpcClient()
 
 void StatusGrpcClient::Shutdown()
 {
+	//用原子交换认领这次收尾，重复路径看见已经置位。
 	if (_stop.exchange(true))
 		return;
 	_queue_cv.notify_all();
@@ -312,6 +315,7 @@ message::UnregisterInstanceRsp StatusGrpcClient::UnregisterInstance(const std::s
 StatusConPool::StatusConPool(size_t poolSize, const std::string& host, const std::string& port)
     : poolSize_(poolSize), host_(host), port_(port), b_stop_(false)
 {
+	//按容量提前建立 Stub 供业务借用。
 	for (size_t i = 0; i < poolSize_; ++i) {
 		auto channel = grpc::CreateChannel(host + ":" + port, grpc::InsecureChannelCredentials());
 		connections_.push(message::StatusService::NewStub(channel));
@@ -327,7 +331,7 @@ std::unique_ptr<message::StatusService::Stub> StatusConPool::getConnection(int t
 	if (b_stop_ || !ready)
 		return nullptr;
 
-	auto context = std::move(connections_.front());
+	auto context = std::move(connections_.front()); //接管调用方交出的RPC 调用上下文。
 	connections_.pop();
 	return context;
 }

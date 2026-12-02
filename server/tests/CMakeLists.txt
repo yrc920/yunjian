@@ -1,3 +1,5 @@
+# 单元测试可以直接执行，协议集成测试依赖事先启动的一套本地服务。
+
 function(yunjian_server_test NAME LAYER)
     set(target "yunjian_test_${NAME}")
     add_executable(${target} ${ARGN})

@@ -5,6 +5,8 @@
 #include <memory>
 #include <mutex>
 
+//通过统一入口取得进程内实例；各服务在停止时按依赖顺序清理。
+
 template <typename T> class Singleton
 {
 protected:

@@ -35,9 +35,9 @@ protected:
     bool filterAcceptsRow(int source_row, const QModelIndex &source_parent) const override;
 
 private:
-    QString _filter;
-    int _nameRole = 0;
-    int _textRole = 0;
+    QString _filter; //搜索框里的会话筛选词。
+    int _nameRole = 0; //源模型显示名的角色编号。
+    int _textRole = 0; //源模型最近一条消息预览的角色编号。
 };
 
 #endif // CONVERSATIONFILTERMODEL_H

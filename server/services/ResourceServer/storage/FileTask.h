@@ -9,6 +9,8 @@
 #include <string>
 #include <utility>
 
+//任务把文件读写所需的状态和回调带到存储线程。分片缓冲在入队后仍由任务持有。
+
 class CSession;
 struct FileInfo;
 

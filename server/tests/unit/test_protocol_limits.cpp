@@ -17,14 +17,15 @@
 #include <cstdint>
 #include <string>
 
+//锁住消息编号配对、帧大小上限和文本字符计数的约定。
+
 static void countsUtf8Characters()
 {
 	CHECK_EQ(Utf8CharCount(""), static_cast<std::size_t>(0));
 	CHECK_EQ(Utf8CharCount("hello"), static_cast<std::size_t>(5));
 
-	//一个汉字 3 字节，但只算 1 个字符
-	CHECK_EQ(Utf8CharCount("你好"), static_cast<std::size_t>(2));
-	CHECK_EQ(std::string("你好").size(), static_cast<std::size_t>(6));
+	CHECK_EQ(Utf8CharCount("你好"), static_cast<std::size_t>(2)); //一个汉字 3 字节，但只算 1 个字符
+	CHECK_EQ(std::string("你好").size(), static_cast<std::size_t>(6)); //检查本地记录保留的消息条数。
 
 	//emoji 是 4 字节：F0 开头的那一个字节计入，后面三个 10xxxxxx 跳过
 	CHECK_EQ(Utf8CharCount("\xF0\x9F\x98\x80"), static_cast<std::size_t>(1));
@@ -81,7 +82,7 @@ static void preservesMaximumLength()
 
 static void encodesEmptyBody()
 {
-	SendNode node("", 0, ID_HEARTBEAT_RSP);
+	SendNode node("", 0, ID_HEARTBEAT_RSP); //空正文也必须仍带聊天帧的消息号与长度字段。
 	const auto* bytes = reinterpret_cast<const unsigned char*>(node._data);
 	CHECK_EQ(node._total_len, static_cast<std::size_t>(wire::chatHeaderBytes));
 	CHECK_EQ(static_cast<int>((bytes[0] << 8) | bytes[1]), static_cast<int>(ID_HEARTBEAT_RSP));
@@ -125,6 +126,7 @@ static void convertsStringFields()
 
 int main()
 {
+	//注册并运行这个测试目标中的用例，由测试进程返回通过或失败。
 	return test::Run({
 	    {"countsUtf8Characters", countsUtf8Characters},
 	    {"checksMessageIds", checksMessageIds},

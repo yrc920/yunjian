@@ -6,6 +6,8 @@
 #include <QObject>
 #include <QString>
 
+//在完整会话表上按会话名和最新预览做本地筛选，不更改会话原顺序和选择数据。
+
 ConversationFilterModel::ConversationFilterModel(QObject *parent) : QSortFilterProxyModel(parent)
 {
     setDynamicSortFilter(true);
@@ -27,7 +29,7 @@ void ConversationFilterModel::setSource(ConversationModel *source)
 
 int ConversationFilterModel::count() const
 {
-    return rowCount();
+    return rowCount(); //代理模型的顶层行就是会话搜索结果。
 }
 
 QString ConversationFilterModel::filterText() const

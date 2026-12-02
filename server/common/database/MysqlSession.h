@@ -43,17 +43,18 @@ public:
 	MysqlParam(std::string_view value) : _text(std::string(value)) {}
 	MysqlParam(const char* value) : _text(value ? value : "") {}
 
-	//field 里的字符串是视图，指向 _text；调用方保证在执行期间持有本对象
+	//把参数转成驱动可绑定的字段，文本和整数保持各自的类型。
 	boost::mysql::field ToField() const
 	{
+		//字符串参数存在时按文本类型传给数据库，否则传整数值。
 		if (_text)
 			return boost::mysql::field(std::string_view(*_text));
 		return boost::mysql::field(_int);
 	}
 
 private:
-	std::int64_t _int = 0;
-	std::optional<std::string> _text;
+	std::int64_t _int = 0; //没有字符串时使用的整数参数。
+	std::optional<std::string> _text; //保存字符串副本，执行 SQL 前保持绑定值有效。
 };
 
 //单元格：isNull 判断空值，get<T> 按类型取值
@@ -63,12 +64,13 @@ public:
 	MysqlValue() = default;
 	explicit MysqlValue(boost::mysql::field_view value) : _value(value) {}
 
+	//在转成具体 C++ 类型前保留数据库 NULL 的判断入口。
 	bool isNull() const { return _value.is_null(); }
 
 	template <typename T> T get() const;
 
 private:
-	boost::mysql::field_view _value{};
+	boost::mysql::field_view _value{}; //列的视图。引用的行须活到此次取值完成。
 };
 
 //一行结果：operator[] 取列，isNull 表示没有取到行。
@@ -85,8 +87,8 @@ public:
 	MysqlValue operator[](std::size_t index) const { return MysqlValue(_row.at(index)); }
 
 private:
-	boost::mysql::row _row;
-	bool _null = true;
+	boost::mysql::row _row; //保存一行拥有所有权的数据，结果集释放后仍可读。
+	bool _null = true; //没有取到行时为真。
 };
 
 //结果集：fetchOne 逐行读取，另带影响行数
@@ -95,12 +97,13 @@ class MysqlResult
 public:
 	explicit MysqlResult(boost::mysql::results results) : _results(std::move(results)) {}
 
-	MysqlRow fetchOne();
+	MysqlRow fetchOne(); //取下一行的副本；已经读完时返回空行。
+	//用于区分更新是否实际改到了记录。
 	std::uint64_t getAffectedItemsCount() const { return _results.affected_rows(); }
 
 private:
-	boost::mysql::results _results;
-	std::size_t _index = 0;
+	boost::mysql::results _results; //本次执行返回的数据与影响行数。
+	std::size_t _index = 0; //下次 fetchOne 从这一行开始。
 };
 
 class MysqlSession;
@@ -114,18 +117,19 @@ public:
 	{
 	}
 
+	//按 SQL 占位符的顺序附加一个参数。
 	MysqlStatement& bind(MysqlParam value)
 	{
-		_params.push_back(std::move(value));
+		_params.push_back(std::move(value)); //把这一个参数追加到预处理语句的绑定顺序。
 		return *this;
 	}
 
-	MysqlResult execute();
+	MysqlResult execute(); //在创建语句的连接上执行，并返回有所有权的结果。
 
 private:
-	MysqlSession& _session;
-	std::string _text;
-	std::vector<MysqlParam> _params;
+	MysqlSession& _session; //提供执行器和预处理语句缓存，本对象不拥有连接。
+	std::string _text; //带参数占位符的原始 SQL。
+	std::vector<MysqlParam> _params; //按占位符顺序持有绑定参数。
 };
 
 //连接参数：地址、账号、库名与单条查询的 deadline
@@ -135,15 +139,15 @@ struct MysqlConnectOptions {
 	std::string user = "root";
 	std::string password;
 	std::string schema;
-	std::chrono::milliseconds query_timeout{5000};
+	std::chrono::milliseconds query_timeout{5000}; //单次网络操作的等待上限。
 };
 
 //一条到 MySQL 的会话：持有自己的 io_context，deadline 用操作级取消实现
 class MysqlSession
 {
 public:
-	explicit MysqlSession(MysqlConnectOptions options);
-	~MysqlSession();
+	explicit MysqlSession(MysqlConnectOptions options); //保存连接参数。实际连接由 Connect 建立。
+	~MysqlSession(); //关闭连接并释放该连接的执行上下文。
 
 	MysqlSession(const MysqlSession&) = delete;
 	MysqlSession& operator=(const MysqlSession&) = delete;
@@ -153,21 +157,26 @@ public:
 	bool IsOpen() const { return _open && !_tainted; }
 	bool Ping(); //连通性探测，给巡检与健康检查用
 
+	//在当前会话创建一个可继续 bind 的语句。
 	MysqlStatement sql(std::string text) { return MysqlStatement(*this, std::move(text)); }
+	//接下来这条连接上的读写进入同一事务。
 	void startTransaction() { Execute("START TRANSACTION", {}); }
+	//提交事务内的改动。
 	void commit() { Execute("COMMIT", {}); }
+	//业务校验失败或落库异常时放弃未提交的改动。
 	void rollback() { Execute("ROLLBACK", {}); }
 
+	//复用预处理语句完成本次查询。失败抛 MysqlError。
 	MysqlResult Execute(const std::string& text, const std::vector<MysqlParam>& params);
 
 private:
-	MysqlConnectOptions _options;
-	boost::asio::io_context _context;
-	boost::mysql::any_connection _connection;
+	MysqlConnectOptions _options; //当前连接的地址、认证和查询超时配置。
+	boost::asio::io_context _context; //同步接口在自己的事件循环里等待网络结果。
+	boost::mysql::any_connection _connection; //实际的 MySQL 协议连接，随会话释放。
 	//同一条 SQL 只准备一次；DAO 里的语句是固定集合，连接生命周期内复用
 	std::unordered_map<std::string, boost::mysql::statement> _statements;
-	bool _open = false;
-	bool _tainted = false;
+	bool _open = false; //连接已建立并可接受 SQL。
+	bool _tainted = false; //取消等异常后协议状态不确定，连接不能放回池。
 };
 
 //取值统一走转换函数：库里的 id 列多为 unsigned，直接 as_int64 会抛 bad_value_access；

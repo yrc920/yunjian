@@ -1,4 +1,7 @@
 #!/bin/bash
+
+# 只准备源码和新产物，进程切换由容器重启完成。
+
 set -euo pipefail
 
 AUTO_PULL=1 bash /opt/yunjian/scripts/prepare_code.sh

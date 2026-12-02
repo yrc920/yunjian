@@ -22,6 +22,8 @@
 #include <QString>
 #include <QThread>
 
+//资源通道解析 2 字节消息号和 4 字节帧长度。文件内容按分片读写，回包决定续发或暂停。
+
 namespace {
 constexpr int MaxCwnd = 8; //拥塞窗口：聊天图片最多8片在途，头像固定1片
 
@@ -39,11 +41,11 @@ QByteArray buildBody(const QJsonObject &header, const QByteArray &payload = QByt
     QByteArray body;
     body.reserve(4 + json.size() + payload.size());
     const quint32 header_len = static_cast<quint32>(json.size());
-    body.append(static_cast<char>((header_len >> 24) & 0xFF));
-    body.append(static_cast<char>((header_len >> 16) & 0xFF));
+    body.append(static_cast<char>((header_len >> 24) & 0xFF)); //追加到消息包体。
+    body.append(static_cast<char>((header_len >> 16) & 0xFF)); //追加到消息包体。
     body.append(static_cast<char>((header_len >> 8) & 0xFF));
-    body.append(static_cast<char>(header_len & 0xFF));
-    body.append(json);
+    body.append(static_cast<char>(header_len & 0xFF)); //追加到消息包体。
+    body.append(json); //追加到消息包体。
     body.append(payload);
     return body;
 }
@@ -71,7 +73,7 @@ FileTcpMgr::FileTcpMgr()
 {
     registerMetaType(); //ReqId要跨线程排队
 
-    //传输层就绪：明文是 connected，TLS 要等握手完成才算连上，否则登录帧会赶在握手前发出
+    //明文连接可直接同步资源，TLS 连接等 encrypted 通知。
     auto on_transport_ready = [this]() {
         qCDebug(lcNet) << "[file-tcp] connected";
         emit sig_con_success(true); //交给FileService决定是否开始同步
@@ -99,21 +101,19 @@ FileTcpMgr::FileTcpMgr()
             emit sig_con_failed(_socket.errorString()); //界面显示具体原因
         });
 
-    //接收循环：先读6字节头，再按4字节长度等包体；_b_recv_pending 表示头已解析、包体未齐
+    //资源帧使用 2 字节消息号和 4 字节包体长度。
     QObject::connect(&_socket, &QTcpSocket::readyRead, this, [this]() {
         _buffer.append(_socket.readAll()); //TCP可能一次给半包，先全收进缓冲
-        forever
-        {
+        forever {
             if (!_b_recv_pending) {
                 if (_buffer.size() < wire::fileHeaderBytes)
-                    return; //头都没收齐，等下一次readyRead
+                    return; //包头未满，等待下一次 readyRead
 
-                //每帧重新创建 stream，QDataStream 的读取位置不会随 _buffer 消费而复位；
-                //复用同一个对象会让下一帧从旧偏移开始读，正是粘包场景下的典型错位
-                QDataStream stream(_buffer.left(wire::fileHeaderBytes)); //只读头部，不消费缓冲
+                //从当前缓冲区的首字节重新读头，避免沿用上一帧的流位置。
+                QDataStream stream(_buffer.left(wire::fileHeaderBytes));
                 stream.setByteOrder(QDataStream::BigEndian); //与服务器网络序一致
-                stream >> _message_id >> _message_len; //2字节ID + 4字节长度
-                _buffer.remove(0, wire::fileHeaderBytes); //原地摘掉头部，避免 mid 重新分配整块缓冲
+                stream >> _message_id >> _message_len;
+                _buffer.remove(0, wire::fileHeaderBytes);
 
                 //资源帧允许64KB分片，长度字段是4字节；超过上限说明流已经错位，直接断开
                 if (_message_len == 0 || _message_len > wire::fileFrameBytes) {
@@ -124,23 +124,22 @@ FileTcpMgr::FileTcpMgr()
             }
 
             if (_buffer.size() < static_cast<int>(_message_len)) {
-                _b_recv_pending = true; //包体未齐，保留状态等下一批数据
+                _b_recv_pending = true; //头已读出，下次继续等本帧包体
                 return;
             }
 
-            //包体收齐：从缓冲区摘掉并交给分发表，然后继续尝试解析下一帧
             _b_recv_pending = false;
             const QByteArray body = _buffer.left(static_cast<int>(_message_len));
-            _buffer.remove(0, static_cast<int>(_message_len));
+            _buffer.remove(0, static_cast<int>(_message_len)); //保留后续帧的字节
             handleMsg(ReqId(_message_id), static_cast<int>(_message_len), body);
         }
     });
 
     //断开时丢弃未发完的队列，避免重连后把上一连接的分片发到新连接
     QObject::connect(&_socket, &QTcpSocket::disconnected, this, [this]() {
-        resetRecvState(); //旧连接可能停在半包，不能拼到新连接的帧头
-        _send_queue.clear(); //未发送的帧全部作废
-        _current_block.clear(); //正在写的块也不能再续
+        resetRecvState();
+        _send_queue.clear();
+        _current_block.clear();
         _bytes_sent = 0;
         _pending = false;
         emit sig_connection_closed(); //FileService据此把_connected置false
@@ -169,14 +168,14 @@ FileTcpMgr::FileTcpMgr()
 
         if (_send_queue.isEmpty()) {
             _current_block.clear(); //当前块完成，队列也空了
-            _bytes_sent = 0;
-            _pending = false;
+            _bytes_sent = 0; //下一帧从第一个字节开始写。
+            _pending = false; //本轮写入结束。下一个待发帧可以重新启动写入。
             return;
         }
 
         _current_block = _send_queue.dequeue(); //取下一帧
-        _bytes_sent = 0;
-        _pending = true;
+        _bytes_sent = 0; //下一帧从第一个字节开始写。
+        _pending = true; //记录当前已有写入，避免再次从同一位置发送。
         _socket.write(_current_block);
     });
 
@@ -187,7 +186,7 @@ FileTcpMgr::~FileTcpMgr() = default;
 
 void FileTcpMgr::registerMetaType()
 {
-    qRegisterMetaType<ReqId>("ReqId");
+    qRegisterMetaType<ReqId>("ReqId"); //资源线程信号传递消息编号前，先登记该类型。
 }
 
 void FileTcpMgr::MoveToThread(QThread *thread)
@@ -195,12 +194,12 @@ void FileTcpMgr::MoveToThread(QThread *thread)
     if (!thread)
         return;
     moveToThread(thread);
-    _socket.moveToThread(thread);
+    _socket.moveToThread(thread); //把 QObject 的事件和槽交给指定线程。
 }
 
 void FileTcpMgr::ConnectToServer(const QString &host, int port)
 {
-    emit sig_connect_resource(host, port);
+    emit sig_connect_resource(host, port); //把文件服务端点交给独立的资源网络线程。
 }
 
 void FileTcpMgr::SendData(ReqId reqId, const QByteArray &data)
@@ -210,17 +209,17 @@ void FileTcpMgr::SendData(ReqId reqId, const QByteArray &data)
 
 void FileTcpMgr::CloseConnectionAsync()
 {
-    emit sig_close_connection();
+    emit sig_close_connection(); //由资源线程停止收发并释放该连接的缓冲。
 }
 
 void FileTcpMgr::StartUpload(const QString &md5)
 {
-    emit sig_start_upload(md5);
+    emit sig_start_upload(md5); //按任务键向资源线程发起上传，续传位置在那边同步。
 }
 
 void FileTcpMgr::StartDownload(const QString &name)
 {
-    emit sig_start_download(name);
+    emit sig_start_download(name); //下载使用登记好的任务键，并从该任务的当前分片继续。
 }
 
 void FileTcpMgr::ResumeDownload(const QString &name)
@@ -284,6 +283,7 @@ void FileTcpMgr::slot_send_data(ReqId reqId, QByteArray dataBytes)
     _socket.write(_current_block); //异步写，剩余字节在bytesWritten里补
 }
 
+//窗口只统计已经发出且尚未确认的分片。确认回包不要求和发送顺序完全一致。
 void FileTcpMgr::sendWindow(const QString &md5)
 {
     auto info = UserMgr::GetInstance()->GetUploadFile(md5); //按md5取本次上传的本地状态
@@ -386,6 +386,7 @@ void FileTcpMgr::SendJson(const ReqId &id, const QJsonObject &header)
     SendData(id, buildBody(header)); //与带分片的请求同一种包体，只是数据段为空
 }
 
+//一次只请求一个下载分片，写完结果才能推进下一片的偏移。
 void FileTcpMgr::sendDownloadRequest(const QString &name, int seq)
 {
     auto info = UserMgr::GetInstance()->GetDownloadFile(name); //按资源名取本地下载状态
@@ -415,7 +416,7 @@ void FileTcpMgr::slot_resume_download(QString name)
     auto info = UserMgr::GetInstance()->GetDownloadFile(name);
     if (!info)
         return;
-    info->_paused.store(false);
+    info->_paused.store(false); //将这个跨线程标志提交给其他执行路径观察。
     const int next = info->_current_size > 0 ? info->_seq + 1 : 1;
     sendDownloadRequest(name, next);
 }
@@ -484,8 +485,8 @@ void FileTcpMgr::initHandlers()
         sendWindow(md5); //窗口空出位置，继续补发
     };
 
-    _handlers[ID_UPLOAD_HEAD_ICON_RSP] = uploadResponse;
-    _handlers[ID_UPLOAD_FILE_RSP] = uploadResponse;
+    _handlers[ID_UPLOAD_HEAD_ICON_RSP] = uploadResponse; //注册头像上传回包的接收处理。
+    _handlers[ID_UPLOAD_FILE_RSP] = uploadResponse; //注册文件上传回包的接收处理。
 
     //续传同步回包：暂停/重连后先确认服务器实际写到哪一片，再决定从哪继续
     _handlers[ID_SYNC_FILE_RSP] = [this](ReqId, int, QByteArray data) {
@@ -505,7 +506,7 @@ void FileTcpMgr::initHandlers()
         if (error == ResourceError::FileNotExists) {
             //服务器已经丢了这次传输（例如Redis过期），只能从第一片重新开始
             info->_seq = 0;
-            info->_trans_size = 0;
+            info->_trans_size = 0; //设置已确认字节数。
             info->_confirmed_seq = 0;
         } else if (error != 0) {
             emit sig_upload_failed(info->_name, info->_unique_id, error);
@@ -514,6 +515,7 @@ void FileTcpMgr::initHandlers()
             //服务器的seq是已落盘的最后一片，本地从seq+1继续
             info->_seq = object.value("seq").toInt(info->_seq);
             info->_confirmed_seq = info->_seq;
+            //取出本次处理用的已确认字节数。
             info->_trans_size = object.value("trans_size").toVariant().toLongLong();
             const qint64 total = object.value("total_size").toVariant().toLongLong();
             if (total > 0)
@@ -575,7 +577,9 @@ void FileTcpMgr::initHandlers()
         file.close();
 
         info->_seq = seq;
+        //取出本次处理用的已下载字节数。
         info->_current_size = object.value("current_size").toVariant().toLongLong();
+        //取出本次处理用的资源总字节数。
         info->_total_size = object.value("total_size").toVariant().toLongLong();
         emit sig_download_progress(name, info->_current_size, info->_total_size);
 

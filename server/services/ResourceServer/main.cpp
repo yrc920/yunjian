@@ -16,6 +16,8 @@
 #include <spdlog/spdlog.h>
 #include <string>
 
+//资源目录、文件工作线程和接入监听由入口按顺序建立。停机前先禁止新连接。
+
 int main()
 {
 	try {

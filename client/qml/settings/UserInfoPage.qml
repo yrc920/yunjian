@@ -1,6 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 
+// 公开资料、头像与账号管理分区排列。注销走单独的密码确认流程。
+
 // 个人资料：信头（头像、名字、ID）在上，字段在下；内容列上限 680，宽窗只居中。
 // 每个字段可就地改，"编辑资料"保留批量入口，批量弹层里也能换头像。
 Item {
@@ -34,6 +36,7 @@ Item {
     }
 
     function closeOthers(except) {
+        // 先确认目前的状态允许这一步，再执行下面的操作。
         if (except !== "nick")
             nickField.cancel()
         if (except !== "sex")
@@ -43,12 +46,14 @@ Item {
     }
 
     function beginField(key) {
+        // 编辑一个字段前收起其他编辑框，避免过时回包更新错误的输入。
         closeOthers(key)
         if (controller)
             controller.clearProfileMessages()
     }
 
     function saveField(key, value) {
+        // 先确认目前的状态允许这一步，再执行下面的操作。
         if (!controller)
             return
         savingField = key
@@ -68,7 +73,7 @@ Item {
             const field = root.savingField === "nick" ? nickField
                         : root.savingField === "sex" ? sexField : descField
             if (ok)
-                field.finish()
+                field.finish() // 结束当前结果的读取。
             else
                 field.fail(root.controller.profileMessage)
             root.savingField = ""
@@ -122,7 +127,7 @@ Item {
                         uploading: root.controller ? root.controller.avatarUploading : false
                         progress: root.controller ? root.controller.avatarProgress : 0
                         onEditRequested: {
-                            root.avatarSaved = false
+                            root.avatarSaved = false // 开始新的头像编辑时先清除上一轮保存反馈。
                             root.editAvatarRequested()
                         }
                     }
@@ -188,6 +193,7 @@ Item {
                         text: "编辑资料"
                         variant: "outline"
                         onClicked: {
+                            // 点击时关闭当前的浮层。
                             if (!root.controller)
                                 return
                             root.closeOthers("")
@@ -280,7 +286,7 @@ Item {
                     variant: "danger"
                     enabled: root.controller !== null && root.controller !== undefined
                     onClicked: {
-                        root.closeOthers("")
+                        root.closeOthers("") // 点击时关闭当前的浮层。
                         closeAccountDialog.open()
                     }
                 }

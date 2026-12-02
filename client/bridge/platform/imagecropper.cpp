@@ -27,6 +27,8 @@
 #include <QWheelEvent>
 #include <utility>
 
+//拖动和缩放使用视图坐标，真正裁剪时再换回原图像素。保存前核对账号，避免登录切换时写错目录。
+
 namespace {
 constexpr qint64 MaximumFileBytes = 16 * 1024 * 1024;
 constexpr qint64 MaximumPixels = 32 * 1000 * 1000;
@@ -36,8 +38,8 @@ constexpr qreal ImageMargin = 18;
 
 ImageCropper::ImageCropper(QQuickItem *parent) : QQuickPaintedItem(parent)
 {
-    setAntialiasing(true);
-    setAcceptedMouseButtons(Qt::LeftButton);
+    setAntialiasing(true); //先启用预览绘制和指针交互，裁剪范围等图片加载后建立。
+    setAcceptedMouseButtons(Qt::LeftButton); //裁剪只接管左键拖动，右键仍按宿主控件的方式处理。
     setAcceptHoverEvents(true);
     setActiveFocusOnTab(true);
 }
@@ -82,6 +84,7 @@ bool ImageCropper::loadImage(const QUrl &url)
     }
 
     QFile file(url.toLocalFile());
+    //先核实这个路径仍在本机文件系统中。
     if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly)) {
         setError(tr("无法读取这张图片，请检查文件是否存在或是否有读取权限"));
         return false;
@@ -118,22 +121,22 @@ bool ImageCropper::loadImage(const QUrl &url)
         decoded.convertToColorSpace(QColorSpace::SRgb);
     decoded.setDevicePixelRatio(1);
     _image = std::move(decoded);
-    _ownerUid = UserMgr::GetInstance()->GetUid();
+    _ownerUid = UserMgr::GetInstance()->GetUid(); //取出本次处理用的资源所有者。
     _ownerPath = UserMgr::LocalAvatarPath();
     emit imageChanged();
-    resetCrop();
+    resetCrop(); //提交算出的裁剪范围，由统一的入口限制在原图内。
     return true;
 }
 
 void ImageCropper::clear()
 {
-    _dragHandle = Outside;
+    _dragHandle = Outside; //本轮拖动结束，后续移动不再改动裁剪框。
     _image = QImage();
     _crop = QRectF();
-    _preview.clear();
-    _ownerUid = 0;
-    _ownerPath.clear();
-    unsetCursor();
+    _preview.clear(); //清空裁剪预览。
+    _ownerUid = 0; //重置资源所有者。
+    _ownerPath.clear(); //清空文件路径。
+    unsetCursor(); //根据当前区域更新鼠标样式，提示这里可以怎样拖动。
     setError({});
     emit imageChanged();
     emit cropChanged();
@@ -143,6 +146,7 @@ void ImageCropper::clear()
 //图片按比例完整放进控件（上下或左右留白），裁剪坐标仍以原图像素为准
 QRectF ImageCropper::imageRect() const
 {
+    //按包含式缩放计算预览中真正显示图片的矩形。
     if (!ready() || width() <= ImageMargin * 2 || height() <= ImageMargin * 2)
         return {};
     QSizeF size = _image.size();
@@ -153,13 +157,14 @@ QRectF ImageCropper::imageRect() const
 //原图与控件之间的比例；显示、拖动都要经过它换算
 qreal ImageCropper::displayScale() const
 {
+    //用显示区域和原图尺寸换算之后拖动需要的比例。
     return ready() ? imageRect().width() / _image.width() : 0;
 }
 
 //把原图坐标系里的选区换算成控件坐标系，绘制和命中测试共用
 QRectF ImageCropper::displayCrop() const
 {
-    const qreal scale = displayScale();
+    const qreal scale = displayScale(); //将原图坐标中的裁剪框映射到预览位置。
     return QRectF(imageRect().topLeft() + _crop.topLeft() * scale, _crop.size() * scale);
 }
 
@@ -174,7 +179,8 @@ void ImageCropper::resetCrop()
 {
     if (!ready())
         return;
-    const qreal side = qMin(_image.width(), _image.height());
+    const qreal side = qMin(_image.width(), _image.height()); //按下面的边界取值，避免读到范围之外。
+    //提交算出的裁剪范围，由统一的入口限制在原图内。
     setCrop(QRectF((_image.width() - side) / 2, (_image.height() - side) / 2, side, side));
 }
 
@@ -208,8 +214,8 @@ QImage ImageCropper::croppedImage(int side) const
     result.setColorSpace(QColorSpace::SRgb);
     result.fill(Qt::transparent);
     QPainter painter(&result);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    painter.drawImage(QRectF(0, 0, side, side), _image, _crop);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform); //让预览缩放和裁剪框边缘更平滑。
+    painter.drawImage(QRectF(0, 0, side, side), _image, _crop); //先把原图绘制到预览区。
     return result;
 }
 
@@ -220,6 +226,7 @@ void ImageCropper::zoom(qreal factor)
         return;
     const qreal side =
         qBound(minimumSide(), _crop.width() / factor, qreal(qMin(_image.width(), _image.height())));
+    //提交算出的裁剪范围，由统一的入口限制在原图内。
     setCrop(QRectF(_crop.center() - QPointF(side / 2, side / 2), QSizeF(side, side)));
 }
 
@@ -229,20 +236,20 @@ void ImageCropper::moveCrop(qreal dx, qreal dy)
     const qreal scale = displayScale();
     if (!ready() || scale <= 0 || !std::isfinite(dx) || !std::isfinite(dy))
         return;
-    setCrop(_crop.translated(dx / scale, dy / scale));
+    setCrop(_crop.translated(dx / scale, dy / scale)); //提交算出的裁剪范围，由统一的入口限制在原图内。
 }
 
 //绘制顺序：底图 → 选区外压暗 → 圆角框与虚线 → 8 个手柄
 void ImageCropper::paint(QPainter *painter)
 {
-    painter->setRenderHint(QPainter::Antialiasing);
-    painter->setRenderHint(QPainter::SmoothPixmapTransform);
-    painter->fillRect(boundingRect(), _backgroundColor);
+    painter->setRenderHint(QPainter::Antialiasing); //让预览缩放和裁剪框边缘更平滑。
+    painter->setRenderHint(QPainter::SmoothPixmapTransform); //让预览缩放和裁剪框边缘更平滑。
+    painter->fillRect(boundingRect(), _backgroundColor); //给裁剪区域之外的预览绘制遮罩。
     if (!ready() || imageRect().isEmpty())
         return;
 
-    painter->drawImage(imageRect(), _image);
-    const QRectF crop = displayCrop();
+    painter->drawImage(imageRect(), _image); //先把原图绘制到预览区。
+    const QRectF crop = displayCrop(); //用这个矩形表示原图或裁剪区在当前坐标系中的范围。
     QPainterPath outside;
     outside.addRect(imageRect());
     QPainterPath selected;
@@ -251,9 +258,10 @@ void ImageCropper::paint(QPainter *painter)
     painter->setPen(QPen(_frameColor, 1.5));
     painter->drawPath(selected);
     painter->setPen(QPen(_frameColor, 1, Qt::DashLine));
-    painter->drawRect(crop);
+    painter->drawRect(crop); //勾出裁剪框或拖动把手的边缘。
     painter->setPen(Qt::NoPen);
     painter->setBrush(_frameColor);
+    //把这个点作为当前拖动或缩放的基准位置。
     const QPointF handles[] = {crop.topLeft(), QPointF(crop.center().x(), crop.top()),
         crop.topRight(), QPointF(crop.left(), crop.center().y()),
         QPointF(crop.right(), crop.center().y()), crop.bottomLeft(),
@@ -267,7 +275,7 @@ ImageCropper::Handle ImageCropper::handleAt(const QPointF &position) const
 {
     if (!ready() || imageRect().isEmpty())
         return Outside;
-    const QRectF crop = displayCrop();
+    const QRectF crop = displayCrop(); //用这个矩形表示原图或裁剪区在当前坐标系中的范围。
     const std::pair<QPointF, Handle> handles[] = {{crop.topLeft(), TopLeft},
         {crop.topRight(), TopRight}, {crop.bottomLeft(), BottomLeft},
         {crop.bottomRight(), BottomRight}, {QPointF(crop.left(), crop.center().y()), Left},
@@ -275,37 +283,37 @@ ImageCropper::Handle ImageCropper::handleAt(const QPointF &position) const
         {QPointF(crop.center().x(), crop.top()), Top},
         {QPointF(crop.center().x(), crop.bottom()), Bottom}};
     for (const auto &handle : handles) {
-        const QPointF offset = position - handle.first;
+        const QPointF offset = position - handle.first; //把这个点作为当前拖动或缩放的基准位置。
         if (qAbs(offset.x()) <= HandleRadius && qAbs(offset.y()) <= HandleRadius)
             return handle.second;
     }
-    return crop.contains(position) ? Inside : Outside;
+    return crop.contains(position) ? Inside : Outside; //区分裁剪框内外，编辑器用它选择光标。
 }
 
 void ImageCropper::updateCursor(Handle handle)
 {
     switch (handle) {
     case Inside:
-        setCursor(Qt::SizeAllCursor);
+        setCursor(Qt::SizeAllCursor); //根据当前区域更新鼠标样式，提示这里可以怎样拖动。
         break;
     case Left:
     case Right:
-        setCursor(Qt::SizeHorCursor);
+        setCursor(Qt::SizeHorCursor); //根据当前区域更新鼠标样式，提示这里可以怎样拖动。
         break;
     case Top:
     case Bottom:
-        setCursor(Qt::SizeVerCursor);
+        setCursor(Qt::SizeVerCursor); //根据当前区域更新鼠标样式，提示这里可以怎样拖动。
         break;
     case TopLeft:
     case BottomRight:
-        setCursor(Qt::SizeFDiagCursor);
+        setCursor(Qt::SizeFDiagCursor); //根据当前区域更新鼠标样式，提示这里可以怎样拖动。
         break;
     case TopRight:
     case BottomLeft:
-        setCursor(Qt::SizeBDiagCursor);
+        setCursor(Qt::SizeBDiagCursor); //根据当前区域更新鼠标样式，提示这里可以怎样拖动。
         break;
     default:
-        unsetCursor();
+        unsetCursor(); //根据当前区域更新鼠标样式，提示这里可以怎样拖动。
         break;
     }
 }
@@ -314,28 +322,28 @@ void ImageCropper::mousePressEvent(QMouseEvent *event)
 {
     _dragHandle = handleAt(event->position());
     if (event->button() != Qt::LeftButton || _dragHandle == Outside) {
-        _dragHandle = Outside;
-        event->ignore();
+        _dragHandle = Outside; //本轮拖动结束，后续移动不再改动裁剪框。
+        event->ignore(); //这次输入不属于裁剪操作，交给外层控件。
         return;
     }
     forceActiveFocus(Qt::MouseFocusReason);
     _dragStart = event->position();
     _dragCrop = _crop;
     updateCursor(_dragHandle);
-    event->accept();
+    event->accept(); //由裁剪编辑器接管这次输入。
 }
 
 void ImageCropper::mouseMoveEvent(QMouseEvent *event)
 {
     const qreal scale = displayScale();
     if (_dragHandle == Outside || scale <= 0) {
-        event->ignore();
+        event->ignore(); //这次输入不属于裁剪操作，交给外层控件。
         return;
     }
-    const QPointF delta = (event->position() - _dragStart) / scale;
+    const QPointF delta = (event->position() - _dragStart) / scale; //把这个点作为当前拖动或缩放的基准位置。
     if (_dragHandle == Inside) {
-        setCrop(_dragCrop.translated(delta));
-        event->accept();
+        setCrop(_dragCrop.translated(delta)); //提交算出的裁剪范围，由统一的入口限制在原图内。
+        event->accept(); //由裁剪编辑器接管这次输入。
         return;
     }
 
@@ -359,28 +367,30 @@ void ImageCropper::mouseMoveEvent(QMouseEvent *event)
     const qreal maximumY =
         sy ? (sy > 0 ? _image.height() - anchorY : anchorY)
            : 2 * qMin(_dragCrop.center().y(), _image.height() - _dragCrop.center().y());
+    //按下面的边界取值，避免读到范围之外。
     const qreal side = qBound(minimumSide(), _dragCrop.width() + change, qMin(maximumX, maximumY));
     const qreal x = sx ? (sx > 0 ? anchorX : anchorX - side) : _dragCrop.center().x() - side / 2;
     const qreal y = sy ? (sy > 0 ? anchorY : anchorY - side) : _dragCrop.center().y() - side / 2;
-    setCrop(QRectF(x, y, side, side));
-    event->accept();
+    setCrop(QRectF(x, y, side, side)); //提交算出的裁剪范围，由统一的入口限制在原图内。
+    event->accept(); //由裁剪编辑器接管这次输入。
 }
 
 void ImageCropper::mouseReleaseEvent(QMouseEvent *event)
 {
-    _dragHandle = Outside;
+    _dragHandle = Outside; //本轮拖动结束，后续移动不再改动裁剪框。
     updateCursor(handleAt(event->position()));
-    event->accept();
+    event->accept(); //由裁剪编辑器接管这次输入。
 }
 
 void ImageCropper::mouseUngrabEvent()
 {
-    _dragHandle = Outside;
-    unsetCursor();
+    _dragHandle = Outside; //本轮拖动结束，后续移动不再改动裁剪框。
+    unsetCursor(); //根据当前区域更新鼠标样式，提示这里可以怎样拖动。
 }
 
 void ImageCropper::hoverMoveEvent(QHoverEvent *event)
 {
+    //根据鼠标落入的位置显示对应的拖动或缩放光标。
     if (_dragHandle == Outside)
         updateCursor(handleAt(event->position()));
 }
@@ -388,20 +398,20 @@ void ImageCropper::hoverMoveEvent(QHoverEvent *event)
 void ImageCropper::hoverLeaveEvent(QHoverEvent *)
 {
     if (_dragHandle == Outside)
-        unsetCursor();
+        unsetCursor(); //根据当前区域更新鼠标样式，提示这里可以怎样拖动。
 }
 
 //滚轮按 120 一格换算成缩放倍数；触控板给的是像素增量
 void ImageCropper::wheelEvent(QWheelEvent *event)
 {
     if (!ready()) {
-        event->ignore();
+        event->ignore(); //这次输入不属于裁剪操作，交给外层控件。
         return;
     }
     const qreal delta = event->angleDelta().y() != 0 ? event->angleDelta().y() / 120.0
                                                      : event->pixelDelta().y() / 40.0;
     zoom(std::pow(1.12, delta));
-    event->accept();
+    event->accept(); //由裁剪编辑器接管这次输入。
 }
 
 //键盘：方向键移动 1 像素（Shift 为 10），+/- 缩放，Home 重置
@@ -433,19 +443,19 @@ void ImageCropper::keyPressEvent(QKeyEvent *event)
         zoom(1 / 1.1);
         break;
     case Qt::Key_Home:
-        resetCrop();
+        resetCrop(); //提交算出的裁剪范围，由统一的入口限制在原图内。
         break;
     default:
         QQuickPaintedItem::keyPressEvent(event);
         return;
     }
-    event->accept();
+    event->accept(); //由裁剪编辑器接管这次输入。
 }
 
 void ImageCropper::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
 {
     QQuickPaintedItem::geometryChange(newGeometry, oldGeometry);
-    _dragHandle = Outside;
+    _dragHandle = Outside; //本轮拖动结束，后续移动不再改动裁剪框。
     update();
 }
 
@@ -471,6 +481,7 @@ bool ImageCropper::saveAvatar()
         setError(tr("登录账号已变化，请重新打开头像编辑"));
         return false;
     }
+    //先建好保存目录，之后才能创建目标文件。
     if (path.isEmpty() || !QDir().mkpath(QFileInfo(path).absolutePath())) {
         setError(tr("无法创建头像文件夹，请检查应用数据目录的权限和磁盘空间"));
         return false;

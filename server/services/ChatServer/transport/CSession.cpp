@@ -24,6 +24,8 @@
 #include <string>
 #include <utility>
 
+//长连接读写服从所属事件循环。已接收的完整帧传给逻辑线程，清理通过会话编号做去重。
+
 namespace {
 constexpr int kMaxSendQueue = 1000; //最大发送队列长度
 constexpr double kMessageRatePerSecond = 20.0;
@@ -57,17 +59,18 @@ std::string& CSession::GetSessionId()
 
 void CSession::SetUserId(int uid)
 {
+	//认证完成后将 UID 关联到当前连接，其他执行线程按原子值读取。
 	_user_uid = uid;
 }
 
 int CSession::GetUserId()
 {
-	return _user_uid;
+	return _user_uid; //业务校验读取当前连接绑定的 UID，零代表还没有认证。
 }
 
 void CSession::SetEpoch(long long epoch)
 {
-	_epoch = epoch;
+	_epoch = epoch; //保存这次认证获得的租约序号，断开时带上它释放租约。
 }
 
 long long CSession::GetEpoch() const
@@ -84,13 +87,13 @@ void CSession::Close()
 	//先标记关闭，让其他线程停止投递新消息，再把实际关闭动作交给socket所属的IO线程
 	//每个io_context只有一个工作线程，关闭与异步收发的发起操作在同一线程执行，避免并发操作socket
 	auto self = shared_from_this();
+	//投递给所属事件循环，调用线程无需等待执行。
 	boost::asio::post(_socket.GetExecutor(), [self]() { self->_socket.Close(); });
 }
 
 void CSession::CloseSoon(int delay_ms)
 {
-	//定时器由回调持有，连接提前销毁也不会留下悬空对象
-	auto self = shared_from_this();
+	auto self = shared_from_this(); //定时器由回调持有，连接提前销毁也不会留下悬空对象
 	auto timer = std::make_shared<boost::asio::steady_timer>(_socket.GetExecutor());
 	timer->expires_after(std::chrono::milliseconds(delay_ms));
 	timer->async_wait([self, timer](const boost::system::error_code& ec) {
@@ -109,6 +112,7 @@ void CSession::Start()
 {
 	//accept在服务器线程完成，会话的读取由自己的IO线程启动；捕获self保证任务执行前会话不会被销毁
 	auto self = shared_from_this();
+	//投递给所属事件循环，调用线程无需等待执行。
 	boost::asio::post(_socket.GetExecutor(), [self]() {
 		if (self->IsClosed())
 			return; //任务排队期间可能已经收到关闭请求
@@ -131,6 +135,7 @@ void CSession::Start()
 
 void CSession::Send(std::string msg, std::uint16_t msgid)
 {
+	//连接已进入关闭阶段，避免重复读写。
 	if (IsClosed())
 		return; //已关闭的连接不再接受发送任务
 	if (msg.empty())
@@ -179,6 +184,7 @@ void CSession::SendOnIO(std::string msg, std::uint16_t msgid)
 	if (writing)
 		return;
 	auto& node = _send_que.front();
+	//把完整缓冲交给异步写入。
 	_socket.AsyncWrite(boost::asio::buffer(node->_data, node->_total_len),
 	    std::bind(&CSession::HandleWrite, this, std::placeholders::_1, SharedSelf()));
 }
@@ -305,6 +311,7 @@ void CSession::AsyncReadHead(int /*total_len*/)
 			    //头部已直接读进 _recv_head_node，读满 4 字节即完全覆盖
 			    //获取头部MSGID数据
 			    std::uint16_t msg_id = 0;
+			    //直接按帧字段的宽度复制指定字节。
 			    memcpy(
 			        &msg_id, _recv_head_node->_data, wire::messageIdBytes); //从头部数据中提取消息ID
 			    //网络字节序转化为本地字节序
@@ -317,8 +324,7 @@ void CSession::AsyncReadHead(int /*total_len*/)
 				    return;
 			    }
 
-			    //获取消息长度数据
-			    std::uint16_t msg_len = 0;
+			    std::uint16_t msg_len = 0; //获取消息长度数据
 			    //从头部数据中提取消息长度
 			    memcpy(
 			        &msg_len, _recv_head_node->_data + wire::messageIdBytes, wire::chatLengthBytes);
@@ -396,8 +402,7 @@ void CSession::NotifyResourceRecv(long long message_id, int from_uid, int to_uid
 void CSession::asyncReadFull(char* out, std::size_t maxLength,
     std::function<void(const boost::system::error_code&, std::size_t)> handler)
 {
-	//直接读入目标缓冲，避免在会话层复制一遍包体。
-	asyncReadLen(out, 0, maxLength, handler);
+	asyncReadLen(out, 0, maxLength, handler); //直接读入目标缓冲，避免在会话层复制一遍包体。
 }
 
 void CSession::asyncReadLen(char* out, std::size_t read_len, std::size_t total_len,
@@ -432,6 +437,7 @@ void CSession::asyncReadLen(char* out, std::size_t read_len, std::size_t total_l
 
 bool CSession::IsHeartbeatExpired(std::time_t& now)
 {
+	//用当前时间与最近一帧到达时间比较，超过阈值才清理。
 	double diff_sec = std::difftime(now, _last_heartbeat);
 	if (diff_sec > kHeartbeatTimeoutSeconds) {
 		Log::Debug() << "heartbeat expired, session id is  " << _session_id;
@@ -442,7 +448,7 @@ bool CSession::IsHeartbeatExpired(std::time_t& now)
 
 void CSession::UpdateHeartbeat()
 {
-	time_t now = std::time(nullptr);
+	time_t now = std::time(nullptr); //完整消息到达时更新连接的活跃时间。
 	_last_heartbeat = now;
 }
 
@@ -465,6 +471,7 @@ void CSession::DealExceptionSession()
 {
 	//登录登记与断连清理共用会话锁，保证读取 uid 与 epoch 时登录流程已结束
 	auto lifecycle = LockLifecycle();
+	//用原子交换认领这次收尾，重复路径看见已经置位。
 	if (_cleanup_started.exchange(true))
 		return; //多条异常路径只允许执行一次清理
 	auto self = shared_from_this();

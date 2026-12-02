@@ -1,6 +1,8 @@
 import QtQuick
 import YunJian
 
+// 委托负责消息分组、日期和角色样式；真实消息位置仍由时间线管理。
+
 Item {
     id: messageRow
     required property var model
@@ -21,6 +23,7 @@ Item {
     signal resourceActionRequested(string action)
     signal selectionRequested()
     function recordField(text, key) {
+        // 从合并转发快照读取指定显示字段，损坏数据走默认显示。
         try {
             const obj = JSON.parse(text)
             if (key === "count")
@@ -32,6 +35,7 @@ Item {
     }
 
     function recordLines(text) {
+        // 从合并记录的快照整理卡片可见的预览行。
         try {
             const obj = JSON.parse(text)
             const items = obj.items || []

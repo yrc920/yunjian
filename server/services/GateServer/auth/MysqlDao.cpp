@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+//网关只负责账号认证的数据操作。签发令牌前再次核对口令记录，防止改密与登录交叉生效。
+
 MysqlDao::MysqlDao()
 {
 	//连接参数从 [Mysql] 段读：Host/Port/User/Passwd/Schema，可选 QueryTimeoutMs/PoolSize
@@ -45,6 +47,7 @@ int MysqlDao::RegUser(const std::string& name, const std::string& email, const s
 			return 0; //用户名或邮箱已存在
 		}
 
+		//把本次收到的数据写入账号资料。
 		con->sql("INSERT INTO user (name, email, pwd) VALUES (?, ?, ?)")
 		    .bind(name)
 		    .bind(email)
@@ -88,10 +91,11 @@ int MysqlDao::ResetPassword(const std::string& name, const std::string& email,
 	const auto hash = PasswordHash::Hash(password);
 	auto con = pool_->Acquire();
 	if (hash.empty() || !con)
-		return ErrorCodes::ServiceUnavailable;
+		return ErrorCodes::ServiceUnavailable; //依赖暂时不可用。
 	try {
 		con->startTransaction();
 		const auto row =
+		    //从账号资料读取这次处理需要的数据。
 		    con->sql(
 		           "SELECT uid FROM user WHERE name=? AND email=? AND deleted_at IS NULL FOR UPDATE")
 		        .bind(name)
@@ -103,6 +107,7 @@ int MysqlDao::ResetPassword(const std::string& name, const std::string& email,
 			return ErrorCodes::EmailNotMatch;
 		}
 		uid = row[0].get<int>();
+		//写回账号资料，只修改条件命中的记录。
 		con->sql("UPDATE user SET pwd=? WHERE uid=?").bind(hash).bind(uid).execute();
 		const int result = revoke(uid);
 		if (result == ErrorCodes::Success)
@@ -116,10 +121,11 @@ int MysqlDao::ResetPassword(const std::string& name, const std::string& email,
 		} catch (...) {
 		}
 		Log::Error() << "mysql error resetting password: " << error.what();
-		return ErrorCodes::RPCFailed;
+		return ErrorCodes::RPCFailed; //依赖服务请求失败。
 	}
 }
 
+//密码通过验证之后，账号可能又发生改密或注销。签发前在账号行上复核一次凭据。
 bool MysqlDao::WithCurrentCredential(const UserInfo& user, const std::function<void()>& issue)
 {
 	auto con = pool_->Acquire();
@@ -128,11 +134,12 @@ bool MysqlDao::WithCurrentCredential(const UserInfo& user, const std::function<v
 	try {
 		con->startTransaction();
 		const auto row =
+		    //从账号资料读取这次处理需要的数据。
 		    con->sql("SELECT pwd FROM user WHERE uid=? AND deleted_at IS NULL FOR UPDATE")
 		        .bind(user.uid)
 		        .execute()
 		        .fetchOne();
-		const bool current = !row.isNull() && row[0].get<std::string>() == user.pwd;
+		const bool current = !row.isNull() && row[0].get<std::string>() == user.pwd; //从结果行取当前时间。
 		if (current)
 			issue();
 		con->commit();
@@ -163,6 +170,7 @@ bool MysqlDao::CheckPwd(
 		}
 		try {
 			auto res =
+			    //从账号资料读取这次处理需要的数据。
 			    con->sql("SELECT uid, name, pwd FROM user WHERE email = ? AND deleted_at IS NULL")
 			        .bind(email)
 			        .execute();
@@ -178,8 +186,7 @@ bool MysqlDao::CheckPwd(
 			stored_pwd = row[2].get<std::string>();
 			userInfo.pwd = stored_pwd;
 		} catch (MysqlError& e) {
-			//查询本身失败（连接断开、SQL 错误）属于服务端故障
-			db_error = true;
+			db_error = true; //查询本身失败（连接断开、SQL 错误）属于服务端故障
 			Log::Error() << "mysql error: " << e.what();
 			return false;
 		}
@@ -198,12 +205,14 @@ bool MysqlDao::CheckPwd(
 			if (con) {
 				try {
 					auto updated =
+					    //写回账号资料，只修改条件命中的记录。
 					    con->sql(
 					           "UPDATE user SET pwd = ? WHERE uid = ? AND deleted_at IS NULL AND pwd = ?")
 					        .bind(upgraded)
 					        .bind(userInfo.uid)
 					        .bind(stored_pwd)
 					        .execute();
+					//通过实际改变的行数确定本次写入是否生效。
 					if (updated.getAffectedItemsCount() > 0)
 						userInfo.pwd = upgraded;
 				} catch (MysqlError& e) {
@@ -215,6 +224,7 @@ bool MysqlDao::CheckPwd(
 	return true;
 }
 
+//校验通过后在同一事务检查群归属并清理账号。数据库尚未确认成功时，界面不能退出到登录页。
 int MysqlDao::CloseAccount(int uid, const std::string& password,
     std::vector<std::pair<long long, std::string>>& owned_groups,
     const std::function<bool(const std::string&)>& revoke)
@@ -224,21 +234,22 @@ int MysqlDao::CloseAccount(int uid, const std::string& password,
 		{
 			auto con = pool_->Acquire();
 			if (!con)
-				return ErrorCodes::ServiceUnavailable;
+				return ErrorCodes::ServiceUnavailable; //依赖暂时不可用。
+			//从账号资料读取这次处理需要的数据。
 			auto row = con->sql("SELECT pwd FROM user WHERE uid = ? AND deleted_at IS NULL")
 			               .bind(uid)
 			               .execute()
 			               .fetchOne();
 			if (row.isNull())
-				return ErrorCodes::UidInvalid;
+				return ErrorCodes::UidInvalid; //用户或会话身份无效。
 			hash = row[0].get<std::string>();
 		}
 		if (!PasswordHash::Verify(password, hash))
-			return ErrorCodes::PasswdInvalid;
+			return ErrorCodes::PasswdInvalid; //密码校验没有通过。
 
 		auto con = pool_->Acquire();
 		if (!con)
-			return ErrorCodes::ServiceUnavailable;
+			return ErrorCodes::ServiceUnavailable; //依赖暂时不可用。
 		con->startTransaction();
 		bool committed = false;
 		Defer rollback([&] {
@@ -252,12 +263,13 @@ int MysqlDao::CloseAccount(int uid, const std::string& password,
 
 		//群创建和群主受让也锁这条账号行。
 		auto account =
+		    //从账号资料读取这次处理需要的数据。
 		    con->sql("SELECT name, pwd FROM user WHERE uid = ? AND deleted_at IS NULL FOR UPDATE")
 		        .bind(uid)
 		        .execute()
 		        .fetchOne();
 		if (account.isNull() || account[1].get<std::string>() != hash)
-			return ErrorCodes::PasswdInvalid;
+			return ErrorCodes::PasswdInvalid; //密码校验没有通过。
 
 		auto groups =
 		    con->sql(
@@ -271,29 +283,33 @@ int MysqlDao::CloseAccount(int uid, const std::string& password,
 			return ErrorCodes::OwnsActiveGroups;
 
 		const std::string tombstone = ClosedAccountName(uid);
+		//写回账号资料，只修改条件命中的记录。
 		con->sql("UPDATE user SET name=?, email=?, pwd='', nick='已注销用户', "
 		         "`desc`='', sex=0, icon='', deleted_at=UTC_TIMESTAMP() WHERE uid=?")
 		    .bind(tombstone)
 		    .bind(tombstone)
 		    .bind(uid)
 		    .execute();
+		//按条件从好友关系删除相关记录。
 		con->sql("DELETE FROM friend WHERE self_id=? OR friend_id=?").bind(uid).bind(uid).execute();
+		//按条件从申请表删除相关记录。
 		con->sql("DELETE FROM friend_apply WHERE from_uid=? OR to_uid=?")
 		    .bind(uid)
 		    .bind(uid)
 		    .execute();
+		//按条件从会话成员表删除相关记录。
 		con->sql(
 		       "DELETE cm FROM conversation_member cm JOIN conversation c ON c.thread_id=cm.thread_id "
 		       "WHERE cm.uid=? AND c.thread_type=2 AND c.state=0")
 		    .bind(uid)
 		    .execute();
 		if (!revoke(account[0].get<std::string>()))
-			return ErrorCodes::ServiceUnavailable;
+			return ErrorCodes::ServiceUnavailable; //依赖暂时不可用。
 		con->commit();
 		committed = true;
 		return ErrorCodes::Success;
 	} catch (const MysqlError& error) {
 		Log::Error() << "mysql error closing account: " << error.what();
-		return ErrorCodes::RPCFailed;
+		return ErrorCodes::RPCFailed; //依赖服务请求失败。
 	}
 }

@@ -1,5 +1,7 @@
 import QtQuick
 
+// 按钮颜色随用途和交互状态切换，文字排版保留键盘焦点和长文案的宽度约束。
+
 // 按钮四档：primary 主操作，secondary 填充次要，outline 描边次要，danger 不可逆操作。
 // 颜色跟随悬停/按下/忙碌，焦点态用主色描边而不是换色。
 Rectangle {
@@ -7,6 +9,7 @@ Rectangle {
     property string text: ""
     property string iconName: ""
     property string variant: "primary"
+    // 忙碌时仍保持当前按钮用途的样式，但停用重复提交。
     property bool busy: false
     signal clicked()
     implicitHeight: Theme.buttonHeight
@@ -33,8 +36,7 @@ Rectangle {
                                  : _danger ? Theme.danger
                                  : _outline ? Theme.textPrimary
                                  : variant === "secondary" ? Theme.textPrimary : Theme.primaryText
-    // 忙碌时按钮仍保持主色，但不再响应点击，避免重复提交
-    color: !enabled ? Theme.panelAlt
+    color: !enabled ? Theme.panelAlt // 忙碌时按钮仍保持主色，但不再响应点击，避免重复提交
                     : busy && variant === "primary" ? Theme.primaryHover
                     : area.pressed ? _bgPressed
                     : area.containsMouse ? _bgHover : _bg

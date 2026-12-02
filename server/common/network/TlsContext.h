@@ -29,25 +29,26 @@ public:
 
 	//定时比对证书文件，被替换后自动重载；interval_seconds 为 0 表示不检查
 	void StartWatch(net::io_context& ioc, unsigned interval_seconds);
-	void ReloadIfChanged();
+	void ReloadIfChanged(); //比较证书与私钥签名，变化时重建后再换入。
 	//剩余不足 15 天时每天提醒一次：免费 DV 证书只有 90 天，过期后客户端会直接连不上
 	void WarnIfExpiring();
 
-	std::string CertFile() const;
-	int ExpiresInDays() const;
+	std::string CertFile() const; //返回当前配置的证书路径，便于启动和到期日志注明来源。
+	int ExpiresInDays() const; //返回最近装载的证书剩余天数。
 
 private:
+	//保存证书和私钥路径，成功 Build 后才对连接提供快照。
 	TlsContext(std::string cert_file, std::string key_file);
 
 	bool Build(); //读文件重建 ssl::context，成功后原子替换
 	std::string Signature() const; //两个文件的 mtime 与大小，用来判断是否被替换
 
-	mutable std::shared_mutex _mutex;
-	std::shared_ptr<ssl::context> _context;
-	std::string _cert_file;
-	std::string _key_file;
+	mutable std::shared_mutex _mutex; //读写当前 TLS 上下文和证书状态。
+	std::shared_ptr<ssl::context> _context; //当前可交给新连接的 TLS 快照。
+	std::string _cert_file; //证书链文件，供首次加载及热重载读取。
+	std::string _key_file; //与证书配对的私钥文件。
 	std::string _signature; //当前生效文件的签名
 	std::string _failed_signature; //加载失败过的签名，避免每分钟重复刷同一条错误
-	int _expires_in_days = 0;
+	int _expires_in_days = 0; //最近装载的证书剩余天数。
 	int _warned_day = -1; //上次提示到期时算出的剩余天数
 };

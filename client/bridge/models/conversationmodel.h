@@ -49,13 +49,14 @@ public:
 
     explicit ConversationModel(QObject *parent = nullptr);
 
+    //返回列表中能显示的会话索引数。
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    //依据索引向 UserMgr 读取预览、头像和时间。
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     int activeCount() const;
 
-    //按 thread 找行号，找不到返回 -1
-    Q_INVOKABLE int indexOfThread(qint64 thread_id) const;
+    Q_INVOKABLE int indexOfThread(qint64 thread_id) const; //按 thread 找行号，找不到返回 -1
     Q_INVOKABLE QVariantMap get(int row) const;
 
 signals:
@@ -81,7 +82,7 @@ private:
     QString lastText(const std::shared_ptr<FriendInfo> &info) const;
     QString lastText(const std::shared_ptr<GroupInfo> &info) const;
 
-    QVector<Row> _rows;
+    QVector<Row> _rows; //按置顶和最近活动排序的会话引用。
 };
 
 #endif // CONVERSATIONMODEL_H

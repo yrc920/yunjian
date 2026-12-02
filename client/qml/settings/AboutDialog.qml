@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import YunJian
 
+// 信纸承载来信正文和署名。窗口较矮时正文可以单独滚动，关闭按钮始终可见。
+
 Popup {
     id: root
 

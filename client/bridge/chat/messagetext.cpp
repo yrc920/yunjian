@@ -18,6 +18,8 @@
 #include <QVariant>
 #include <QVariantMap>
 
+//正文里的表情只留下占位，覆盖层用排版结果绘制图片。文字行高仍由字体决定。
+
 namespace {
 
 //自定义对象类型与属性键：宽度用于占位，URL 供覆盖层取图
@@ -31,6 +33,7 @@ enum {
 //能差 3~4px，直接拿它固定行高会把文字压扁、表情也跟着偏
 qreal naturalLineHeight(const QFont &font)
 {
+    //用普通汉字的排版结果估算正文行高，避免受表情占位对象影响。
     QTextLayout layout(QStringLiteral("国"), font);
     layout.beginLayout();
     QTextLine line = layout.createLine();
@@ -61,7 +64,7 @@ public:
 
 EmojiObjectInterface *emojiInterface()
 {
-    static EmojiObjectInterface instance;
+    static EmojiObjectInterface instance; //所有文档共用一个表情对象绘制接口。
     return &instance;
 }
 
@@ -88,8 +91,7 @@ QVariantList MessageText::apply(QQuickTextDocument *document, const QString &tex
     doc->setDocumentMargin(0);
     doc->documentLayout()->registerHandler(EmojiObjectType, emojiInterface());
 
-    //token 长的优先匹配，避免短 token 抢掉长 token 的前缀
-    QHash<QString, QString> tokenUrl;
+    QHash<QString, QString> tokenUrl; //token 长的优先匹配，避免短 token 抢掉长 token 的前缀
     QStringList ordered;
     for (const QVariant &item : tokens) {
         const QVariantMap map = item.toMap();
@@ -100,6 +102,7 @@ QVariantList MessageText::apply(QQuickTextDocument *document, const QString &tex
         tokenUrl.insert(token, QStringLiteral("qrc:/res/emoji/%1.png").arg(file));
         ordered.append(token);
     }
+    //先把条目排成最终展示所需的顺序。
     std::sort(ordered.begin(), ordered.end(),
         [](const QString &a, const QString &b) { return a.size() > b.size(); });
 
@@ -113,7 +116,7 @@ QVariantList MessageText::apply(QQuickTextDocument *document, const QString &tex
     const auto flush = [&] {
         if (plain.isEmpty())
             return;
-        cursor.insertText(plain, textFormat);
+        cursor.insertText(plain, textFormat); //在当前编辑位置插入文字。
         plain.clear();
     };
 
@@ -138,7 +141,7 @@ QVariantList MessageText::apply(QQuickTextDocument *document, const QString &tex
         format.setProperty(EmojiUrlProperty, tokenUrl.value(matched));
         format.setProperty(EmojiSizeProperty, emojiSize);
         const int position = cursor.position();
-        cursor.insertText(QString(QChar::ObjectReplacementCharacter), format);
+        cursor.insertText(QString(QChar::ObjectReplacementCharacter), format); //在当前编辑位置插入文字。
         spots.append(QVariantMap{
             {QStringLiteral("pos"), position},
             {QStringLiteral("url"), tokenUrl.value(matched)},

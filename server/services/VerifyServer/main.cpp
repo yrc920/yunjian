@@ -11,6 +11,8 @@
 #include <string>
 #include <thread>
 
+//启动验证码 RPC 并初始化邮件 TLS，停机等待服务结束后释放邮件库资源。
+
 int main()
 {
 	Log::Init("VerifyServer"); //日志最先初始化，后面所有启动信息都走这里
@@ -28,6 +30,7 @@ int main()
 		builder.AddListeningPort(server_address, grpc::InsecureServerCredentials());
 		builder.RegisterService(&service);
 
+		//先完成端口绑定，检查成功后再等待 RPC 请求。
 		std::unique_ptr<grpc::Server> server(builder.BuildAndStart());
 		//端口占用等原因可能使BuildAndStart返回空指针，启动失败时直接退出，不能继续调用Wait或Shutdown
 		if (!server) {

@@ -11,6 +11,9 @@
 
 //表情在文档中占用宽度，图片由气泡覆盖层绘制。
 //占位高度固定为 1px，让消息行高由正文字体决定。
+
+//把一段消息正文写进 Qt 文档，并提供表情覆盖层需要的位置与行盒。聊天业务不用直接操作 QTextDocument。
+
 class MessageText : public QObject
 {
     Q_OBJECT

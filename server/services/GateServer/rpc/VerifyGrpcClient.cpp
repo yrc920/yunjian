@@ -9,12 +9,13 @@
 #include <string>
 #include <utility>
 
+//网关从固定容量的 Stub 池借一个客户端发验证码请求，用完后归还。
+
 VerifyGrpcClient::VerifyGrpcClient()
 {
-	//从配置管理器中获取Grpc服务器的主机地址和端口号
-	auto& gCfgMgr = ConfigMgr::Inst();
-	std::string host = gCfgMgr["VerifyServer"]["Host"];
-	std::string port = gCfgMgr["VerifyServer"]["Port"];
+	auto& gCfgMgr = ConfigMgr::Inst(); //从配置管理器中获取Grpc服务器的主机地址和端口号
+	std::string host = gCfgMgr["VerifyServer"]["Host"]; //读取服务地址。
+	std::string port = gCfgMgr["VerifyServer"]["Port"]; //读取服务端口。
 	pool_.reset(new RPConPool(5, host, port)); //初始化连接池对象
 }
 
@@ -28,8 +29,7 @@ GetVerifyRsp VerifyGrpcClient::GetVerifyCode(std::string email)
 	request.set_email(email); //设置请求对象的email字段为传入的email参数(在.proto文件中定义的)
 
 	auto stub = pool_->getConnection(); //从连接池中获取一个可用的VerifyService::Stub对象
-	//Grpc客户端发起RPC调用
-	Status status = stub->GetVerifyCode(&context, request, &reply);
+	Status status = stub->GetVerifyCode(&context, request, &reply); //Grpc客户端发起RPC调用
 	if (status.ok()) {
 		pool_->returnConnection(std::move(stub)); //将使用完的Stub对象归还给连接池
 		return reply;

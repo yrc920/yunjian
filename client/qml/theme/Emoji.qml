@@ -1,6 +1,8 @@
 pragma Singleton
 import QtQuick
 
+// 表情目录保存 token 和本机资源地址，输入区和气泡用同一份表情映射。
+
 // 内置表情目录：形象沿用应用图标里的小信封，只有一套本地资源，不发网络请求。
 // 消息里存的是 token 文本（如 [微笑]），气泡按 token 换成图片；对方版本没有
 // 这个资源时看到的是原文，不会乱码。
@@ -27,6 +29,6 @@ QtObject {
     ]
 
     function assetUrl(file) {
-        return "qrc:/res/emoji/" + file + ".png"
+        return "qrc:/res/emoji/" + file + ".png" // 将本地表情文件名解析为 Qt 可以加载的资源地址。
     }
 }

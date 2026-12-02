@@ -34,6 +34,7 @@ private:
 	void HandleAccept(std::shared_ptr<CSession>, const boost::system::error_code& error);
 	void StartAccept(); //开始接受连接
 	bool RegisterSelf(); //向状态服务登记本实例，失败时每个定时周期重试
+	//按当前在线连接分批续租，已被更高序号替换的连接会被清理。
 	void RenewLeases(const std::vector<std::shared_ptr<CSession>>& sessions, int conn_count,
 	    int session_count); //批量续租并处理被顶替的会话
 

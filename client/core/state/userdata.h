@@ -10,6 +10,9 @@
 #include <vector>
 
 //用户数据结构
+
+//登录资料、好友对象和申请回包各有用途。好友对象会保留本机备注、标签和消息容器。
+
 class SearchInfo
 {
 public:
@@ -56,6 +59,7 @@ struct ApplyInfo {
     {
     }
 
+    //替换申请条目使用的头像来源。
     void SetIcon(QString head) { _icon = head; }
 
     int _uid;
@@ -130,6 +134,7 @@ struct FriendInfo {
           _tags(auth_info->_tags),
           _chat_thread(std::make_shared<ChatThreadData>(auth_info->_thread_id))
     {
+        //好友关系建立时也要把回包附带的欢迎消息装进该会话。
         _chat_thread->_chat_msgs = auth_info->_welcome_msgs;
     }
 
@@ -139,6 +144,7 @@ struct FriendInfo {
           _tags(auth_rsp->_tags),
           _chat_thread(std::make_shared<ChatThreadData>(auth_rsp->_thread_id))
     {
+        //好友关系建立时也要把回包附带的欢迎消息装进该会话。
         _chat_thread->_chat_msgs = auth_rsp->_welcome_msgs;
     }
 
@@ -192,6 +198,7 @@ struct UserInfo {
         : _uid(friend_info->_uid), _name(friend_info->_name), _nick(friend_info->_nick),
           _icon(friend_info->_icon), _sex(friend_info->_sex), _last_msg("")
     {
+        //从好友对象构造快照时，带上已有的消息引用。
         _chat_msgs = friend_info->_chat_thread->_chat_msgs;
     }
 

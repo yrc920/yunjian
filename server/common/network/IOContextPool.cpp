@@ -4,6 +4,9 @@
 #include <memory>
 
 //hardware_concurrency 可能返回 0，至少保留一个事件循环，避免轮询取用时访问空数组
+
+//每个事件循环由一条线程执行。直接停止和处理完已投递回调后停止是两个入口。
+
 IOContextPool::IOContextPool(std::size_t size)
     : _ioContexts(size == 0 ? 1 : size), _works(size == 0 ? 1 : size), _nextIOContext(0)
 {

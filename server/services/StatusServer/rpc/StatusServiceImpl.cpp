@@ -17,12 +17,15 @@
 #include <string>
 #include <vector>
 
+//Status::OK 表示 RPC 正常返回。选路、续租和认证的业务结果写在回包的 error 字段。
+
 namespace {
 
 constexpr int KICK_REASON_SUPERSEDED = 1;
 
 std::string GenerateToken()
 {
+	//用随机生成的标识作为登录令牌，不复用连接编号。
 	boost::uuids::uuid uuid = boost::uuids::random_generator()();
 	return to_string(uuid);
 }
@@ -42,6 +45,7 @@ StatusServiceImpl::StatusServiceImpl()
 
 bool StatusServiceImpl::VerifyToken(int uid, const std::string& token)
 {
+	//读取用户令牌并与请求提供的值比对。
 	if (uid <= 0 || token.empty())
 		return false;
 	std::string stored;
@@ -149,6 +153,7 @@ Status StatusServiceImpl::AllocateSession(
 	return Status::OK;
 }
 
+//续租回包按连接分别给结果。单条租约被替换，不应中断整批处理。
 Status StatusServiceImpl::RenewSessions(
     ServerContext* context, const RenewSessionsReq* request, RenewSessionsRsp* reply)
 {
@@ -156,8 +161,7 @@ Status StatusServiceImpl::RenewSessions(
 		reply->set_error(ErrorCodes::Error_Json);
 		return Status::OK;
 	}
-	//心跳与续租合并：一次 RPC 既刷新实例存活，也刷新会话 TTL
-	bool draining = false;
+	bool draining = false; //心跳与续租合并：一次 RPC 既刷新实例存活，也刷新会话 TTL
 	if (!InstanceRegistry::Inst().Heartbeat(
 	        request->instance(), request->conn_count(), request->session_count(), draining)) {
 		reply->set_error(ErrorCodes::InstanceUnknown);
@@ -215,6 +219,7 @@ Status StatusServiceImpl::DisconnectRevokedSession(
 	if (RedisMgr::GetInstance()->Get(RevokedSessionKey(uid), revoked) &&
 	    SessionRegistry::Inst().Lookup(uid, lease) && lease.session_id == revoked &&
 	    InstanceRegistry::Inst().Get(lease.instance, instance)) {
+		//状态服务共享的实例注册入口。
 		ChatControlClient::Inst().KickAsync(
 		    instance.rpc_host, instance.rpc_port, uid, lease.epoch + 1, lease.session_id, reason);
 	}
@@ -273,6 +278,7 @@ Status StatusServiceImpl::BatchLookupRoute(
 	std::vector<int> uids(request->uids().begin(), request->uids().end());
 	std::map<int, SessionLease> found;
 	for (size_t offset = 0; offset < uids.size(); offset += kRouteLookupBatchSize) {
+		//按下面的边界取值，避免读到范围之外。
 		const size_t end = std::min(uids.size(), offset + kRouteLookupBatchSize);
 		std::vector<int> chunk(uids.begin() + offset, uids.begin() + end);
 		auto part = SessionRegistry::Inst().BatchLookup(chunk);

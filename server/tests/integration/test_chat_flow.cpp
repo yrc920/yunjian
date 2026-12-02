@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+//用两个账号覆盖消息发送、已读、撤回和历史分页。
+
 using namespace integration;
 
 namespace {
@@ -15,14 +17,14 @@ Json::Value SendText(ChatClient& user, int peer, Json::Int64 thread, const std::
     const std::string& key = RunId())
 {
 	Json::Value messages(Json::arrayValue);
-	messages.append(Object({{"msgid", key}, {"content", content}}));
+	messages.append(Object({{"msgid", key}, {"content", content}})); //追加到这批消息。
 	const auto reply = user.Request(ID_TEXT_CHAT_MSG_REQ, Object({
 	                                                          {"fromuid", user.Uid()},
 	                                                          {"touid", peer},
 	                                                          {"thread_id", thread},
 	                                                          {"text_array", messages},
 	                                                      }));
-	CHECK_EQ(reply["text_array"].size(), 1U);
+	CHECK_EQ(reply["text_array"].size(), 1U); //检查本地记录保留的消息条数。
 	const auto& sent = reply["text_array"][0];
 	CHECK_EQ(sent["msgid"].asString(), key);
 	CHECK(sent["message_id"].asInt64() > 0);
@@ -106,7 +108,7 @@ void ChatFlow()
 	const auto firstPage = ChatHistory(sender, thread, id);
 	CHECK(firstPage["load_more"].asBool());
 	const auto& firstItems = firstPage["text_array"];
-	CHECK(!firstItems.empty() && firstItems.size() < sent.size());
+	CHECK(!firstItems.empty() && firstItems.size() < sent.size()); //检查本地记录保留的消息条数。
 	const auto secondPage =
 	    ChatHistory(sender, thread, firstItems[firstItems.size() - 1]["message_id"].asInt64());
 	CHECK(!secondPage["load_more"].asBool());
@@ -127,5 +129,6 @@ void ChatFlow()
 
 int main()
 {
+	//注册并运行这个测试目标中的用例，由测试进程返回通过或失败。
 	return test::Run({{"private message, read receipt, recall and history", ChatFlow}});
 }

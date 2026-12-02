@@ -3,6 +3,8 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import YunJian
 
+// 群角色决定可用的管理入口，成员页和设置操作都使用同一份群资料。
+
 // 群资料：信头式布局，内容列限宽 680 并居中，左右各留 48px 起。
 // 群名、群公告、我在本群的昵称都能就地改；"编辑群资料"保留批量入口。
 // 所有右对齐元素贴内容列右缘，不再比左缘多缩进，避免文字贴着边框。
@@ -38,6 +40,7 @@ Item {
     readonly property int memberColumns: contentWidth >= 560 ? 6 : 4
 
     function memberExists(uid) {
+        // 按 UID 判断一个好友是否已在群中。
         for (let i = 0; i < members.length; ++i) {
             if (members[i].uid === uid)
                 return true
@@ -46,6 +49,7 @@ Item {
     }
 
     function inviteCandidates() {
+        // 排除已在成员列表中的好友，再给邀请面板提供候选。
         const list = []
         for (let i = 0; i < candidates.length; ++i) {
             if (!memberExists(candidates[i].uid))
@@ -56,15 +60,17 @@ Item {
 
     // 外部入口：例如从资料页顶部直接进入改名，不必先点一遍群名
     function editName() {
-        nameField.begin()
+        nameField.begin() // 进入群名编辑时收起其他正在编辑的字段。
     }
 
     function beginField(key) {
+        // 用指定字段的当前值启动独立编辑。
         if (controller)
             controller.clearGroupMessage()
     }
 
     function saveField(key, action, value) {
+        // 将编辑后的值交给群设置入口，实际生效由回包确认。
         if (!controller || !canManage)
             return
         savingField = key
@@ -98,13 +104,13 @@ Item {
             const field = root.savingField === "name" ? nameField
                         : root.savingField === "notice" ? noticeField : nickField
             if (ok)
-                field.finish()
+                field.finish() // 结束当前结果的读取。
             else
                 field.fail(message)
             root.savingField = ""
         }
         function onGroupIconFailed(message) {
-            root.iconError = message
+            root.iconError = message // 上传失败时在群头像附近显示原因。
         }
     }
 
@@ -155,7 +161,7 @@ Item {
                     name: String(root.info.name || "群聊")
                     editable: root.canManage
                     onEditRequested: {
-                        root.iconError = ""
+                        root.iconError = "" // 打开头像编辑器前清空上次的上传错误。
                         iconPicker.open()
                     }
                 }
@@ -176,6 +182,7 @@ Item {
                     busy: root.savingField === "name" && root.controller && root.controller.groupBusy
                     onEditStarted: root.beginField("name")
                     onCommitted: (value) => {
+                        // 提交回包到达后更新当前表单，保留失败时仍需编辑的内容。
                         if (String(value).trim().length === 0) {
                             nameField.fail("群名不能为空")
                             return
@@ -236,7 +243,7 @@ Item {
                         anchors.margins: -8
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            root.batchError = ""
+                            root.batchError = "" // 点击后打开对应的页面或浮层。
                             editProfile.openWith(root.info.name || "", root.notice)
                         }
                     }
@@ -409,6 +416,7 @@ Item {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
+                                // 可管理的普通成员先打开操作菜单，其他情况显示资料卡。
                                 if (root.canManage && !modelData.isSelf && modelData.role !== 2) {
                                     const point = mapToItem(root, 10, 10)
                                     const member = modelData
@@ -495,12 +503,13 @@ Item {
         confirmText: "移出"
         danger: true
         onConfirmed: {
+            // 确认后才把选定的目标交给业务入口，关闭弹层本身不会提交。
             if (root.pendingRemoveUid > 0 && root.controller)
                 root.controller.removeGroupMember(root.pendingRemoveUid)
             close()
         }
         onCancelled: {
-            root.pendingRemoveUid = 0
+            root.pendingRemoveUid = 0 // 关闭时清理本弹层持有的状态，并回到原交互位置。
             root.pendingRemoveName = ""
         }
     }
@@ -512,6 +521,7 @@ Item {
         confirmText: "退出群聊"
         danger: true
         onConfirmed: {
+            // 确认后才把选定的目标交给业务入口，关闭弹层本身不会提交。
             if (root.controller)
                 root.controller.leaveGroup()
             close()
@@ -536,6 +546,7 @@ Item {
         confirmText: "解散群聊"
         danger: true
         onConfirmed: {
+            // 确认后才把选定的目标交给业务入口，关闭弹层本身不会提交。
             if (root.controller)
                 root.controller.dismissGroup()
             close()
@@ -630,7 +641,7 @@ Item {
         property string draftNotice: ""
 
         onClosed: {
-            root.batchSaving = false
+            root.batchSaving = false // 关闭时清理本弹层持有的状态，并回到原交互位置。
             root.batchError = ""
         }
 
@@ -676,7 +687,7 @@ Item {
                     source: String(root.info.iconSource || "")
                     name: editProfile.draftName.length > 0 ? editProfile.draftName : "群聊"
                     onEditRequested: {
-                        root.iconError = ""
+                        root.iconError = "" // 打开头像编辑器前清空上次的上传错误。
                         iconPicker.open()
                     }
                 }
@@ -795,11 +806,12 @@ Item {
         property var selected: []
 
         function openWith(list) {
-            selected = []
+            selected = [] // 打开操作弹层时记录本轮目标，确认时使用该快照。
             open()
         }
 
         function toggle(uid) {
+            // 按现有状态决定这次操作是选中还是取消。
             const next = []
             let found = false
             for (let i = 0; i < selected.length; ++i) {
@@ -938,7 +950,7 @@ Item {
         title: "选择群头像"
         nameFilters: ["图片 (*.png *.jpg *.jpeg *.webp *.bmp)"]
         onAccepted: {
-            root.iconError = ""
+            root.iconError = "" // 确认当前输入后提交给对应操作，具体结果由调用方处理。
             controller.updateGroupIcon(selectedFile)
         }
     }

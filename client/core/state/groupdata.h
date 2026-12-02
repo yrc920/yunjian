@@ -8,6 +8,9 @@
 #include <utility>
 
 //群成员：账号资料来自服务端 user 表，群昵称只在这个群里生效
+
+//群资料和成员显示名共用同一份对象；聊天窗口的数据由群下的消息容器持有。
+
 struct GroupMember {
     GroupMember() = default;
     GroupMember(int uid, QString name, QString nick, QString icon, int sex, int role,
@@ -60,7 +63,7 @@ struct GroupInfo {
     bool IsAdmin() const { return _my_role >= static_cast<int>(GroupRole::Admin); }
     const GroupMember *Member(int uid) const
     {
-        const auto it = _member_map.constFind(uid);
+        const auto it = _member_map.constFind(uid); //准备it，下面的处理使用这个值。
         return it == _member_map.constEnd() ? nullptr : &it.value();
     }
 };

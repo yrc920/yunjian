@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+//消息窗从本地库取一段。记录的事实字段从库还原，资源是否可打开再按本机文件判断。
+
 namespace {
 //打开会话先取一页：够铺满一屏，又不会在切换会话时一次读太多
 constexpr int kWindowPageSize = 40;
@@ -98,12 +100,13 @@ bool ChatService::OpenWindow(qint64 threadId)
     std::vector<std::shared_ptr<TextChatData>> messages;
     messages.reserve(static_cast<size_t>(rows.size()));
     for (const auto &row : rows)
-        messages.push_back(MessageFromStored(row, mgr->GetUid()));
+        messages.push_back(MessageFromStored(row, mgr->GetUid())); //追加到这批消息。
     mgr->SetThreadWindow(threadId, std::move(messages));
     return hasOlder;
 }
 
 //搜索定位与手动翻页读取同一段按消息号排序的本地历史
+//定位搜索结果时同时取锚点前后的消息，继续滚动仍然走原时间线。
 bool ChatService::OpenWindowAt(qint64 threadId, qint64 messageId, bool &hasOlder, bool &hasNewer)
 {
     auto *mgr = UserMgr::GetInstance().get();
@@ -111,6 +114,7 @@ bool ChatService::OpenWindowAt(qint64 threadId, qint64 messageId, bool &hasOlder
         return false;
 
     auto *store = LocalStore::GetInstance().get();
+    //按锚点从本机取一页历史。
     const auto before = store->LoadPage(threadId, messageId + 1, kWindowPageSize, true, &hasOlder);
     if (before.isEmpty() || before.constLast().server_id != messageId)
         return false;
@@ -119,9 +123,9 @@ bool ChatService::OpenWindowAt(qint64 threadId, qint64 messageId, bool &hasOlder
     std::vector<std::shared_ptr<TextChatData>> messages;
     messages.reserve(static_cast<size_t>(before.size() + after.size()));
     for (const auto &row : before)
-        messages.push_back(MessageFromStored(row, mgr->GetUid()));
+        messages.push_back(MessageFromStored(row, mgr->GetUid())); //追加到这批消息。
     for (const auto &row : after)
-        messages.push_back(MessageFromStored(row, mgr->GetUid()));
+        messages.push_back(MessageFromStored(row, mgr->GetUid())); //追加到这批消息。
     mgr->SetThreadWindow(threadId, std::move(messages), hasNewer);
     return true;
 }
@@ -140,11 +144,12 @@ bool ChatService::LoadWindowPage(qint64 threadId, bool older)
 
     bool hasMore = false;
     const auto rows =
+        //按锚点从本机取一页历史。
         LocalStore::GetInstance()->LoadPage(threadId, anchor, kWindowPageSize, older, &hasMore);
     std::vector<std::shared_ptr<TextChatData>> messages;
     messages.reserve(static_cast<size_t>(rows.size()));
     for (const auto &row : rows)
-        messages.push_back(MessageFromStored(row, mgr->GetUid()));
+        messages.push_back(MessageFromStored(row, mgr->GetUid())); //追加到这批消息。
     if (older)
         mgr->PrependChatMsgs(threadId, messages);
     else

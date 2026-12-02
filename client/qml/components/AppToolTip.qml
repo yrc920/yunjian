@@ -1,6 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 
+// 工具说明延时出现并自动消失。锚点移动时重算位置，避免提示卡出窗口。
+
 // 全应用唯一的悬停提示：停留 450ms 出现，3s 自动收起，离开/切页/窗口失焦立即收起。
 // 气泡内按可用宽度换行，靠 Popup 的内边距留白。
 Popup {
@@ -25,7 +27,7 @@ Popup {
     function dismiss() {
         showTimer.stop()
         hideTimer.stop()
-        visible = false
+        visible = false // 暂时隐藏这块内容。
     }
 
     function reposition() {
@@ -61,7 +63,7 @@ Popup {
                 return
             if (!root.parent || !root.parent.visible || !root.parent.enabled)
                 return
-            root.visible = true
+            root.visible = true // 使这块内容参与布局与交互。
             hideTimer.restart()
         }
     }
@@ -76,6 +78,7 @@ Popup {
         repeat: true
         running: root.visible
         onTriggered: {
+            // 浮层过了延时也要再核对宿主状态，页面已经隐藏时不弹提示。
             if (!root.parent || !root.parent.visible || !root.parent.enabled)
                 root.dismiss()
         }

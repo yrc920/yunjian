@@ -1,5 +1,7 @@
 import QtQuick
 
+// 为头像补充可编辑入口，实际选图和保存由编辑器接手。
+
 // 本人、好友、群聊共用的头像入口：右下角相机角标常驻，上传进度画在外圈。
 // 编辑中的遮罩不盖住头像本身，避免"为了换头像先看不见自己"。
 Item {
@@ -43,6 +45,7 @@ Item {
         z: 3
         visible: root.uploading
         onPaint: {
+            // 根据当前尺寸和主题令牌重画这块 Canvas。
             const c = getContext("2d")
             c.reset()
             const w = width

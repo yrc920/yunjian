@@ -1,4 +1,7 @@
 #!/bin/bash
+
+# 只在指定允许自动拉取时更新已有工作树，启动时也可以使用挂载的本地代码。
+
 # 准备源码：/workspace 为空则从 YUNJIAN_REPO 克隆，已有仓库则拉取 YUNJIAN_BRANCH 的最新代码
 set -euo pipefail
 

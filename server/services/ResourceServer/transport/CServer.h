@@ -27,8 +27,8 @@ private:
 	void HandleAccept(std::shared_ptr<CSession> session, const boost::system::error_code& error);
 	void StartAccept(); //从IOContextPool取执行器挂下一个accept
 
-	short _port;
-	tcp::acceptor _acceptor;
+	short _port; //资源服务监听端口。
+	tcp::acceptor _acceptor; //负责接收新连接，建立后的收发归 CSession。
 	std::map<std::string, std::shared_ptr<CSession>> _sessions; //会话ID -> 会话
 	std::mutex _mutex; //读写会话表都从这里过
 	std::atomic<bool> _stopped{false}; //停服后不再挂新的accept

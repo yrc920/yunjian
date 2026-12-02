@@ -1,6 +1,8 @@
 import QtQuick
 import YunJian
 
+// 这一行只提供设置区域的导航动作，选中态由设置面板统一传入。
+
 // 设置栏的一行：40 前置块 + 标题/说明 + 右箭头。
 // 选中铺纸卡 + 左侧 2px 墨线，悬停叠一层 selected；不画焦点边框。
 Rectangle {
@@ -8,6 +10,7 @@ Rectangle {
 
     property bool selected: false
     // 前置块二选一：头像或图标块
+    // 本人资料用头像作为入口，其他设置行用图标。
     property bool showAvatar: false
     property string avatarSource: ""
     property string avatarName: ""
@@ -19,8 +22,7 @@ Rectangle {
 
     width: parent ? parent.width : 0
     height: 72
-    // 根是 Rectangle：不显式透明，未选中的行会露出整条白底
-    color: "transparent"
+    color: "transparent" // 根是 Rectangle：不显式透明，未选中的行会露出整条白底
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
     Accessible.name: root.title
@@ -77,8 +79,7 @@ Rectangle {
         width: 40
         height: 40
         radius: 10
-        // 比索引底色深一档，未选中的行上也能看见
-        color: Theme.selected
+        color: Theme.selected // 比索引底色深一档，未选中的行上也能看见
 
         AppIcon {
             anchors.centerIn: parent
@@ -128,7 +129,6 @@ Rectangle {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        // 鼠标点击不把焦点留在行上；键盘 Tab 才显示焦点态
-        onClicked: root.clicked()
+        onClicked: root.clicked() // 鼠标点击不把焦点留在行上；键盘 Tab 才显示焦点态
     }
 }

@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 
-// 多行输入：与 AppInput 共用边框、圆角与焦点色，用于群公告这类需要换行的文本。
-// 不做输入拦截，超限时描边变红并由调用方决定是否允许保存。
+// 用于群公告这类可以换行的字段。焦点样式与 AppInput 一致，文字在输入区内滚动。
+// 超限时显示提示，是否允许保存由调用页判断。
 Rectangle {
     id: root
     property alias text: area.text

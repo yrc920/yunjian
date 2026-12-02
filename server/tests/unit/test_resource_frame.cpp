@@ -12,6 +12,8 @@
 #include <initializer_list>
 #include <string>
 
+//用纯内存数据验证资源帧体、文件名称和错误边界。
+
 namespace {
 
 using namespace resource_frame;
@@ -39,6 +41,7 @@ std::string Frame(std::uint32_t header_len, const std::string& rest)
 //模拟客户端解析服务端回包时读取头长
 std::uint32_t ReadHeaderLen(const std::string& frame)
 {
+	//按网络字节序从测试帧头恢复 JSON 头长度。
 	const auto* bytes = reinterpret_cast<const unsigned char*>(frame.data());
 	return (static_cast<std::uint32_t>(bytes[0]) << 24) |
 	       (static_cast<std::uint32_t>(bytes[1]) << 16) |
@@ -61,13 +64,13 @@ static void roundTripsBinaryPayload()
 	//含 NUL 与高位字节：分片是原始字节，任何一次按字符串处理都会截断
 	const std::string payload = Bytes({0x00, 0x01, 0xFF, 0xFE}) + " binary " + Bytes({0x7F});
 	const auto frame = BuildFrame(Header("a.bin", 3, true), payload.data(), payload.size());
-	CHECK(frame.size() > payload.size());
+	CHECK(frame.size() > payload.size()); //检查本地记录保留的消息条数。
 
 	Json::Value header;
 	const char* got_payload = nullptr;
 	std::size_t got_len = 0;
 	CHECK(SplitFrame(frame, header, got_payload, got_len));
-	CHECK_EQ(got_len, payload.size());
+	CHECK_EQ(got_len, payload.size()); //检查本地记录保留的消息条数。
 	CHECK(std::string(got_payload, got_len) == payload);
 
 	//头部字段原样回来：JSON 只做序列化，不做类型转换
@@ -80,6 +83,7 @@ static void roundTripsBinaryPayload()
 
 static void acceptsEmptyPayload()
 {
+	//准备协议帧，下面的处理使用这个值。
 	const auto frame = BuildFrame(Header("empty.bin", 1, true), nullptr, 0);
 	Json::Value header;
 	const char* payload = nullptr;
@@ -104,6 +108,7 @@ static void countsJsonBytes()
 
 static void rejectsShortBody()
 {
+	//给解析函数一个不足以容纳 JSON 头长度的包体，验证短包会被拒绝。
 	Json::Value header;
 	const char* payload = nullptr;
 	std::size_t payload_len = 0;
@@ -140,7 +145,7 @@ static void rejectsIncompleteHeader()
 
 	//header_len == body.size() - 4 时载荷为空，是合法边界
 	const auto exact = Frame(9, R"({"seq":1})");
-	CHECK_EQ(exact.size(), static_cast<std::size_t>(13));
+	CHECK_EQ(exact.size(), static_cast<std::size_t>(13)); //检查本地记录保留的消息条数。
 	CHECK(SplitFrame(exact, header, payload, payload_len));
 	CHECK_EQ(payload_len, static_cast<std::size_t>(0));
 
@@ -192,30 +197,27 @@ static void validatesMd5()
 
 static void rejectsUnsafeNames()
 {
-	//正常资源名
-	CHECK(IsSafeName("a.png"));
+	CHECK(IsSafeName("a.png")); //正常资源名
 	CHECK(IsSafeName("报告.pdf"));
 	CHECK(IsSafeName("a.tar.gz"));
 	CHECK(IsSafeName(std::string(MAX_NAME_LEN, 'a')));
 
-	//目录穿越与绝对路径
-	CHECK(!IsSafeName("../etc/passwd"));
+	CHECK(!IsSafeName("../etc/passwd")); //目录穿越与绝对路径
 	CHECK(!IsSafeName(".."));
 	CHECK(!IsSafeName("."));
 	CHECK(!IsSafeName("/etc/passwd"));
 	CHECK(!IsSafeName("a/b.png"));
 	CHECK(!IsSafeName("a\\b.png"));
 
-	//以点开头的隐藏文件与空名
-	CHECK(!IsSafeName(".hidden"));
+	CHECK(!IsSafeName(".hidden")); //以点开头的隐藏文件与空名
 	CHECK(!IsSafeName(""));
 
-	//超长：128 字节是上限，多一个字节就拒绝
-	CHECK(!IsSafeName(std::string(MAX_NAME_LEN + 1, 'a')));
+	CHECK(!IsSafeName(std::string(MAX_NAME_LEN + 1, 'a'))); //超长：128 字节是上限，多一个字节就拒绝
 }
 
 int main()
 {
+	//注册并运行这个测试目标中的用例，由测试进程返回通过或失败。
 	return test::Run({
 	    {"roundTripsBinaryPayload", roundTripsBinaryPayload},
 	    {"acceptsEmptyPayload", acceptsEmptyPayload},

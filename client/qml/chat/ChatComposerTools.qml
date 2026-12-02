@@ -1,8 +1,11 @@
 import QtQuick
 import YunJian
 
+// 输入区工具只抛出动作，文件和表情真正插入的位置由编辑器的光标决定。
+
 Item {
     id: root
+    // 发送资格由编辑器按文字、表情和附件一起判断。
     property bool canSend: false
     signal emojiRequested()
     signal imageRequested()

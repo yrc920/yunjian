@@ -27,17 +27,18 @@ public:
 	void Stop(); //处理完队列中剩余任务后回收线程
 
 private:
+	//按并发数和排队上限启动密码工作线程。
 	PasswordPool(std::size_t threads, std::size_t queue_limit);
 	~PasswordPool();
 	PasswordPool(const PasswordPool&) = delete;
 	PasswordPool& operator=(const PasswordPool&) = delete;
 
-	void Loop();
+	void Loop(); //从等待队列取任务，释放队列锁再计算密码。
 
-	std::size_t _queue_limit;
-	std::deque<std::function<void()>> _tasks;
-	std::mutex _mutex;
-	std::condition_variable _cv;
-	std::vector<std::thread> _threads;
-	bool _stop{false};
+	std::size_t _queue_limit; //最多可等待的任务数，超出由网关提示稍后重试。
+	std::deque<std::function<void()>> _tasks; //等待执行的密码校验与哈希任务。
+	std::mutex _mutex; //保护任务队列和停机标志。
+	std::condition_variable _cv; //任务提交或停机时唤醒工作线程。
+	std::vector<std::thread> _threads; //限制高内存开销的哈希任务并发数。
+	bool _stop{false}; //停止接收任务，通知工作线程退出。
 };

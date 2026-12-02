@@ -15,6 +15,8 @@
 #include <QString>
 #include <QVariant>
 
+//应用外壳只处理登录、聊天和中断提示。聊天内部的页面切换由工作区负责。
+
 namespace {
 
 ShellBridge *g_shell = nullptr;
@@ -64,6 +66,7 @@ ShellBridge::ShellBridge(QObject *parent) : QObject(parent)
         });
     //Dock/任务栏角标跟着未读总数走；免打扰会话已经在 UnreadBadgeTotal 里跳过
     auto *userMgr = UserMgr::GetInstance().get();
+    //刷新会话行和左栏的未读角标。
     connect(userMgr, &UserMgr::UnreadChanged, this, [this, userMgr] {
         if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
             app->setBadgeNumber(userMgr->UnreadBadgeTotal());
@@ -108,13 +111,14 @@ ShellBridge::ShellBridge(QObject *parent) : QObject(parent)
 
 ShellBridge::~ShellBridge()
 {
+    //只清除指向自身的全局访问入口。
     if (g_shell == this)
         g_shell = nullptr;
 }
 
 ShellBridge *ShellBridge::instance()
 {
-    return g_shell;
+    return g_shell; //取当前有效的应用外壳，退出过程中可能没有对象。
 }
 
 int ShellBridge::unreadTotal() const
@@ -164,11 +168,10 @@ void ShellBridge::showOfflineNotice(const QString &message)
 //先切页再关连接，避免 closeSession 触发的断线信号被当成异常提示
 void ShellBridge::logout()
 {
-    _notice.clear();
+    _notice.clear(); //清空窗口中断提示。
     emit noticeChanged();
     setReconnecting(false);
-    //用户主动退出：连同自动登录凭据一起清掉，下次回到登录页
-    AutoLoginStore::Clear();
+    AutoLoginStore::Clear(); //用户主动退出：连同自动登录凭据一起清掉，下次回到登录页
     go(kLogin);
     //明确退出要通知服务端吊销令牌；closeSession 只负责最终断开
     SessionService::GetInstance()->logout();
@@ -178,7 +181,7 @@ void ShellBridge::logout()
 //关提示、回登录页、结束会话
 void ShellBridge::dismissNotice()
 {
-    _notice.clear();
+    _notice.clear(); //清空窗口中断提示。
     emit noticeChanged();
     setReconnecting(false);
 
@@ -195,7 +198,7 @@ void ShellBridge::finishAccountClosure(int uid)
 
     const QString accountDir = UserMgr::AccountRootPath();
     AutoLoginStore::Clear();
-    _notice.clear();
+    _notice.clear(); //清空窗口中断提示。
     emit noticeChanged();
     emit accountClosed();
     go(kLogin);

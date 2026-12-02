@@ -15,6 +15,8 @@
 #include <QStringList>
 #include <QTimer>
 
+//改本人资料与改好友备注使用不同的在途状态。备注只改变当前账号看到的联系人信息。
+
 namespace {
 //与服务端 ChatServer 的 ErrorCodes 对应，这里只区分对用户有意义的两种
 constexpr int kErrorInvalid = ErrorCodes::Error_Json; //请求字段不合法，通常是长度超限
@@ -27,7 +29,7 @@ QStringList toTagList(const QJsonArray &array)
     for (const auto &value : array) {
         const QString tag = value.toString();
         if (!tag.isEmpty() && !tags.contains(tag))
-            tags.append(tag);
+            tags.append(tag); //追加到联系人标签。
     }
     return tags;
 }
@@ -35,15 +37,14 @@ QStringList toTagList(const QJsonArray &array)
 
 ProfileService::ProfileService()
 {
-    //回包丢失时也要释放按钮，否则界面会一直停在保存中
-    _profileTimer.setSingleShot(true);
+    _profileTimer.setSingleShot(true); //回包丢失时也要释放按钮，否则界面会一直停在保存中
     _profileTimer.setInterval(8000);
     connect(&_profileTimer, &QTimer::timeout, this, [this] {
         if (_updating)
             finishProfile(false, QStringLiteral("保存超时，请检查网络后重试"));
     });
 
-    _remarkTimer.setSingleShot(true);
+    _remarkTimer.setSingleShot(true); //这个定时器只触发一次。
     _remarkTimer.setInterval(8000);
     connect(&_remarkTimer, &QTimer::timeout, this, [this] {
         if (_remarking)
@@ -142,7 +143,7 @@ ProfileService::~ProfileService()
 
 void ProfileService::finishProfile(bool ok, const QString &message)
 {
-    _updating = false;
+    _updating = false; //任何完成路径都结束保存等待，再向资料编辑页报告结果。
     _profileTimer.stop();
     emit profileUpdated(ok, message);
 }
@@ -169,7 +170,7 @@ bool ProfileService::updateProfile(const QString &nick, int sex, const QString &
 
     _updating = true;
     _profileTimer.start();
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_UPDATE_PROFILE_REQ, QJsonDocument(body).toJson(QJsonDocument::Compact));
     return true;
 }
@@ -193,7 +194,7 @@ bool ProfileService::updateFriendRelation(int uid, const QString &remark, const 
     _pendingRemark = remark;
     _pendingTags = tags;
     _remarkTimer.start();
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_UPDATE_FRIEND_REMARK_REQ, QJsonDocument(body).toJson(QJsonDocument::Compact));
     return true;
 }
@@ -205,6 +206,6 @@ void ProfileService::requestProfile(int uid)
         return;
     QJsonObject body;
     body["touid"] = uid;
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_GET_PROFILE_REQ, QJsonDocument(body).toJson(QJsonDocument::Compact));
 }

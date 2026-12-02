@@ -1,4 +1,7 @@
 #!/bin/bash
+
+# 首次启动时准备 MySQL 数据目录，建库和更新结构前先等待数据库可连接。
+
 set -euo pipefail
 
 MYSQL_DATA=/var/lib/mysql

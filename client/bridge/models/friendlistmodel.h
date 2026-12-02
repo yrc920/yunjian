@@ -39,7 +39,9 @@ public:
 
     explicit FriendListModel(QObject *parent = nullptr);
 
+    //返回当前标签筛选后应显示的好友数。
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    //从行映射到 UID，再取好友对象的指定角色。
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
@@ -54,13 +56,12 @@ signals:
     void countChanged();
 
 private:
-    //按当前标签筛选取出行视图，不改动 UserMgr 的原始顺序
-    QVector<int> computeView() const;
+    QVector<int> computeView() const; //按当前标签筛选取出行视图，不改动 UserMgr 的原始顺序
     //按当前行视图取第 row 行对应的好友，行号越界返回空
     std::shared_ptr<FriendInfo> friendAtRow(int row) const;
 
-    QVector<int> _viewUids;
-    QString _tagFilter;
+    QVector<int> _viewUids; //当前筛选结果的 UID 顺序。资料仍由 UserMgr 持有。
+    QString _tagFilter; //当前筛选的标签。空串显示所有好友。
 };
 
 #endif // FRIENDLISTMODEL_H

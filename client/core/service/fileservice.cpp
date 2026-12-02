@@ -17,6 +17,8 @@
 #include <QUrl>
 #include <QUuid>
 
+//资源服务连接与聊天账号都就绪后才能同步头像。聊天附件的结果交还给 ChatService。
+
 namespace {
 //头像只接受 4MB 以内的 PNG：服务器单文件上限是 4GB，但头像没有必要放开这么大；
 //先校验 PNG 签名，避免把任意文件当成图片交给 Image 和 ResourceServer。
@@ -24,7 +26,7 @@ constexpr qint64 MaxAvatarBytes = 4 * 1024 * 1024;
 
 bool isPng(const QString &path)
 {
-    QFile file(path);
+    QFile file(path); //先打开文件读图片头，不能只凭扩展名判断下载是否写完。
     if (!file.open(QIODevice::ReadOnly))
         return false;
     const QByteArray head = file.read(8);
@@ -35,6 +37,7 @@ bool isPng(const QString &path)
 //只有服务端下发的资源文件名才需要下载；默认头像、本地/内嵌/网络地址都能直接加载
 bool isRemoteResource(const QString &iconName)
 {
+    //资源地址是本机路径、应用资源或内联数据时，不需要请求文件服务器。
     return !iconName.isEmpty() && !iconName.startsWith(QLatin1Char(':')) &&
            !iconName.startsWith(QStringLiteral("file:")) &&
            !iconName.startsWith(QStringLiteral("data:")) &&
@@ -93,7 +96,7 @@ void FileService::ConnectToResource(const ServerInfo &info)
     _uploadMd5.clear(); //资源名只在当前账号内有效
     _uploadName.clear();
     _trans_size = 0; //进度归零，等新账号登录后重新开始
-    _total_size = 0;
+    _total_size = 0; //重置资源总字节数。
     AbortDownloads(); //上一个账号的在途下载不能带到新连接
     AbortResourceUploads(); //旧账号的聊天资源上传没有后续回包，直接结束
     _message.clear(); //个人资料页的旧提示不保留
@@ -152,8 +155,7 @@ void FileService::TryStartResourceSync()
         CacheContactIcon(apply_info->_uid, apply_info->_icon);
     }
 
-    //群头像：列表里已经有资源名与上传者，登录后按需下载
-    const int group_count = mgr->GroupCount();
+    const int group_count = mgr->GroupCount(); //群头像：列表里已经有资源名与上传者，登录后按需下载
     for (int i = 0; i < group_count; ++i) {
         auto group = mgr->GroupAt(i);
         if (group && !group->_icon.isEmpty())
@@ -163,6 +165,7 @@ void FileService::TryStartResourceSync()
 
 void FileService::RefreshFriendIcons()
 {
+    //聊天身份和资源通道都已就绪，才补查联系人缺失头像。
     if (!_connected || !_sessionReady)
         return;
     auto mgr = UserMgr::GetInstance();
@@ -178,6 +181,7 @@ void FileService::RefreshFriendIcons()
 //直接按新文件名查缓存或下载，下载完成后 SetContactIcon 会把界面换成新图
 void FileService::RefreshContactIcon(int uid, const QString &iconName)
 {
+    //校验用户和头像名称后，按当前账号的缓存规则刷新单个人。
     if (uid <= 0 || iconName.isEmpty())
         return;
     CacheContactIcon(uid, iconName);
@@ -295,6 +299,7 @@ void FileService::AbortDownloads()
 //这里逐条把消息标成失败，避免气泡一直显示上传中的转圈
 void FileService::AbortResourceUploads()
 {
+    //取走正在进行的聊天资源任务，逐项通知消息层停止等待。
     const auto uploads = UserMgr::GetInstance()->TakeResourceUploads();
     for (const auto &info : uploads) {
         if (info)
@@ -356,7 +361,7 @@ void FileService::UploadAvatar(const QString &path)
     info->_name = name;
     info->_path = path; //FileTcpMgr 按偏移重新打开这个文件
     info->_total_size = file_info.size();
-    info->_uid = UserMgr::GetInstance()->GetUid();
+    info->_uid = UserMgr::GetInstance()->GetUid(); //取出本次处理用的用户 UID。
     info->_req_id = ID_UPLOAD_HEAD_ICON_REQ; //头像走 6007
     UserMgr::GetInstance()->AddUploadFile(info);
 
@@ -399,7 +404,7 @@ bool FileService::UploadChatResource(const QString &name, const QString &path, c
     info->_name = name;
     info->_path = path;
     info->_total_size = file_info.size();
-    info->_uid = UserMgr::GetInstance()->GetUid();
+    info->_uid = UserMgr::GetInstance()->GetUid(); //取出本次处理用的用户 UID。
     info->_req_id = ID_UPLOAD_FILE_REQ; //通用资源，不是头像
     info->_chat_msg_id = messageId;
     info->_touid = touid;
@@ -442,6 +447,7 @@ void FileService::SetUploadPaused(bool paused)
 
 void FileService::ToggleUploadPaused()
 {
+    //用当前的暂停标志切换头像上传状态，恢复位置由资源线程同步。
     SetUploadPaused(!_paused);
 }
 
@@ -461,7 +467,7 @@ bool FileService::ResumeResourceUpload(const QString &uniqueId)
     auto info = UserMgr::GetInstance()->GetUploadFileByMessage(uniqueId);
     if (!info || info->_req_id != ID_UPLOAD_FILE_REQ)
         return false;
-    info->_paused.store(false);
+    info->_paused.store(false); //将这个跨线程标志提交给其他执行路径观察。
 
     QJsonObject frame;
     frame["uid"] = UserMgr::GetInstance()->GetUid();
@@ -485,7 +491,7 @@ bool FileService::ResumeDownload(const QString &name)
     auto info = UserMgr::GetInstance()->GetDownloadFile(name);
     if (!info)
         return false;
-    info->_paused.store(false);
+    info->_paused.store(false); //将这个跨线程标志提交给其他执行路径观察。
     FileTcpMgr::GetInstance()->ResumeDownload(name);
     return true;
 }

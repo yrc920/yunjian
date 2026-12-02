@@ -2,6 +2,8 @@ pragma Singleton
 import QtQuick
 import QtCore
 
+// 界面从这里取层级色、尺寸与字号，双主题共用同一套语义名称。
+
 // 纸、墨、印：纸是暖白信纸，墨是钢笔墨水，火漆红只做印记。
 // 三层表面（桌面 / 信纸 / 面板）靠 1px 发丝线分层，不靠阴影；火漆面积不超过 5%。
 // 本机同时保存外观模式和手动选择的深浅色。
@@ -26,11 +28,12 @@ QtObject {
     // 手动切换：按当前实际外观翻到另一侧，并退出跟随系统。
     // 必须先取反再退出跟随：顺序反了会读到 manualDark 的旧值，系统深色时点了没反应
     function toggleMode() {
-        manualDark = !dark
+        manualDark = !dark // 先根据当前显示主题取反，再转入手动外观。
         followSystem = false
     }
 
     function setMode(value) {
+        // 按指定值选择跟随系统或手动主题，并更新持久化偏好。
         if (value === "system") {
             followSystem = true
             return

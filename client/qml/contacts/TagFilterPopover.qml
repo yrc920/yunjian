@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import YunJian
 
+// 选择一个标签就立即应用过滤。列表较长时在浮窗正文内滚动。
+
 // 标签筛选浮层：标签条放不下时从「更多」展开，避免把一行挤成横向滚动。
 // 选中即生效并关闭；点浮层空白或按 Esc 收起。
 PopoverFrame {
@@ -63,6 +65,7 @@ PopoverFrame {
                     height: root.rowHeight
                     radius: Theme.controlRadius
                     color: rowArea.containsMouse ? Theme.selected : "transparent"
+                    // 对勾反映联系人列表当前使用的标签条件。
                     readonly property bool chosen: root.controller.tagFilter === modelData.tag
 
                     Text {

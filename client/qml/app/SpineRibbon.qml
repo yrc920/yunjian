@@ -1,11 +1,14 @@
 import QtQuick
 
+// 侧栏顶部的书签只绘制装饰，不占用导航焦点。
+
 // 书脊顶端的书签：从窗口上沿垂下的一小段布带，底端留一个缺口。
 // 只负责占位与气质，不带文字、不做导航，避免被读成应用 logo。
 Canvas {
     id: root
 
     property color color: Theme.spineMuted
+    // 书签宽度单独配置，不受侧栏按钮宽度变化影响。
     property real bandWidth: 16
     property real bandHeight: 38
 
@@ -37,8 +40,7 @@ Canvas {
         c.lineWidth = 1.1
         c.stroke()
 
-        // 布带中间的压线，让它在纯色书脊上不是一块色块
-        c.beginPath()
+        c.beginPath() // 布带中间的压线，让它在纯色书脊上不是一块色块
         c.moveTo(w / 2, 3)
         c.lineTo(w / 2, h - notch - 3)
         c.strokeStyle = Qt.rgba(root.color.r, root.color.g, root.color.b, 0.2)

@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import YunJian
 
+// 合并转发的内容是固定快照，在这里查看不会改变原会话的消息窗口和游标。
+
 Popup {
     id: recordPopup
     property var record: null
@@ -13,7 +15,7 @@ Popup {
     width: Math.min(460, parent ? parent.width - 48 : 460)
     height: Math.min(540, 132 + recordColumn.height)
     padding: 0
-    visible: recordPopup.record !== null
+    visible: recordPopup.record !== null // 只有已解析的快照才打开查看窗，关闭后原会话的位置不变。
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     Overlay.modal: Rectangle { color: Theme.overlay }
     background: Rectangle {

@@ -13,6 +13,8 @@
 #include <system_error>
 #include <vector>
 
+//用测试文件覆盖资源上传确认、下载、续传以及权限变化。
+
 using namespace integration;
 
 namespace {
@@ -44,6 +46,7 @@ public:
 
 	void Track(int uid)
 	{
+		//记录测试将创建的文件，收尾时按这些路径清理。
 		if (const char* root = std::getenv("YUNJIAN_TEST_STORAGE"); root && *root)
 			paths.push_back(std::filesystem::path(root) / std::to_string(uid) / name);
 	}
@@ -52,10 +55,10 @@ public:
 	{
 		for (const auto& file : paths) {
 			std::error_code error;
-			std::filesystem::remove(file, error);
+			std::filesystem::remove(file, error); //释放不再需要的本机文件。
 			auto partial = file;
 			partial += kUploadPartSuffix;
-			std::filesystem::remove(partial, error);
+			std::filesystem::remove(partial, error); //释放不再需要的本机文件。
 		}
 	}
 
@@ -74,6 +77,7 @@ void CheckDownload(ResourceClient& client, int owner, const std::string& name,
 		const auto chunk = expected.substr(offset, chunkSize);
 		CHECK(reply.payload == chunk);
 		CHECK_EQ(reply.header["seq"].asInt(), sequence);
+		//检查本地记录保留的消息条数。
 		CHECK_EQ(reply.header["is_last"].asBool(), offset + chunk.size() == expected.size());
 	}
 }
@@ -102,8 +106,8 @@ void ResourceFlow()
 	const auto firstId = firstMessage["message_id"].asInt64();
 	const auto secondId = secondMessage["message_id"].asInt64();
 	CHECK(firstId > 0 && secondId > 0);
-	const auto thread = firstMessage["thread_id"].asInt64();
-	const auto pending = ChatHistory(reader, thread, firstId - 1)["text_array"];
+	const auto thread = firstMessage["thread_id"].asInt64(); //读取会话编号。
+	const auto pending = ChatHistory(reader, thread, firstId - 1)["text_array"]; //读取在途状态。
 	CHECK(!pending.empty());
 	CHECK_EQ(pending[0]["message_id"].asInt64(), firstId);
 	CHECK(pending[0]["resource_ready"].isBool());
@@ -145,14 +149,13 @@ void ResourceFlow()
 		    payload.substr(chunkSize, chunkSize));
 	}
 
-	//新连接先读取服务端已落盘位置，再继续原文件。
-	ResourceClient left(first);
+	ResourceClient left(first); //新连接先读取服务端已落盘位置，再继续原文件。
 	ResourceClient right(second);
 	auto resume = [&](ResourceClient& client, const Json::Value& message, std::size_t offset) {
 		const auto state =
 		    client.Request(ID_SYNC_FILE_REQ, Object({{"md5", message.get("md5", key)}}));
-		CHECK_EQ(state.header["name"].asString(), name);
-		CHECK_EQ(state.header["trans_size"].asUInt64(), offset);
+		CHECK_EQ(state.header["name"].asString(), name); //确认返回的是这次操作对应的业务结果。
+		CHECK_EQ(state.header["trans_size"].asUInt64(), offset); //确认返回的是这次操作对应的业务结果。
 		for (; offset < bytes.size(); offset += chunkSize) {
 			const auto chunk = payload.substr(offset, chunkSize);
 			client.Request(ID_UPLOAD_FILE_REQ, header(message, offset, chunk.size()), chunk);
@@ -192,5 +195,6 @@ void ResourceFlow()
 
 int main()
 {
+	//注册并运行这个测试目标中的用例，由测试进程返回通过或失败。
 	return test::Run({{"resource transfer, independent resume and token check", ResourceFlow}});
 }

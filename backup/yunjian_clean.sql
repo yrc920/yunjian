@@ -1,15 +1,15 @@
 -- YunJian 数据库快照（干净库：仅 5 个演示账号，无好友/会话/消息）
 -- 适用：MySQL 8.0+ / 9.x，字符集 utf8mb4
--- 导入：mysql -uroot -p yunjian < backup/yunjian.sql
+-- 导入：mysql -uroot -p yunjian < backup/yunjian_clean.sql
 --
 -- 表关系：
 --   user                账号与公开资料
---   friend              好友关系，双向各一行；主键即 (self_id, friend_id)
+--   friend              每行保存一个方向的好友关系。互为好友时有两行。
 --   friend_apply        好友申请，一对 (from_uid,to_uid) 只有一条，重新申请复位状态
 --   conversation        单聊与群聊的统一会话；单聊用 dm_key 去重，群聊用 state 软删
 --   conversation_member 成员、角色、群昵称、免打扰与已读游标
 --   chat_message        消息主表；幂等键 (thread_id,sender_id,client_msg_id)
---   chat_message_archive 归档表，无外键，按 created_at 保留一年
+--   chat_message_archive 存放移出在线消息表的历史行。归档批次按 created_at 筛选。
 
 SET NAMES utf8mb4;
 SET TIME_ZONE = '+00:00';
@@ -44,7 +44,7 @@ CREATE TABLE `user` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------------
--- 好友关系：双向各一行，备注与标签跟随各自方向
+-- 好友关系按方向保存。删除自己这一行时，对方的备注与标签仍属于对方。
 -- ---------------------------------------------------------------------------
 CREATE TABLE `friend` (
   `self_id`   int NOT NULL,
@@ -115,7 +115,7 @@ CREATE TABLE `conversation_member` (
 
 -- ---------------------------------------------------------------------------
 -- 消息：created_at 与 message_id 同时提供时间显示与会话内排序
--- mentions 是逗号分隔的 uid 串，2KB 请求上限内最多可容纳整群 200 人
+-- mentions 保存逗号分隔的成员 UID；正文显示名可随成员资料独立更新。
 -- ---------------------------------------------------------------------------
 CREATE TABLE `chat_message` (
   `message_id`   bigint unsigned NOT NULL AUTO_INCREMENT,

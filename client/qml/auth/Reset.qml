@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Layouts
 import YunJian
 
+// 改密表单借用认证页布局。确认密码只在页面核对，提交后以服务端结果为准。
+
 // 找回密码通过用户名、邮箱与验证码验证，状态由 ResetBridge 提供。
 // 与注册页同一套字段节奏：单列、浮动标签、行内验证码按钮、两次密码。
 Item {
@@ -48,7 +50,7 @@ Item {
             labeled: true
             label: "用户名"
             onTextEdited: {
-                bridge.user = text
+                bridge.user = text // 把用户手动编辑后的文字同步到页面的表单状态。
                 AuthDraft.user = text
                 AuthDraft.clearNotice()
             }
@@ -63,7 +65,7 @@ Item {
             labeled: true
             label: "邮箱"
             onTextEdited: {
-                bridge.email = text
+                bridge.email = text // 把用户手动编辑后的文字同步到页面的表单状态。
                 AuthDraft.email = text
                 AuthDraft.clearNotice()
             }
@@ -106,7 +108,7 @@ Item {
             password: true
             onRevealToggled: reveal = !reveal
             onTextEdited: {
-                bridge.password = text
+                bridge.password = text // 把用户手动编辑后的文字同步到页面的表单状态。
                 page.localError = ""
             }
             onAccepted: confirmInput.forceInputFocus()
@@ -153,6 +155,7 @@ Item {
     }
 
     function submit() {
+        // 确认密码在界面先校验，成功匹配后才交由认证桥提交。
         if (passwordInput.text.length === 0) {
             page.localError = "先填一个新密码。"
             passwordInput.forceInputFocus()
@@ -169,6 +172,7 @@ Item {
 
     // 从登录页带过来的邮箱与用户名
     function restoreDraft() {
+        // 返回改密页时复用邮箱等草稿字段。
         if (bridge.user.length === 0 && AuthDraft.user.length > 0) {
             bridge.user = AuthDraft.user
             userInput.text = AuthDraft.user
@@ -192,7 +196,7 @@ Item {
     }
 
     Component.onCompleted: {
-        restoreDraft()
+        restoreDraft() // 组件创建完成后，从当前页面或本机偏好恢复初始状态。
         userInput.forceInputFocus()
     }
 }

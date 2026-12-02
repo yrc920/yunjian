@@ -10,6 +10,8 @@
 #include <memory>
 #include <vector>
 
+//封装文件工作线程的分派。相同上传目标按固定顺序写，读取任务独立调度。
+
 class FileSystem : public Singleton<FileSystem>
 {
 	friend Singleton<FileSystem>;

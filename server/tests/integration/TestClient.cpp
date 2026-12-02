@@ -18,6 +18,8 @@
 #include <string_view>
 #include <utility>
 
+//用实际 HTTP 和二进制帧建立测试会话。等待回复时单独保存先到的推送。
+
 namespace integration {
 namespace {
 
@@ -28,6 +30,7 @@ using asio::ip::tcp;
 
 std::string Env(const char* name, const char* fallback)
 {
+	//优先使用本地联调指定的配置值，未设置时由调用方提供默认值。
 	const char* value = std::getenv(name);
 	return value && *value ? value : fallback;
 }
@@ -48,7 +51,7 @@ Json::Value Decode(const std::string& body)
 
 void ExpectError(const Json::Value& response, int expected, std::uint16_t id = 0)
 {
-	const auto& error = response["error"];
+	const auto& error = response["error"]; //读取错误。
 	if (!error.isInt() || error.asInt() != expected) {
 		throw std::runtime_error("Unexpected response for request " + std::to_string(id) +
 		                         ", expected error " + std::to_string(expected) + ", received " +
@@ -74,7 +77,7 @@ Settings Settings::Read()
 
 Json::Value Object(std::initializer_list<std::pair<const char*, Json::Value>> fields)
 {
-	Json::Value object(Json::objectValue);
+	Json::Value object(Json::objectValue); //把测试字段聚合为 JSON 对象，随后用正常协议发送。
 	for (const auto& [key, value] : fields)
 		object[key] = value;
 	return object;
@@ -82,6 +85,7 @@ Json::Value Object(std::initializer_list<std::pair<const char*, Json::Value>> fi
 
 std::string RunId()
 {
+	//为本轮测试生成标识，避免不同运行使用同一文件名或群名称。
 	std::random_device random;
 	std::uniform_int_distribution<unsigned int> hex(0, 15);
 	std::string id(32, '0');
@@ -92,7 +96,7 @@ std::string RunId()
 
 Json::Value GateRequest(const Endpoint& gate, std::string_view path, const Json::Value& body)
 {
-	asio::io_context context;
+	asio::io_context context; //用测试指定的网关建立 HTTP 请求，按 JSON 读取结果。
 	tcp::socket socket(context);
 	Connect(socket, gate);
 	http::request<http::string_body> request(http::verb::post, std::string(path), 11);
@@ -114,6 +118,7 @@ Json::Value GateRequest(const Endpoint& gate, std::string_view path, const Json:
 
 Account Login(const Endpoint& gate, const Credentials& credentials)
 {
+	//从 HTTP 登录响应取到聊天地址和会话令牌。
 	const auto data = GateRequest(gate, "/user_login",
 	    Object({{"email", credentials.email}, {"passwd", credentials.password}}));
 	ExpectError(data, 0);
@@ -136,6 +141,7 @@ FramedConnection::FramedConnection(const Endpoint& endpoint, Channel channel) : 
 
 void FramedConnection::Send(std::uint16_t id, std::string_view body)
 {
+	//把消息号、长度和 JSON 按正式帧格式编码，再写出完整缓冲。
 	const bool resource = channel == Channel::resource;
 	std::array<unsigned char, 6> header{};
 	endian::store_big_u16(header.data(), id);
@@ -188,7 +194,7 @@ Json::Value ChatClient::Request(std::uint16_t id, const Json::Value& body, int e
 
 Json::Value ChatClient::Wait(std::uint16_t id)
 {
-	return Decode(connection.Receive(id));
+	return Decode(connection.Receive(id)); //等待指定的推送，其他先到的帧按类型留给后续断言。
 }
 
 ResourceClient::ResourceClient(const Account& account)
@@ -232,7 +238,7 @@ void EnsureFriends(ChatClient& user, ChatClient& peer)
 Json::Value CreateGroup(ChatClient& owner, int member, const std::string& name)
 {
 	Json::Value members(Json::arrayValue);
-	members.append(member);
+	members.append(member); //追加到群成员列表。
 	return owner.Request(ID_CREATE_GROUP_REQ, Object({
 	                                              {"fromuid", owner.Uid()},
 	                                              {"name", name},
@@ -242,6 +248,7 @@ Json::Value CreateGroup(ChatClient& owner, int member, const std::string& name)
 
 Json::Value ChatHistory(ChatClient& user, Json::Int64 thread, Json::Int64 after, bool changes)
 {
+	//使用真实的历史分页接口，并指定是否拉取变更流。
 	return user.Request(ID_LOAD_CHAT_MSG_REQ, Object({
 	                                              {"fromuid", user.Uid()},
 	                                              {"thread_id", thread},
@@ -252,6 +259,7 @@ Json::Value ChatHistory(ChatClient& user, Json::Int64 thread, Json::Int64 after,
 
 void GroupAction(ChatClient& user, Json::Int64 group, const std::string& action, int error)
 {
+	//给群操作请求带上会话和动作，并用预期错误码判断结果。
 	user.Request(ID_GROUP_MEMBER_OP_REQ,
 	    Object({
 	        {"fromuid", user.Uid()},
@@ -294,6 +302,7 @@ Json::Value CreateFileMessage(ChatClient& sender, ChatClient& reader, const std:
 
 void RecallMessage(ChatClient& sender, Json::Int64 message)
 {
+	//走聊天协议提交撤回，测试仍需观察历史或通知中的变化。
 	sender.Request(ID_RECALL_MSG_REQ, Object({{"message_id", message}}));
 }
 

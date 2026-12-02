@@ -1,3 +1,5 @@
+# 编进验证码 RPC 与邮件客户端，启动时从工作目录读取邮件配置。
+
 #  VerifyServer — 验证码服务（gRPC + Redis + SMTP）
 #  生成验证码、写入 Redis 并通过邮件发送给用户
 #

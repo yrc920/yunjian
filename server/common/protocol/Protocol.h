@@ -4,6 +4,9 @@
 #include <string>
 
 //2xxx 连接与会话，3xxx 用户与好友，4xxx 消息，5xxx 群聊，6xxx 资源。
+
+//客户端和服务端共享编号与帧限制。改变字段含义时也要检查回包处理和协议测试。
+
 enum ReqId : std::uint16_t {
 	//2xxx：连接、认证与保活
 	ID_CHAT_LOGIN = 2001, //登陆聊天服务器
@@ -82,7 +85,7 @@ enum ReqId : std::uint16_t {
 
 constexpr std::uint16_t ResponseId(std::uint16_t requestId)
 {
-	return static_cast<std::uint16_t>(requestId + 1);
+	return static_cast<std::uint16_t>(requestId + 1); //请求和应答消息号相邻，统一用这里的计算规则。
 }
 
 //读包头时先拒绝明显越界的编号，路由表再判断请求是否已注册。
@@ -205,5 +208,6 @@ enum ResourceError {
 
 inline std::string ClosedAccountName(int uid)
 {
+	//注销账号用 UID 生成内部标识，历史会话仍然可以区分对方。
 	return "@deleted:" + std::to_string(uid);
 }

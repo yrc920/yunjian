@@ -17,6 +17,8 @@
 #include <thread>
 #include <utility>
 
+//读取分片是磁盘任务。小文件和其他下载交替取用，避免其中一方长期等不到处理。
+
 namespace {
 
 void PaceDownload(std::size_t bytes)
@@ -79,7 +81,7 @@ DownloadWorker::DownloadWorker()
 				selected = _task_que.begin();
 			auto task = std::move(*selected);
 			_last_small = task->_small;
-			_task_que.erase(selected);
+			_task_que.erase(selected); //移除任务队列。
 			lock.unlock(); //读文件不占队列锁
 
 			TaskCallback(task); //按seq读一片
@@ -98,7 +100,7 @@ bool DownloadWorker::PostTask(std::shared_ptr<DownloadTask> task)
 		std::lock_guard<std::mutex> lock(_mtx);
 		if (_b_stop.load() || _task_que.size() >= 16)
 			return false;
-		_task_que.push_back(std::move(task));
+		_task_que.push_back(std::move(task)); //追加到任务队列。
 	}
 	_cv.notify_one(); //唤醒下载线程
 	return true;
@@ -106,6 +108,7 @@ bool DownloadWorker::PostTask(std::shared_ptr<DownloadTask> task)
 
 void DownloadWorker::Stop()
 {
+	//用原子交换认领这次收尾，重复路径看见已经置位。
 	if (_b_stop.exchange(true))
 		return; //已经停过
 	_cv.notify_all();
@@ -116,6 +119,7 @@ void DownloadWorker::Stop()
 void DownloadWorker::TaskCallback(std::shared_ptr<DownloadTask> task)
 {
 	boost::system::error_code ec;
+	//从文件系统获取实际大小。
 	const auto total_size = static_cast<long long>(boost::filesystem::file_size(task->_path, ec));
 	if (ec) { //文件不存在或无权访问
 		FinishDownload(task, ResourceError::FileNotExists);
@@ -129,8 +133,7 @@ void DownloadWorker::TaskCallback(std::shared_ptr<DownloadTask> task)
 		return;
 	}
 
-	//最后一片可能不足 64KB，读取长度取剩余字节数
-	const long long remain = total_size - offset;
+	const long long remain = total_size - offset; //最后一片可能不足 64KB，读取长度取剩余字节数
 	const std::size_t read_len =
 	    static_cast<std::size_t>(std::min<long long>(wire::fileChunkBytes, remain));
 

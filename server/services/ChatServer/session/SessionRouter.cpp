@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+//路由缓存只减少重复查找，最终在线位置由状态服务和租约决定。
+
 namespace {
 constexpr int kRouteCacheSeconds = 30;
 constexpr int kRouteSingleNegativeSeconds = 1;
@@ -18,6 +20,7 @@ constexpr int kRouteCacheMax = 20000;
 
 std::chrono::steady_clock::time_point ExpiryFor(bool online, int negative_seconds)
 {
+	//准备seconds，下面的处理使用这个值。
 	const int seconds = online ? kRouteCacheSeconds : negative_seconds;
 	return std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
 }
@@ -26,7 +29,7 @@ std::chrono::steady_clock::time_point ExpiryFor(bool online, int negative_second
 
 SessionRouter& SessionRouter::Inst()
 {
-	static SessionRouter router;
+	static SessionRouter router; //进程内共用同一个在线路由缓存。
 	return router;
 }
 
@@ -58,18 +61,18 @@ void SessionRouter::TrimIfNeeded()
 			++iter;
 	}
 	while (_cache.size() > static_cast<size_t>(kRouteCacheMax))
-		_cache.erase(_cache.begin());
+		_cache.erase(_cache.begin()); //移除本机文件路径。
 }
 
 void SessionRouter::Invalidate(int uid)
 {
 	std::lock_guard<std::mutex> guard(_mutex);
-	_cache.erase(uid);
+	_cache.erase(uid); //移除本机文件路径。
 }
 
 bool SessionRouter::Lookup(int uid, std::string& instance)
 {
-	instance.clear();
+	instance.clear(); //清空实例名。
 	if (uid <= 0)
 		return false;
 
@@ -127,7 +130,7 @@ std::map<int, std::string> SessionRouter::LookupBatch(const std::vector<int>& ui
 
 	//未命中的按批回源，一次最多 200 个，避免单个请求体过大
 	for (size_t offset = 0; offset < misses.size(); offset += 200) {
-		const size_t end = std::min(misses.size(), offset + 200);
+		const size_t end = std::min(misses.size(), offset + 200); //按下面的边界取值，避免读到范围之外。
 		std::vector<int> chunk(misses.begin() + offset, misses.begin() + end);
 		auto reply = StatusGrpcClient::GetInstance()->BatchLookupRoute(chunk);
 		if (reply.error() != ErrorCodes::Success) {

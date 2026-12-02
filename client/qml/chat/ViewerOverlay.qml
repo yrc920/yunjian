@@ -1,6 +1,8 @@
 import QtQuick
 import QtMultimedia
 
+// 图片与视频共用查看器。切换项目时应当忽略上一项仍在返回的加载结果。
+
 // 内置查看器：图片支持滚轮缩放、拖拽与双击放大；视频使用独立播放器全屏预览。
 // 由 ChatWindow 覆盖在整个聊天区上，打开时拦截键盘与鼠标。
 Item {
@@ -32,7 +34,7 @@ Item {
         zoom = 1
         panX = 0
         panY = 0
-        visible = true
+        visible = true // 使这块内容参与布局与交互。
         forceActiveFocus()
     }
 
@@ -41,7 +43,7 @@ Item {
         source = url
         title = name
         errorText = ""
-        visible = true
+        visible = true // 使这块内容参与布局与交互。
         forceActiveFocus()
         Qt.callLater(function() {
             if (root.kind !== "video" || root.source !== url)
@@ -75,6 +77,7 @@ Item {
 
     // 首尾不循环，明确提示已经到头，避免误以为没有上一张/下一张
     function step(delta) {
+        // 在当前资源列表中相对移动，并在边界处保持可用索引。
         if (items.length === 0)
             return
         const next = index + delta
@@ -101,7 +104,7 @@ Item {
         items = []
         index = -1
         notice = ""
-        visible = false
+        visible = false // 暂时隐藏这块内容。
     }
 
     Keys.onEscapePressed: root.close()
@@ -110,6 +113,7 @@ Item {
     Keys.onSpacePressed: if (visible && kind === "video") root.togglePlay()
 
     function togglePlay() {
+        // 根据播放器当前状态选择继续或暂停。
         if (player.playbackState === MediaPlayer.PlayingState)
             player.pause()
         else
@@ -164,6 +168,7 @@ Item {
             cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
             onPressed: (mouse) => { lastPoint = Qt.point(mouse.x, mouse.y) }
             onPositionChanged: {
+                // 用当前指针位置更新拖动中的布局或滚动状态。
                 if (!pressed)
                     return
                 root.panX += mouse.x - lastPoint.x
@@ -176,6 +181,7 @@ Item {
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: (event) => {
+                // 将滚轮事件用在当前区域，按此处的规则调整位置。
                 const step = event.angleDelta.y > 0 ? 0.12 : -0.12
                 root.zoom = Math.max(0.5, Math.min(5, root.zoom + step))
             }
@@ -259,7 +265,7 @@ Item {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
-                    root.zoom = 1
+                    root.zoom = 1 // 双击复位后从无缩放的预览继续浏览。
                     root.panX = 0
                     root.panY = 0
                 }
@@ -353,6 +359,7 @@ Item {
                 anchors.bottomMargin: -8
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
+                    // 只有播放器已经读出时长，进度条位置才能换算为播放时间。
                     if (player.duration > 0)
                         player.position = player.duration * Math.max(0, Math.min(1, mouse.x / width))
                 }
@@ -471,6 +478,7 @@ Item {
     }
 
     function formatTime(ms) {
+        // 播放器的毫秒位置按分钟和秒显示。
         if (!ms || ms <= 0)
             return "00:00"
         const total = Math.floor(ms / 1000)

@@ -31,18 +31,15 @@ public:
     Q_INVOKABLE void hide();
 
 signals:
-    //托盘菜单/左键：把主窗口带回来
-    void openRequested();
-    //托盘菜单退出：先隐藏托盘再真正退出
-    void quitRequested();
-    //点击系统通知
-    void messageClicked();
+    void openRequested(); //托盘菜单/左键：把主窗口带回来
+    void quitRequested(); //托盘菜单退出：先隐藏托盘再真正退出
+    void messageClicked(); //点击系统通知
     void tooltipChanged();
 
 private:
     QSystemTrayIcon *_tray = nullptr;
     QMenu *_menu = nullptr;
-    QString _tooltip;
+    QString _tooltip; //应用托盘显示的悬停文字。
 };
 
 #endif // TRAYCONTROLLER_H

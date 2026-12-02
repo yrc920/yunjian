@@ -27,7 +27,7 @@ class StatusGrpcClient : public Singleton<StatusGrpcClient>
 {
 	friend class Singleton<StatusGrpcClient>; //允许Singleton类访问StatusGrpcClient的私有成员
 public:
-	void DisconnectRevokedSession(int uid, int reason);
+	void DisconnectRevokedSession(int uid, int reason); //通知状态服务切断已经失去令牌的聊天连接。
 	~StatusGrpcClient() {} //允许Singleton类访问StatusGrpcClient的析构函数
 	//通过RPC调用Grpc服务器获取聊天服务器信息
 	GetChatServerRsp GetChatServer(int uid, const std::string& resume_token = {});
@@ -41,6 +41,7 @@ private:
 class StatusConPool
 {
 public:
+	//建立固定数量的状态服务 Stub，网关请求借用后归还。
 	StatusConPool(size_t poolSize, std::string host, std::string port);
 	//获取连接池中的一个连接, 如果没有可用连接则等待
 	std::unique_ptr<StatusService::Stub> getConnection();

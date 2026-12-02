@@ -14,6 +14,8 @@
 #include <system_error>
 #include <utility>
 
+//证书与私钥建成共享快照后才能交给新连接。换文件时先验证，再替换生效对象。
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -21,6 +23,7 @@ namespace {
 //证书主体（CN）与剩余天数：免费 DV 证书只有 90 天，日志里要能提前看到到期
 void ReadCertInfo(SSL_CTX* native, std::string& subject, int& days)
 {
+	//从已经装载的证书对象读取有效期等信息，供续期日志使用。
 	X509* cert = SSL_CTX_get0_certificate(native);
 	if (!cert)
 		return;
@@ -56,6 +59,7 @@ TlsContext::TlsContext(std::string cert_file, std::string key_file)
 std::shared_ptr<TlsContext> TlsContext::Load(
     const std::string& cert_file, const std::string& key_file)
 {
+	//配置了证书却读不出来属于致命错误：返回空指针，由调用方终止启动，不静默退回明文。
 	std::shared_ptr<TlsContext> ctx(new TlsContext(cert_file, key_file));
 	if (!ctx->Build())
 		return nullptr;
@@ -70,13 +74,14 @@ std::shared_ptr<ssl::context> TlsContext::Get() const
 
 std::string TlsContext::CertFile() const
 {
+	//返回生效配置中的证书路径，便于在启动和过期提示中定位文件。
 	std::shared_lock lock(_mutex);
 	return _cert_file;
 }
 
 int TlsContext::ExpiresInDays() const
 {
-	std::shared_lock lock(_mutex);
+	std::shared_lock lock(_mutex); //读取已经加载的证书剩余天数。
 	return _expires_in_days;
 }
 
@@ -94,6 +99,7 @@ std::string TlsContext::Signature() const
 	return sig;
 }
 
+//只有证书链、私钥和有效期检查都处理完，才将新对象公布给接入线程。
 bool TlsContext::Build()
 {
 	const std::string sig = Signature();
@@ -166,6 +172,7 @@ void TlsContext::ReloadIfChanged()
 
 void TlsContext::StartWatch(net::io_context& ioc, unsigned interval_seconds)
 {
+	//配置了轮询间隔时，再安排定期检查证书文件。
 	if (interval_seconds == 0) {
 		spdlog::info("tls cert watch disabled");
 		return;

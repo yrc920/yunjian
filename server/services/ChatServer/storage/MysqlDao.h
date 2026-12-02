@@ -26,10 +26,9 @@ class MysqlDao : public Singleton<MysqlDao>
 {
 	friend class Singleton<MysqlDao>; //基类创建实例时需要访问私有构造函数
 public:
-	~MysqlDao();
-	//检查用户名和密码是否匹配, 如果匹配则将用户信息存储在userInfo中
+	~MysqlDao(); //释放聊天服务借用的 MySQL 连接池。
+	//新增或重新提交好友申请，保存申请方的留言、备注和标签。
 	int AddFriendApply(const int& from, const int& to, const std::string& desc,
-	    //添加好友申请、留言、备注与标签
 	    const std::string& back_name, const std::vector<std::string>& tags);
 	//建立双向好友关系并置申请为已通过; 输出申请方当初给通过方设的备注与标签。
 	//first_approve 表示这次调用之前申请还是未处理状态, 用来避免重复同意时再写一遍欢迎语
@@ -46,34 +45,31 @@ public:
 	//获取好友申请列表, 根据起始id和限制条数返回列表
 	bool GetApplyList(
 	    int touid, std::vector<std::shared_ptr<ApplyInfo>>& applyList, int offset, int limit);
-	//获取我发出的好友申请, 按申请id升序分页; 与收到方向分开展示
+	//读取我发出的好友申请，从给定 ID 以上按最近的申请优先返回。
 	bool GetSentApplyList(
 	    int from_uid, std::vector<std::shared_ptr<ApplyInfo>>& applyList, int offset, int limit);
+	//按好友 UID 分页，返回对端资料与自己设置的备注和标签。
 	bool GetFriendList(int self_id, std::vector<std::shared_ptr<UserInfo>>& user_info,
 	    int after_uid = 0, int limit = 2147483647);
 	//取某人的好友 uid 列表, 资料变更后按它决定推给谁
 	bool GetFriendIds(int uid, std::vector<int>& friend_ids);
-	//把该会话里"发给 uid"的消息标为已读；changed 表示是否真有更新，peer_uid 输出对方 uid
+	//推进请求者的成员已读游标。只有首次推进单聊时才填 notify_uid。
 	int AdvanceReadCursor(int uid, long long thread_id, long long message_id, int& notify_uid);
 	//撤回自己发的消息：返回 ErrorCodes，成功时把撤回后的消息写进 message
 	int RecallChatMessage(int uid, long long message_id, ChatMessageInfo& message);
 	//两个人当前的关系：0 无关系, 1 互为好友, 2 我已申请待通过, 3 对方申请待我处理, 4 单向(被删过)
 	int GetFriendRelation(int me, int peer);
-	//双方是否还是好友：删好友后用于判断消息能否发出
-	//双向关系是否完整（两行都在）：发消息的前提
-	bool IsMutualFriend(int uid, int touid);
-	//删除好友：只删自己这一行，对方仍保留关系
-	bool DeleteFriend(int uid, int touid);
+	bool IsMutualFriend(int uid, int touid); //双方都保留好友关系时才允许发单聊消息。
+	bool DeleteFriend(int uid, int touid); //删除好友：只删自己这一行，对方仍保留关系
 	//取单聊会话, 没有则创建; 非好友返回0. 依赖 conversation.dm_key 唯一键去重
 	long long GetOrCreatePrivateChat(int user1, int user2);
-	//按活跃时间倒序分页取会话列表; last_time 为上一页最后一条的 updated_at（UNIX 秒），
-	//只有会话 ID 的游标按 ID 升序读取。
-	//把超过保留期的消息搬到 chat_message_archive 并删除原行，返回搬走的条数。
-	//INSERT IGNORE + 按 message_id 顺序分批，两个实例同时跑也只会各自搬不同的批次
+	//把超过在线保留期的消息分批搬到归档表，返回提交成功的条数。
 	long long ArchiveChatMessages(int retention_days, int batch_size);
 
+	//按最后活动时间和会话 ID 倒序分页；只有 ID 的请求按 ID 升序取。
 	bool GetChatThreads(int uid, long long last_thread_id, int limit,
 	    std::vector<ChatThreadInfo>& threads, bool& has_more, long long last_time = 0);
+	//取变更游标之后的会话摘要，供心跳决定补拉范围。
 	bool GetThreadSyncState(int uid, long long after, Json::Value& items, long long& next);
 	//按消息ID升序分页取会话内消息, 只允许会话成员读取
 	bool GetChatMessages(int uid, long long thread_id, long long last_message_id, int limit,
@@ -94,8 +90,8 @@ public:
 	//会话类型缓存：业务线程与 gRPC 线程都会读；未命中查库，查询失败按单聊返回
 	int GetThreadTypeCached(long long thread_id);
 
-	//建群: 群主 + 勾选的好友(必须是群主的好友), 同时写 conversation/成员与首条系统消息。
-	//返回 thread_id, 0 表示失败; error 带回具体原因
+	//在一个事务里创建会话和成员。返回会话 ID，失败时用 error 说明原因。
+	//建群提示由业务层在成功后单独写入消息表。
 	long long CreateGroup(int owner_id, const std::string& group_name,
 	    const std::vector<int>& members, GroupInfo& info, std::vector<GroupMemberInfo>& member_list,
 	    int& error);
@@ -115,10 +111,10 @@ public:
 	int RemoveGroupMember(long long thread_id, int operator_uid, int target_uid, int& member_count);
 	//设置或取消管理员: 只有群主可以操作, 目标必须是群成员
 	int SetGroupAdmin(long long thread_id, int operator_uid, int target_uid, bool admin);
-	//退群: 群主不能直接退群(需先解散)
-	int LeaveGroup(long long thread_id, int uid);
+	int LeaveGroup(long long thread_id, int uid); //退群: 群主不能直接退群(需先解散)
 	//解散: 只有群主可以操作; 只把 conversation 标记为 state=1, 成员与消息保留
 	int DismissGroup(long long thread_id, int uid);
+	//转让群主并更新成员角色，同一次事务提交。
 	int TransferGroupOwner(long long thread_id, int owner_uid, int target_uid);
 	//写入一条群系统消息(msg_type=4), 用于建群、邀请、移除、退群、改名等提示
 	bool AddGroupSystemMessage(
@@ -147,7 +143,7 @@ private:
 	//会话类型缓存：业务线程与 gRPC 线程都会读，用互斥锁保护；
 	//超过上限按插入顺序淘汰最旧的一条，避免长期运行后无限增长
 	static constexpr std::size_t kThreadTypeCacheMax = 20000;
-	std::mutex _type_mutex;
-	std::unordered_map<long long, int> _type_cache;
-	std::deque<long long> _type_order;
+	std::mutex _type_mutex; //串行访问会话类型缓存与淘汰顺序。
+	std::unordered_map<long long, int> _type_cache; //会话 ID 到单聊、群聊类型的快速查询表。
+	std::deque<long long> _type_order; //按写入顺序记录会话编号，达到上限时从队首淘汰。
 };

@@ -25,6 +25,8 @@
 #include <utility>
 #include <vector>
 
+//按路由校验参数、限制认证请求和调用下游服务。长耗时的密码任务不会占据 HTTP 事件循环。
+
 namespace {
 constexpr int kCodeCooldownSeconds = 60;
 constexpr int kCodeRateWindowSeconds = 3600;
@@ -42,7 +44,7 @@ constexpr char kCodeIpRatePrefix[] = "code_ip_";
 //日志里不留完整邮箱：保留首字符与域名，能定位账号又不会把通讯录写进日志
 std::string MaskEmail(const std::string& email)
 {
-	const auto at = email.find('@');
+	const auto at = email.find('@'); //日志仅保留脱敏后的地址，业务请求仍使用完整邮箱。
 	if (at == std::string::npos || at == 0)
 		return "***";
 	return email.substr(0, 1) + "***" + email.substr(at);
@@ -51,7 +53,7 @@ std::string MaskEmail(const std::string& email)
 //进程启动时刻，健康检查用来回报运行时长
 std::chrono::steady_clock::time_point ProcessStartTime()
 {
-	static const auto start = std::chrono::steady_clock::now();
+	static const auto start = std::chrono::steady_clock::now(); //准备start，下面的处理使用这个值。
 	return start;
 }
 
@@ -121,6 +123,7 @@ bool IsValidUserName(const std::string& name)
 //这里只校验长度与非空：具体字符集由客户端约束，服务端不做可逆解析
 bool IsValidPasswordPayload(const std::string& pwd)
 {
+	//先限制密码字段的形状和长度，再把它交给高开销的哈希任务。
 	return pwd.size() >= 6 && pwd.size() <= 15 && pwd.find('\0') == std::string::npos;
 }
 
@@ -141,6 +144,7 @@ void PostGatewayWork(const std::shared_ptr<HttpConnection>& connection,
 			Log::Error() << "password work failed: " << e.what();
 			response["error"] = ErrorCodes::RPCFailed;
 		}
+		//投递给所属事件循环，调用线程无需等待执行。
 		boost::asio::post(connection->GetSocket().get_executor(),
 		    [connection, response]() { connection->SendDeferred(JsonToCompact(response)); });
 	});
@@ -155,6 +159,7 @@ void PostGatewayWork(const std::shared_ptr<HttpConnection>& connection,
 //所有同步入口共用的写回包：统一 content-type 与紧凑 JSON
 void WriteJson(const std::shared_ptr<HttpConnection>& connection, const Json::Value& response)
 {
+	//把业务结果显式写成 JSON 响应，HTTP 状态由传入分支决定。
 	connection->SetJsonResponse(JsonToCompact(response));
 }
 
@@ -170,6 +175,7 @@ void Fail(const std::shared_ptr<HttpConnection>& connection, int error)
 bool ReadJson(const std::shared_ptr<HttpConnection>& connection, Json::Value& root,
     std::initializer_list<const char*> required)
 {
+	//从 HTTP 请求正文解析 JSON，并在这里验明它是对象。
 	if (!JsonFromString(connection->RequestBody(), root) || !root.isObject())
 		return false;
 	for (const char* key : required) {
@@ -190,7 +196,7 @@ std::string ToLowerAscii(std::string text)
 
 long long ReadCounter(const std::string& key)
 {
-	std::string value;
+	std::string value; //读出当前限流键中的计数，无值时走默认值。
 	if (!RedisMgr::GetInstance()->Get(key, value))
 		return 0;
 	return std::strtoll(value.c_str(), nullptr, 10);
@@ -579,12 +585,12 @@ LogicSystem::LogicSystem()
 
 void LogicSystem::RegGet(std::string url, HttpHandler handler)
 {
-	_get_handlers.insert(make_pair(url, handler));
+	_get_handlers.insert(make_pair(url, handler)); //将纯 URL 路径与 GET 处理器关联起来。
 }
 
 void LogicSystem::RegPost(std::string url, HttpHandler handler)
 {
-	_post_handlers.insert(make_pair(url, handler));
+	_post_handlers.insert(make_pair(url, handler)); //将纯 URL 路径与 POST 处理器关联起来。
 }
 
 bool LogicSystem::HandleGet(std::string path, std::shared_ptr<HttpConnection> con)
@@ -599,6 +605,7 @@ bool LogicSystem::HandleGet(std::string path, std::shared_ptr<HttpConnection> co
 
 bool LogicSystem::HandlePost(std::string path, std::shared_ptr<HttpConnection> con)
 {
+	//只有注册过的 POST 路径会进入处理器，其余交给连接层回应未找到。
 	if (_post_handlers.find(path) == _post_handlers.end()) {
 		return false;
 	}

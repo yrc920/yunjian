@@ -11,6 +11,8 @@
 #include <exception>
 #include <string>
 
+//邮箱还有有效验证码时重复使用同一个值；邮件发不出去时调用方收到明确结果。
+
 namespace {
 constexpr int kCodeTtlSeconds = 600;
 constexpr int kCodeLength = 4;
@@ -20,8 +22,7 @@ constexpr int kCodeLength = 4;
 grpc::Status VerifyServiceImpl::GetVerifyCode(grpc::ServerContext* /*context*/,
     const message::GetVerifyReq* request, message::GetVerifyRsp* response)
 {
-	//无论成败都把邮箱回填给调用方，错误码单独设置
-	auto email = request->email();
+	auto email = request->email(); //无论成败都把邮箱回填给调用方，错误码单独设置
 	response->set_email(email);
 
 	try {

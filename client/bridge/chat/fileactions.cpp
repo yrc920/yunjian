@@ -21,6 +21,8 @@
 #include <QUrl>
 #include <QVariant>
 
+//资源按钮可能打开现有文件，也可能先发起下载。复制与另存为都使用真实的本机文件。
+
 void ChatBridge::clearMediaCache()
 {
     ChatService::GetInstance()->ClearMediaCache();
@@ -30,11 +32,13 @@ void ChatBridge::clearMediaCache()
 
 void ChatBridge::downloadResource(qint64 messageId)
 {
+    //先按消息编号定位资源，实际下载由消息服务排队。
     ChatService::GetInstance()->DownloadResource(messageId);
 }
 
 void ChatBridge::toggleResourceTransfer(qint64 messageId, const QString &msgId)
 {
+    //等待传输的文件按消息号或尚未确认的本地编号切换状态。
     ChatService::GetInstance()->ToggleResourceTransfer(messageId, msgId);
 }
 
@@ -43,6 +47,7 @@ QString ChatBridge::resourceUrl(qint64 messageId)
     QString path = savedPath(messageId);
     if (path.isEmpty())
         path = ChatService::LocalPathForMessage(messageId);
+    //转换为界面可以直接打开的本机 URL。
     return path.isEmpty() ? QString() : QUrl::fromLocalFile(path).toString();
 }
 
@@ -83,7 +88,7 @@ int ChatBridge::saveResourceAs(qint64 messageId, const QUrl &target)
         return 0;
     if (message->_transfer_state == ResourceTransferState::Done)
         UserMgr::GetInstance()->MarkResourceMissing(messageId); //本地已丢失，重新下载
-    _pending_saves.insert(messageId, destination);
+    _pending_saves.insert(messageId, destination); //登记到等待下载完成的另存任务。
     if (message->_transfer_state == ResourceTransferState::DownloadPaused)
         ChatService::GetInstance()->ToggleResourceTransfer(messageId, message->_msg_id);
     else
@@ -135,7 +140,7 @@ bool ChatBridge::copyToPath(const QString &source, const QString &destination)
     QFile input(source);
     if (!input.open(QIODevice::ReadOnly))
         return false;
-    QDir().mkpath(targetInfo.absolutePath());
+    QDir().mkpath(targetInfo.absolutePath()); //先建好保存目录，之后才能创建目标文件。
     QSaveFile output(destination);
     if (!output.open(QIODevice::WriteOnly))
         return false;
@@ -177,17 +182,21 @@ bool ChatBridge::revealResource(qint64 messageId)
         return false;
     }
 #if defined(Q_OS_WIN)
+    //在应用之外启动系统程序。
     return QProcess::startDetached(QStringLiteral("explorer.exe"),
         {QStringLiteral("/select,"), QDir::toNativeSeparators(path)});
 #elif defined(Q_OS_MACOS)
+    //在应用之外启动系统程序。
     return QProcess::startDetached(QStringLiteral("open"), {QStringLiteral("-R"), path});
 #else
+    //将地址交给系统处理。
     return QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
 #endif
 }
 
 void ChatBridge::markResourceMissing(qint64 messageId)
 {
+    //本机文件被移走时重置资源卡片，让用户重新下载。
     UserMgr::GetInstance()->MarkResourceMissing(messageId);
 }
 
@@ -195,7 +204,7 @@ bool ChatBridge::copyText(const QString &text)
 {
     if (text.isEmpty())
         return false;
-    QGuiApplication::clipboard()->setText(text);
+    QGuiApplication::clipboard()->setText(text); //更新组件或剪贴板中的文本。
     return true;
 }
 
@@ -257,6 +266,7 @@ QVariantList ChatBridge::mediaItems()
                 url = message->_imageSource; //退到缩略图或 data URL
             if (url.isEmpty())
                 continue;
+            //追加到当前批次的条目。
             items.append(QVariantMap{{QStringLiteral("messageId"), message->_message_id},
                 {QStringLiteral("type"), 1}, {QStringLiteral("url"), url},
                 {QStringLiteral("title"), tr("图片")}});
@@ -267,6 +277,7 @@ QVariantList ChatBridge::mediaItems()
                 path = ChatService::LocalPathForMessage(message->_message_id);
             if (path.isEmpty())
                 continue;
+            //追加到当前批次的条目。
             items.append(QVariantMap{{QStringLiteral("messageId"), message->_message_id},
                 {QStringLiteral("type"), 2},
                 {QStringLiteral("url"), QUrl::fromLocalFile(path).toString()},

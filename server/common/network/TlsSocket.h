@@ -29,6 +29,7 @@ public:
 	TlsSocket(const TlsSocket&) = delete;
 	TlsSocket& operator=(const TlsSocket&) = delete;
 
+	//当前连接是否配置了 TLS 上下文。
 	bool IsTls() const { return _context != nullptr; }
 	//acceptor 绑这个；TLS 握手后返回 ssl_stream 内部同一个 socket，远端地址仍然可查
 	tcp::socket& LowestSocket() { return _stream ? _stream->next_layer() : _socket; }
@@ -55,6 +56,7 @@ public:
 	template <typename ConstBufferSequence, typename Handler>
 	void AsyncWrite(const ConstBufferSequence& buffers, Handler&& handler)
 	{
+		//加密和明文使用各自的流对象，同一缓冲仍要完整写出。
 		if (_stream)
 			net::async_write(*_stream, buffers, std::forward<Handler>(handler));
 		else
@@ -65,7 +67,7 @@ private:
 	void AdoptTls(); //把裸 socket 交给 ssl_stream，只执行一次
 
 	tcp::socket _socket; //accept 用；TLS 模式下随后被移入 _stream
-	std::unique_ptr<ssl::stream<tcp::socket>> _stream;
+	std::unique_ptr<ssl::stream<tcp::socket>> _stream; //TLS 模式下封装已接入的套接字，明文连接不创建它。
 	std::shared_ptr<ssl::context> _context; //连接生命周期内固定
 	net::any_io_executor _executor; //构造时留一份，socket 被移走后仍然可用
 	net::steady_timer _handshake_deadline; //握手超时，防止半开连接长期占着会话

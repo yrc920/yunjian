@@ -1,5 +1,7 @@
 import QtQuick
 
+// 图标平时保持轻量，焦点和悬停时显示操作区，点击和键盘使用同一个动作。
+
 // 编辑区工具入口，未实现的动作保持不可用。
 Rectangle {
     id: root
@@ -7,6 +9,7 @@ Rectangle {
     property string kind: "emoji"
     property string label: ""
     property int iconSize: 19
+    // 不可用的入口不接收键盘和指针激活。
     property bool usable: false
     property color highlightColor: Theme.panelAlt
     signal clicked()

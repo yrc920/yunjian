@@ -8,6 +8,8 @@
 #include <exception>
 #include <string>
 
+//从建群通知到群主转让和解散，核对客户端能收到的回包与历史一致。
+
 using namespace integration;
 
 namespace {
@@ -22,7 +24,7 @@ void SoloGroupCreation()
 	                                           {"name", "ctest-solo-" + RunId().substr(0, 10)},
 	                                           {"members", Json::Value(Json::arrayValue)},
 	                                       }));
-	const auto thread = created["thread_id"].asInt64();
+	const auto thread = created["thread_id"].asInt64(); //读取会话编号。
 	CHECK(thread > 0);
 	Defer cleanup([&] {
 		try {
@@ -53,7 +55,7 @@ void GroupFlow()
 	EnsureFriends(owner, member);
 	const auto name = "ctest-" + RunId().substr(0, 10);
 	const auto created = CreateGroup(owner, member.Uid(), name);
-	const auto thread = created["thread_id"].asInt64();
+	const auto thread = created["thread_id"].asInt64(); //读取会话编号。
 	CHECK(thread > 0);
 	auto dismiss = [&](ChatClient& user, int error = 0) {
 		GroupAction(user, thread, "dismiss", error);
@@ -116,10 +118,10 @@ void GroupFlow()
 	                                    }));
 	const auto info = getInfo(owner);
 	CHECK_EQ(info["group"]["name"].asString(), renamed);
-	CHECK_EQ(info["members"].size(), 2U);
+	CHECK_EQ(info["members"].size(), 2U); //检查本地记录保留的消息条数。
 
 	Json::Value text(Json::arrayValue);
-	text.append(Object({{"msgid", RunId()}, {"content", "CTest group message"}}));
+	text.append(Object({{"msgid", RunId()}, {"content", "CTest group message"}})); //追加到消息正文。
 	const auto sent = owner.Request(ID_TEXT_CHAT_MSG_REQ, Object({
 	                                                          {"fromuid", owner.Uid()},
 	                                                          {"touid", 0},
@@ -232,6 +234,7 @@ void GroupFlow()
 
 int main()
 {
+	//注册并运行这个测试目标中的用例，由测试进程返回通过或失败。
 	return test::Run({{"solo group creation delivers one system message", SoloGroupCreation},
 	    {"group membership, permissions, history and dismissal", GroupFlow}});
 }

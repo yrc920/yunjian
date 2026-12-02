@@ -19,8 +19,7 @@ namespace Log {
 
 //读取 config.ini 的 [Log] 段并初始化；配置缺失时退回控制台 + info 级别
 void Init(const std::string& service);
-//刷盘并回收后台线程；重复调用安全
-void Shutdown();
+void Shutdown(); //刷盘并回收后台线程；重复调用安全
 
 //作用域守卫：放在 main 里，任何 return 路径都会刷盘
 struct Guard {
@@ -44,8 +43,8 @@ public:
 	}
 
 private:
-	spdlog::level::level_enum _level;
-	std::ostringstream _stream;
+	spdlog::level::level_enum _level; //这一行最终提交给日志队列的级别。
+	std::ostringstream _stream; //积攒流式写入的内容，析构时统一发送一条日志。
 };
 
 inline Line Debug()

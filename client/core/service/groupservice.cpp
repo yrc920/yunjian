@@ -19,6 +19,8 @@
 #include <QUrl>
 #include <utility>
 
+//建群、群资料分页和群事件共用这层协议入口；收到完整结果后再更新状态模型。
+
 namespace {
 //服务端下发的一份群消息：系统消息与普通文本共用字段名，这里只挑系统消息需要的
 std::shared_ptr<TextChatData> buildSystemMessage(qint64 thread_id, const QJsonObject &item)
@@ -89,7 +91,7 @@ GroupService::GroupService()
             requestGroupInfoPage(threadId, next, pending->requestId);
             return;
         }
-        const auto members = std::move(pending->members);
+        const auto members = std::move(pending->members); //接管调用方交出的群成员列表。
         _pending_info.erase(pending);
         auto *mgr = UserMgr::GetInstance().get();
         const bool known = mgr->GetGroup(threadId) != nullptr;
@@ -154,6 +156,7 @@ GroupService::~GroupService() = default;
 
 void GroupService::CreateGroup(const QString &name, const QList<int> &members)
 {
+    //仍有任务在途，本次调用无需重复提交。
     if (_creating)
         return;
     _creating = true;
@@ -170,7 +173,7 @@ void GroupService::CreateGroup(const QString &name, const QList<int> &members)
         list.append(uid);
     QJsonObject frame{
         {"fromuid", UserMgr::GetInstance()->GetUid()}, {"name", name}, {"members", list}};
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_CREATE_GROUP_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }
 
@@ -182,6 +185,7 @@ void GroupService::RequestGroupInfo(qint64 thread_id)
     _pending_info.insert(thread_id, {requestId, 0, {}});
     QTimer::singleShot(10000, this, [this, thread_id, requestId] {
         const auto pending = _pending_info.find(thread_id);
+        //保存的是最新一轮请求；较早的回包不能覆盖现在的状态。
         if (pending == _pending_info.end() || pending->requestId != requestId)
             return;
         _pending_info.erase(pending);
@@ -194,7 +198,7 @@ void GroupService::requestGroupInfoPage(qint64 thread_id, int offset, qint64 req
 {
     QJsonObject frame{{"fromuid", UserMgr::GetInstance()->GetUid()}, {"thread_id", thread_id},
         {"offset", offset}, {"request_id", request_id}};
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_GET_GROUP_INFO_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }
 
@@ -204,7 +208,7 @@ void GroupService::UpdateGroup(qint64 thread_id, const QString &action, const QS
         return;
     QJsonObject frame{{"fromuid", UserMgr::GetInstance()->GetUid()}, {"thread_id", thread_id},
         {"action", action}, {"value", value}};
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_UPDATE_GROUP_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }
 
@@ -217,7 +221,7 @@ void GroupService::InviteMembers(qint64 thread_id, const QList<int> &members)
         list.append(uid);
     QJsonObject frame{{"fromuid", UserMgr::GetInstance()->GetUid()}, {"thread_id", thread_id},
         {"action", "invite"}, {"members", list}};
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_GROUP_MEMBER_OP_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }
 
@@ -225,7 +229,7 @@ void GroupService::RemoveMember(qint64 thread_id, int target)
 {
     QJsonObject frame{{"fromuid", UserMgr::GetInstance()->GetUid()}, {"thread_id", thread_id},
         {"action", "remove"}, {"target", target}};
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_GROUP_MEMBER_OP_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }
 
@@ -233,7 +237,7 @@ void GroupService::SetAdmin(qint64 thread_id, int target, bool admin)
 {
     QJsonObject frame{{"fromuid", UserMgr::GetInstance()->GetUid()}, {"thread_id", thread_id},
         {"action", admin ? "set_admin" : "unset_admin"}, {"target", target}};
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_GROUP_MEMBER_OP_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }
 
@@ -241,7 +245,7 @@ void GroupService::LeaveGroup(qint64 thread_id)
 {
     QJsonObject frame{{"fromuid", UserMgr::GetInstance()->GetUid()}, {"thread_id", thread_id},
         {"action", "leave"}};
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_GROUP_MEMBER_OP_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }
 
@@ -249,7 +253,7 @@ void GroupService::DismissGroup(qint64 thread_id)
 {
     QJsonObject frame{{"fromuid", UserMgr::GetInstance()->GetUid()}, {"thread_id", thread_id},
         {"action", "dismiss"}};
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_GROUP_MEMBER_OP_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }
 
@@ -351,6 +355,6 @@ void GroupService::TransferOwner(qint64 thread_id, int target)
 {
     const QJsonObject frame{{"fromuid", UserMgr::GetInstance()->GetUid()}, {"thread_id", thread_id},
         {"action", "transfer_owner"}, {"target", target}};
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_GROUP_MEMBER_OP_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }

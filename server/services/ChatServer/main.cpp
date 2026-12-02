@@ -18,6 +18,8 @@
 #include <string>
 #include <thread>
 
+//启动顺序先建立基础设施和监听器，再登记实例；停机时先停止接入并结束业务线程。
+
 int main()
 {
 	Log::Init("ChatServer"); //日志最先初始化，后面所有启动与业务日志都走这里
@@ -66,8 +68,7 @@ int main()
 		service.RegisterServer(
 		    pointer_server); //将Cserver注册给ChatServiceImpl服务对象，方便处理踢人请求
 
-		//构建并启动gRPC服务器
-		std::unique_ptr<grpc::Server> server(builder.BuildAndStart());
+		std::unique_ptr<grpc::Server> server(builder.BuildAndStart()); //构建并启动gRPC服务器
 		//端口占用等原因可能使BuildAndStart返回空指针，启动失败时直接退出，不能继续调用Wait或Shutdown
 		if (!server) {
 			Log::Error() << "Cannot start gRPC server on " << server_address;
@@ -93,8 +94,7 @@ int main()
 		//将Cserver注册给逻辑类方便以后清除连接
 		LogicSystem::GetInstance()->SetServer(pointer_server);
 
-		//归档线程独立于事件循环：每天搬一批超过保留期的消息
-		ArchiveJanitor archive_janitor;
+		ArchiveJanitor archive_janitor; //归档线程独立于事件循环：每天搬一批超过保留期的消息
 		archive_janitor.Start();
 
 		io_context.run(); //运行io_context，开始处理事件循环，直到接收到停止信号
@@ -105,6 +105,7 @@ int main()
 		LogicSystem::GetInstance()->Stop(); //先排空业务线程，之后再清理会话和共享资源
 		pointer_server->Stop(); //停止 accept/timer 并清理会话；析构时重复调用是安全的
 		//停服会把每条连接的释放任务排进队列，这里等它们真正发给状态服务再退出
+		//等业务线程处理完后再排空断连释放队列。
 		StatusGrpcClient::GetInstance()->Shutdown();
 		pool->StopAfterDrain(); //让已投递的socket关闭和取消回调先完成，再回收会话IO线程
 		return 0;

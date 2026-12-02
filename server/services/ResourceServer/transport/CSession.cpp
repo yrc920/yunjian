@@ -15,6 +15,8 @@
 #include <string>
 #include <utility>
 
+//循环补齐资源帧头和包体。同一连接在认证后绑定固定 UID。
+
 namespace {
 constexpr int kMaxSendQueue = 1000; //发送队列最大长度
 }
@@ -32,7 +34,7 @@ CSession::~CSession() = default;
 
 tcp::socket& CSession::GetSocket()
 {
-	return _socket.LowestSocket();
+	return _socket.LowestSocket(); //把实际接入套接字提供给监听器，不改变连接的线程归属。
 }
 
 std::string& CSession::GetSessionId()
@@ -54,6 +56,7 @@ bool CSession::BindUser(int uid)
 void CSession::Start()
 {
 	auto self = shared_from_this();
+	//投递给所属事件循环，调用线程无需等待执行。
 	boost::asio::post(_socket.GetExecutor(), [self]() {
 		if (self->IsClosed())
 			return;
@@ -80,6 +83,7 @@ void CSession::Close()
 		return;
 
 	auto self = shared_from_this();
+	//投递给所属事件循环，调用线程无需等待执行。
 	boost::asio::post(_socket.GetExecutor(), [self]() { self->_socket.Close(); });
 }
 
@@ -123,6 +127,7 @@ void CSession::SendOnIO(std::string msg, std::uint16_t msgid)
 		return; //已有写操作在推进，等HandleWrite续写
 
 	auto& node = _send_que.front(); //队列空，当前就是队首
+	//把完整缓冲交给异步写入。
 	_socket.AsyncWrite(boost::asio::buffer(node->_data, node->_total_len),
 	    std::bind(
 	        &CSession::HandleWrite, this, std::placeholders::_1, shared_from_this())); //写完整帧
@@ -147,6 +152,7 @@ void CSession::HandleWrite(
 
 	if (!_send_que.empty() && !IsClosed()) { //还有排队帧且连接仍开着
 		auto& node = _send_que.front();
+		//把完整缓冲交给异步写入。
 		_socket.AsyncWrite(boost::asio::buffer(node->_data, node->_total_len),
 		    std::bind(
 		        &CSession::HandleWrite, this, std::placeholders::_1, shared_self)); //继续下一帧
@@ -246,14 +252,14 @@ void CSession::AsyncReadBody(std::size_t total_len)
 void CSession::asyncReadFull(char* out, std::size_t max_length,
     std::function<void(const boost::system::error_code&, std::size_t)> handler)
 {
-	//按包头或包体的期望长度直接填充目标缓冲。
-	asyncReadLen(out, 0, max_length, std::move(handler));
+	asyncReadLen(out, 0, max_length, std::move(handler)); //按包头或包体的期望长度直接填充目标缓冲。
 }
 
 void CSession::asyncReadLen(char* out, std::size_t read_len, std::size_t total_len,
     std::function<void(const boost::system::error_code&, std::size_t)> handler)
 {
 	auto self = shared_from_this(); //递归回调期间保持存活
+	//读取当前可用的一段字节。
 	_socket.AsyncReadSome(boost::asio::buffer(out + read_len, total_len - read_len),
 	    [out, read_len, total_len, handler = std::move(handler), self](
 	        const boost::system::error_code& ec, std::size_t bytes_transferred) {

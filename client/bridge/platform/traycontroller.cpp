@@ -8,6 +8,8 @@
 #include <QString>
 #include <QSystemTrayIcon>
 
+//用 Qt Widgets 接系统托盘和通知。整个聊天窗口仍由 QML 提供。
+
 TrayController::TrayController(QObject *parent) : QObject(parent)
 {
     if (!QSystemTrayIcon::isSystemTrayAvailable())
@@ -41,6 +43,7 @@ TrayController::TrayController(QObject *parent) : QObject(parent)
 
 TrayController::~TrayController()
 {
+    //退出前先隐藏系统托盘，再由父对象析构释放控件。
     if (_tray) {
         _tray->setContextMenu(nullptr);
         _tray->hide();
@@ -62,6 +65,7 @@ void TrayController::setTooltip(const QString &tooltip)
 
 void TrayController::showMessage(const QString &title, const QString &body, int msecs)
 {
+    //只有系统托盘可用时才向桌面发送通知。
     if (!_tray || !_tray->isVisible())
         return;
     _tray->showMessage(title, body, QSystemTrayIcon::Information, msecs);
@@ -69,6 +73,7 @@ void TrayController::showMessage(const QString &title, const QString &body, int 
 
 void TrayController::hide()
 {
+    //应用退出前将托盘图标从系统栏移除。
     if (_tray)
         _tray->hide();
 }

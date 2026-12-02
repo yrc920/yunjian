@@ -42,16 +42,17 @@ public:
 	//处理函数把回包推迟到哈希线程结果回来之后再发：
 	//HandleReq 看到这个标记就不自动写响应
 	void DeferResponse();
-	//在连接所属的 IO 线程调用：写入包体并发送
-	void SendDeferred(const std::string& body);
+	void SendDeferred(const std::string& body); //在连接所属的 IO 线程调用：写入包体并发送
 	//处理函数显式设定状态码（健康检查失败时回 503），HandleReq 不再覆盖
 	void SetResult(http::status status);
 
 	//请求体与 JSON 回包：入口处理器只依赖这两个方法，
 	//不必为了拼响应而成为 HttpConnection 的友元
 	std::string RequestBody() const { return beast::buffers_to_string(_request.body().data()); }
+	//把 JSON 装入当前响应的正文缓冲，并设置对应的内容类型。
 	void SetJsonResponse(const std::string& body)
 	{
+		//设置 JSON 内容类型，再把正文写入本连接的响应缓冲。
 		_response.set(http::field::content_type, "application/json");
 		beast::ostream(_response.body()) << body;
 	}

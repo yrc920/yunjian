@@ -1,3 +1,5 @@
+# 客户端可执行目标负责连接界面与业务库，并收齐各平台启动需要的资源。
+
 set(BRIDGE_SOURCES
     bridge/app/shellbridge.cpp
     bridge/auth/loginbridge.cpp

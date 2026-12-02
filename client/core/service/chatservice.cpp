@@ -19,6 +19,8 @@
 #include <QString>
 #include <QTimer>
 
+//把读游标、附件回包和实际显示进度接到消息状态。离开会话或切账号时收束在途任务。
+
 ChatService::~ChatService() = default;
 
 ChatService::ChatService()
@@ -61,6 +63,7 @@ ChatService::ChatService()
 
     //下载结果由资源网络线程发出，用 qApp 做上下文排队回主线程再改消息数据
     auto *file_tcp = FileTcpMgr::GetInstance().get();
+    //资源状态有变化时，在业务对象的线程中更新进度。
     QObject::connect(file_tcp, &FileTcpMgr::sig_download_progress, qApp,
         [this](const QString &name, qint64 current, qint64 total) {
             const auto it = _chat_downloads.constFind(name);
@@ -73,7 +76,7 @@ ChatService::ChatService()
             const auto it = _chat_downloads.find(name);
             if (it != _chat_downloads.end()) {
                 const ChatDownload task = it.value();
-                _chat_downloads.erase(it);
+                _chat_downloads.erase(it); //移除下载任务。
                 if (task.thumb) {
                     UserMgr::GetInstance()->SetVideoThumb(
                         task.name, path, QImageReader(path).size(), task.sender);
@@ -98,7 +101,7 @@ ChatService::ChatService()
             const auto it = _chat_downloads.find(name);
             if (it != _chat_downloads.end()) {
                 const ChatDownload task = it.value();
-                _chat_downloads.erase(it);
+                _chat_downloads.erase(it); //移除下载任务。
                 if (!task.path.isEmpty())
                     QFile::remove(task.path); //半截文件不能留，重试时从第一片覆盖
                 if (!task.thumb)
@@ -106,6 +109,7 @@ ChatService::ChatService()
             }
             pumpDownloads();
         });
+    //把断开事件交给会话层。
     QObject::connect(file_tcp, &FileTcpMgr::sig_connection_closed, qApp, [this] {
         //资源连接断开后这些下载不会再有回包，清掉记录并删掉半截文件
         for (auto it = _chat_downloads.constBegin(); it != _chat_downloads.constEnd(); ++it) {
@@ -115,7 +119,7 @@ ChatService::ChatService()
             if (!it.value().thumb)
                 UserMgr::GetInstance()->FailResourceDownload(it->name, it->sender);
         }
-        _chat_downloads.clear();
+        _chat_downloads.clear(); //清空下载任务。
         _download_queue.clear(); //重连后由 RetryImageDownloads 按消息重新排队
     });
     //登录时图片通知可能先于资源连接到达，连接就绪后统一补发一次；
@@ -134,13 +138,14 @@ ChatService::ChatService()
             _read_confirmed[threadId] = qMax(_read_confirmed.value(threadId), messageId);
         }
     });
+    //把断开事件交给会话层。
     QObject::connect(tcp, &TcpMgr::sig_connection_closed, qApp, [this] { _read_pending.clear(); });
     //换账号前把上一个账号的待上传图、在途下载和排队任务一起作废，
     //否则新账号可能继续按旧资源名下载，文件会落到新账号目录里
     QObject::connect(UserMgr::GetInstance().get(), &UserMgr::SessionCleared,
         UserMgr::GetInstance().get(), [this] {
-            _pending_images.clear();
-            _pending_resources.clear();
+            _pending_images.clear(); //清空待上传任务表。
+            _pending_resources.clear(); //清空待上传任务表。
             _pending_videos.clear();
             for (const auto &job : std::as_const(_media_jobs))
                 job->store(true);
@@ -155,8 +160,8 @@ ChatService::ChatService()
                 if (!it.value().path.isEmpty())
                     QFile::remove(it.value().path);
             }
-            _chat_downloads.clear();
-            _download_queue.clear();
+            _chat_downloads.clear(); //清空下载任务。
+            _download_queue.clear(); //清空下载任务。
         });
 }
 
@@ -171,6 +176,7 @@ void ChatService::MarkSessionRead(qint64 threadId, qint64 presentedId)
     if (presentedId > 0)
         _read_presented[threadId] = qMax(_read_presented.value(threadId), presentedId);
     const qint64 lastId = _read_presented.value(threadId);
+    //比较消息号，避免旧回执把游标向后改。
     if (lastId > 0 && lastId >= mgr->LastMessageId(threadId))
         mgr->ClearThreadUnread(threadId);
     if (lastId <= 0 || _read_confirmed.value(threadId) >= lastId ||
@@ -194,7 +200,7 @@ void ChatService::sendReadCursor(qint64 threadId, qint64 lastId, bool retry)
     QJsonObject frame;
     frame["thread_id"] = threadId;
     frame["message_id"] = lastId;
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_MARK_READ_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }
 
@@ -205,6 +211,6 @@ void ChatService::RecallMessage(qint64 messageId)
         return;
     QJsonObject frame;
     frame["message_id"] = messageId;
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_RECALL_MSG_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }

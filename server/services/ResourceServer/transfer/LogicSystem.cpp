@@ -16,6 +16,8 @@
 #include <string>
 #include <utility>
 
+//资源请求按连接分到固定逻辑线程。续传进度在内存和 Redis 中分别承担热路径与重连恢复。
+
 namespace {
 constexpr int kLogicWorkerCount = 4; //按会话分派的逻辑线程数
 constexpr int kUploadProgressTtlSeconds = 3600; //续传进度保留一小时
@@ -30,7 +32,7 @@ LogicSystem::LogicSystem()
 
 LogicSystem::~LogicSystem()
 {
-	Stop();
+	Stop(); //使基类析构时可以访问派生类的析构函数。
 }
 
 void LogicSystem::PostMessage(std::shared_ptr<LogicNode> msg)
@@ -53,7 +55,7 @@ void LogicSystem::Stop()
 namespace {
 std::string UploadKey(int uid, const std::string& md5)
 {
-	return "file_upload_" + std::to_string(uid) + "_" + md5;
+	return "file_upload_" + std::to_string(uid) + "_" + md5; //以所有者和摘要组成续传的唯一索引。
 }
 }
 
@@ -117,7 +119,7 @@ bool LogicSystem::LoadFileInfo(int uid, const std::string& md5, std::shared_ptr<
 
 	auto loaded = std::make_shared<FileInfo>();
 	loaded->_md5 = md5;
-	loaded->_digest = root.get("digest", md5).asString();
+	loaded->_digest = root.get("digest", md5).asString(); //本地对象保存这次取得的文件摘要。
 	loaded->_message_id = root.get("message_id", Json::Int64(0)).asInt64();
 	loaded->_file_path = root["file_path"].asString(); //首次上传时确定的路径
 	loaded->_name = root["name"].asString(); //文件名
@@ -136,7 +138,7 @@ bool LogicSystem::LoadFileInfo(int uid, const std::string& md5, std::shared_ptr<
 	//续传必须以实际文件长度为准：按完整分片对齐，崩溃留下的半个分片截掉，
 	//否则客户端从旧偏移继续追加会把重复字节写进文件
 	boost::system::error_code ec;
-	const auto bytes = boost::filesystem::file_size(loaded->_file_path, ec);
+	const auto bytes = boost::filesystem::file_size(loaded->_file_path, ec); //从文件系统获取实际大小。
 	if (ec)
 		return false; //Redis 有进度但磁盘没有文件，按全新上传处理（首片会截断重建）
 	const long long complete_seq = static_cast<long long>(bytes) / wire::fileChunkBytes;

@@ -3,6 +3,8 @@ import QtCore
 import QtQuick.Window
 import YunJian
 
+// Loader 按应用会话状态加载认证或聊天页。宿主窗口负责记尺寸、通知和中断遮罩。
+
 // 窗口负责页面装载、窗口尺寸和会话中断提示。
 // 认证页固定窄窗，聊天页给最小尺寸并尽量保留用户已拉大的窗口。
 Window {
@@ -36,6 +38,7 @@ Window {
         onTriggered: window.saveGeometry()
     }
     function saveGeometry() {
+        // 只记住正常显示的聊天窗口几何，登录页的小尺寸不写进聊天偏好。
         if (shell.page !== "chat" || !visible)
             return
         windowPrefs.chatWidth = width
@@ -49,6 +52,7 @@ Window {
     onYChanged: if (shell.page === "chat" && visible) windowSaver.restart()
 
     onClosing: (close) => {
+        // 普通关闭可以把聊天窗收回托盘，退出进程另由应用退出流程处理。
         if (!quitting && tray.available && shell.page === "chat") {
             close.accepted = false
             window.hide()
@@ -65,17 +69,17 @@ Window {
             ? "云笺 · " + shell.unreadTotal + " 条未读" : "云笺"
 
         onOpenRequested: {
-            window.show()
+            window.show() // 从托盘恢复窗口后，把焦点切回前台。
             window.raise()
             window.requestActivate()
         }
         onQuitRequested: {
             window.quitting = true
             tray.hide()
-            Qt.quit()
+            Qt.quit() // 请求退出事件循环。
         }
         onMessageClicked: {
-            window.show()
+            window.show() // 先唤起窗口，再导航到桌面通知携带的会话。
             window.raise()
             window.requestActivate()
             if (loader.item && loader.item.chatBridge && notifyThread > 0)
@@ -87,6 +91,7 @@ Window {
     Connections {
         target: shell
         function onMessageArrived(title, body, threadId, threadType, peerUid) {
+            // 记录这条通知的目标会话，然后按应用当前前后台状态决定是否通知。
             notifyThread = threadId
             notifyKind = threadType
             notifyPeer = peerUid
@@ -105,6 +110,7 @@ Window {
     }
 
     function pageFile(name) {
+        // 将应用外壳的页面标识对应到 Loader 加载的页面文件。
         if (name === "chat") return "ChatWindow.qml"
         if (name === "register") return "Register.qml"
         if (name === "reset") return "Reset.qml"
@@ -164,12 +170,13 @@ Window {
         const fadePage = name !== "chat" && lastPage !== "" && lastPage !== "chat"
         lastPage = name
         loader.opacity = fadePage ? 0 : 1
-        loader.setSource(pageFile(name))
+        loader.setSource(pageFile(name)) // 设置预览或加载来源。
         if (fadePage)
             pageFade.restart()
     }
     // 系统外观由平台上报，Unknown 视为浅色；是否采纳由 Theme 的跟随开关决定
     function syncSystemScheme() {
+        // 把操作系统深浅色偏好传给应用主题。
         Theme.systemDark = Qt.styleHints.colorScheme === Qt.ColorScheme.Dark
     }
     Connections {
@@ -193,7 +200,7 @@ Window {
 
     // 标题栏与界面外观保持一致：macOS 隐藏标题文字，并在深色下把标题栏一起变深
     function syncChrome() {
-        WindowChrome.apply(window, Theme.dark)
+        WindowChrome.apply(window, Theme.dark) // 应用主题改变后，同步窗口外框的深浅色。
     }
     Connections {
         target: Theme
@@ -202,6 +209,7 @@ Window {
     Connections {
         target: shell
         function onAccountClosed() {
+            // 退出聊天之前先结束模态确认框，避免遮罩残留到登录窗。
             if (loader.item && loader.item.closeAccountDialog)
                 loader.item.closeAccountDialog()
             AuthDraft.user = ""
@@ -298,8 +306,7 @@ Window {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            // 一键切换：点了就换，跟随系统的三选一留在设置页
-            onClicked: Theme.toggleMode()
+            onClicked: Theme.toggleMode() // 一键切换：点了就换，跟随系统的三选一留在设置页
         }
     }
 

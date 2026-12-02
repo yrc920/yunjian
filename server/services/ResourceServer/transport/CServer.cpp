@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+//接入和会话登记在监听器完成。每个资源连接独立处理帧和传输身份。
+
 CServer::CServer(boost::asio::io_context& io_context, short port, std::shared_ptr<TlsContext> tls)
     //监听所有IPv4地址
     : _port(port), _acceptor(io_context, tcp::endpoint(tcp::v4(), port)), _tls(std::move(tls))
@@ -53,6 +55,7 @@ void CServer::StartAccept()
 
 	auto& io_context = IOContextPool::GetInstance()->GetIOContext(); //轮询一个IO线程
 	auto session = std::make_shared<CSession>(io_context, this, _tls); //新会话属于该IO线程
+	//挂起下一个新连接的接收。
 	_acceptor.async_accept(session->GetSocket(), std::bind(&CServer::HandleAccept, this, session,
 	                                                 std::placeholders::_1)); //异步等待下一个连接
 }

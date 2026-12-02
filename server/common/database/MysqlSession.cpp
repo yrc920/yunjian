@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+//同步调用在会话的事件循环里执行异步网络操作，通过取消和计时限制等待。
+
 namespace {
 
 namespace asio = boost::asio;
@@ -26,7 +28,7 @@ std::string Describe(const boost::system::error_code& ec, const mysql::diagnosti
 
 mysql::connect_params MakeConnectParams(const MysqlConnectOptions& options)
 {
-	mysql::connect_params params;
+	mysql::connect_params params; //从服务配置整理数据库连接需要的地址、账号和 schema。
 	params.server_address.emplace_host_and_port(
 	    options.host, static_cast<unsigned short>(options.port));
 	params.username = options.user;
@@ -101,6 +103,7 @@ std::int64_t MysqlFieldToInt64(const boost::mysql::field_view& value)
 
 std::string MysqlFieldToString(const boost::mysql::field_view& value)
 {
+	//按数据库字段的实际类型取值，避免把数字列当成字符串视图。
 	switch (value.kind()) {
 	case boost::mysql::field_kind::null:
 		return {};
@@ -121,7 +124,7 @@ std::string MysqlFieldToString(const boost::mysql::field_view& value)
 
 MysqlRow MysqlResult::fetchOne()
 {
-	const auto rows = _results.rows();
+	const auto rows = _results.rows(); //读取完结果集后返回空行；每次成功读取后推进下一个下标。
 	if (_index >= rows.size())
 		return MysqlRow();
 	return MysqlRow(rows.at(_index++));
@@ -129,7 +132,7 @@ MysqlRow MysqlResult::fetchOne()
 
 MysqlResult MysqlStatement::execute()
 {
-	return _session.Execute(_text, _params);
+	return _session.Execute(_text, _params); //把准备好的 SQL 与当前参数交给拥有语句缓存的会话。
 }
 
 MysqlSession::MysqlSession(MysqlConnectOptions options)
@@ -161,8 +164,7 @@ bool MysqlSession::Connect()
 		return false;
 	}
 
-	//先标记可用：下面的 SET 也走 Execute，会检查这个标志
-	_open = true;
+	_open = true; //先标记可用：下面的 SET 也走 Execute，会检查这个标志
 
 	//会话级上限：慢查询与锁等待由 MySQL 主动中止，客户端 deadline 再兜底一层。
 	//个别兼容实现（MariaDB）不认这些变量，设不上只告警，不影响连接可用
@@ -197,6 +199,7 @@ MysqlResult MysqlSession::Execute(const std::string& text, const std::vector<Mys
 		mysql::diagnostics diag;
 		const boost::system::error_code ec =
 		    RunWithDeadline(_context, _options.query_timeout, [&](auto handler) {
+			    //将完成回调移交给下一步异步操作。
 			    _connection.async_execute(text, results, diag, std::move(handler));
 		    });
 		if (ec) {

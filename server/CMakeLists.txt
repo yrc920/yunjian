@@ -1,3 +1,5 @@
+# 服务端入口先准备公共依赖和协议目标，各服务再在自己的目录声明编译单元。
+
 #  YunJian Server — 后端微服务（CMake 构建）
 #
 #  技术栈: C++20 + gRPC + protobuf + boost::asio/beast + hiredis

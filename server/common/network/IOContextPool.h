@@ -22,7 +22,7 @@ public:
 
 	IOContextPool(const IOContextPool&) = delete;
 	IOContextPool& operator=(const IOContextPool&) = delete;
-	~IOContextPool();
+	~IOContextPool(); //销毁线程池前，确保各事件循环都停止运行。
 
 	boost::asio::io_context& GetIOContext(); //轮询取一个事件循环
 	void Stop(); //停止事件循环，丢弃未执行的回调
@@ -30,10 +30,11 @@ public:
 	void StopAfterDrain();
 
 private:
+	//创建固定数量的循环，每个循环对应一条工作线程。
 	explicit IOContextPool(std::size_t size = std::thread::hardware_concurrency());
 
-	std::vector<IOContext> _ioContexts;
-	std::vector<WorkPtr> _works;
-	std::vector<std::thread> _threads;
-	std::size_t _nextIOContext;
+	std::vector<IOContext> _ioContexts; //给各连接分配的执行上下文。
+	std::vector<WorkPtr> _works; //无待处理回调时维持对应循环存活。
+	std::vector<std::thread> _threads; //执行 io_context::run 的线程。
+	std::size_t _nextIOContext; //下一次轮询取用的位置，由接入线程推进。
 };

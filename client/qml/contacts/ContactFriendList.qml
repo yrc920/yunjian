@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import YunJian
 
+// 联系人行打开资料。再次选择当前行时退出选中，让右侧回到占位。
+
 ListView {
     id: friendsList
 
@@ -38,8 +40,14 @@ ListView {
     spacing: 2
     boundsBehavior: Flickable.StopAtBounds
     activeFocusOnTab: true
-    Keys.onDownPressed: (event) => { friendsList.step(1); event.accepted = true }
-    Keys.onUpPressed: (event) => { friendsList.step(-1); event.accepted = true }
+    Keys.onDownPressed: (event) => {
+        friendsList.step(1);
+        event.accepted = true
+    }
+    Keys.onUpPressed: (event) => {
+        friendsList.step(-1);
+        event.accepted = true
+    }
 
     // 联系人列表顶部固定「新的朋友」；没有好友但有申请时只显示这一行
     header: Item {
@@ -159,10 +167,21 @@ ListView {
         Keys.onSpacePressed: activate()
         Keys.onReturnPressed: activate()
         Keys.onEnterPressed: activate()
-        Keys.onDownPressed: (event) => { friendsList.step(1); event.accepted = true }
-        Keys.onUpPressed: (event) => { friendsList.step(-1); event.accepted = true }
-        Keys.onEscapePressed: (event) => { friendsList.searchFocusRequested(); event.accepted = true }
+        Keys.onDownPressed: (event) => {
+            friendsList.step(1);
+            event.accepted = true
+        }
+        Keys.onUpPressed: (event) => {
+            friendsList.step(-1);
+            event.accepted = true
+        }
+        // Esc 结束当前输入或选中状态，交给调用方恢复焦点。
+        Keys.onEscapePressed: (event) => {
+            friendsList.searchFocusRequested();
+            event.accepted = true
+        }
         onActiveFocusChanged: {
+            // 键盘焦点进入时同步当前选中控件与列表位置。
             if (activeFocus)
                 friendsList.positionViewAtIndex(index, ListView.Contain)
         }

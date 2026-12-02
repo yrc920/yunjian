@@ -8,6 +8,8 @@
 #include <memory>
 #include <string>
 
+//数据库用于校验资源引用和更新落盘状态，文件本体由存储线程管理。
+
 MysqlDao::MysqlDao()
 {
 	//连接参数从 [Mysql] 段读：Host/Port/User/Passwd/Schema，可选 QueryTimeoutMs/PoolSize
@@ -28,6 +30,7 @@ std::shared_ptr<UserInfo> MysqlDao::GetUser(int uid)
 
 	try {
 		auto res =
+		    //从账号资料读取这次处理需要的数据。
 		    con->sql(
 		           "SELECT uid, name, email, nick, `desc`, sex, icon FROM user WHERE uid = ?") //只查需要的列
 		        .bind(uid)
@@ -83,6 +86,7 @@ bool MysqlDao::CanAccessResource(
 	try {
 		if (message_id == 0) {
 			auto icon =
+			    //从账号资料读取这次处理需要的数据。
 			    con->sql("SELECT 1 FROM user WHERE uid = ? AND icon = ? AND deleted_at IS NULL")
 			        .bind(owner)
 			        .bind(name)
@@ -124,7 +128,7 @@ bool MysqlDao::CanAccessResource(
 			return false;
 
 		const int type = row[0].get<int>();
-		const auto content = row[1].get<std::string>();
+		const auto content = row[1].get<std::string>(); //从结果行取消息正文。
 		if (type == 1)
 			return content == name;
 		if (type != 2 && type != 3)
@@ -155,6 +159,7 @@ bool MysqlDao::HasResourceReference(int owner, const std::string& name)
 		    "BINARY LOWER(JSON_UNQUOTE(JSON_EXTRACT(content,'$.resource'))) = BINARY LOWER(?) "
 		    "OR BINARY LOWER(JSON_UNQUOTE(JSON_EXTRACT(content,'$.thumb'))) = BINARY LOWER(?) "
 		    "ELSE TRUE END LIMIT 1";
+		//从账号资料读取这次处理需要的数据。
 		auto row = con->sql("SELECT 1 FROM user WHERE uid=? AND icon=? "
 		                    "UNION ALL SELECT 1 FROM conversation WHERE icon_owner=? AND icon=? "
 		                    "UNION ALL (SELECT 1 FROM chat_message" +

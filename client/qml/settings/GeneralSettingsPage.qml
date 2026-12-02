@@ -1,5 +1,7 @@
 import QtQuick
 
+// 外观选择即时生效；清理聊天记录或附件需要经过各自的确认流程。
+
 // 通用设置只管理这台设备的数据；清理操作统一走 ConfirmDialog。
 Item {
     id: root
@@ -154,7 +156,7 @@ Item {
                 actionMode: true
                 actionText: "清理"
                 onActionTriggered: {
-                    root.pending = "media"
+                    root.pending = "media" // 这里只记要清附件缓存，实际清理由确认框统一执行。
                     confirm.ask()
                 }
             }
@@ -165,7 +167,7 @@ Item {
                 actionMode: true
                 actionText: "清理"
                 onActionTriggered: {
-                    root.pending = "history"
+                    root.pending = "history" // 聊天记录有单独的确认内容，用 pending 区分两种清理。
                     confirm.ask()
                 }
             }
@@ -209,6 +211,7 @@ Item {
         confirmText: root.pending === "history" ? "清除聊天记录" : "清理文件"
         danger: true
         onConfirmed: {
+            // 确认后才把选定的目标交给业务入口，关闭弹层本身不会提交。
             if (root.controller) {
                 if (root.pending === "history")
                     root.controller.clearAllHistory()

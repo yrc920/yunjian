@@ -15,6 +15,8 @@
 #include <QVector>
 #include <QWheelEvent>
 
+//用确定的消息序列检查跟随最新、上拉补页和搜索定位时的滚动位置。
+
 namespace {
 
 class Messages : public QAbstractListModel
@@ -24,21 +26,23 @@ public:
 
     int rowCount(const QModelIndex &parent = {}) const override
     {
-        return parent.isValid() ? 0 : rows.size();
+        return parent.isValid() ? 0 : rows.size(); //只有顶层行可被列表读取，非顶层索引不提供行数。
     }
 
     QVariant data(const QModelIndex &index, int role) const override
     {
+        //根据当前数据是否可用，选择实际值或默认结果。
         return index.isValid() && role == Serial ? QVariant(rows.at(index.row())) : QVariant();
     }
 
+    //这里定义 QML 委托可以读取的字段名称。
     QHash<int, QByteArray> roleNames() const override { return {{Serial, "serial"}}; }
 
     void insert(int index, int first, int count)
     {
         beginInsertRows({}, index, index + count - 1);
         for (int offset = 0; offset < count; ++offset)
-            rows.insert(index + offset, first + offset);
+            rows.insert(index + offset, first + offset); //登记到查询结果。
         endInsertRows();
     }
 
@@ -77,7 +81,7 @@ void ChatTimelineTest::init()
     messages->insert(0, 100, 80);
     view = std::make_unique<QQuickView>();
     view->setResizeMode(QQuickView::SizeRootObjectToView);
-    view->resize(600, 420);
+    view->resize(600, 420); //调整缓冲或结果的大小。
     auto makeComponent = [this](const QByteArray &source) {
         auto *component = new QQmlComponent(view->engine(), view.get());
         component->setData(source, QUrl());
@@ -98,7 +102,7 @@ void ChatTimelineTest::init()
         {"footer", QVariant::fromValue(footer)},
         {"model", QVariant::fromValue(messages.get())},
     });
-    view->setSource(QUrl::fromLocalFile(QStringLiteral(YUNJIAN_TIMELINE_FILE)));
+    view->setSource(QUrl::fromLocalFile(QStringLiteral(YUNJIAN_TIMELINE_FILE))); //设置预览或加载来源。
     QVERIFY2(view->rootObject(), qPrintable(view->errors().value(0).toString()));
     timeline = view->rootObject();
     QCOMPARE(timeline->property("count").toInt(), 80);
@@ -114,7 +118,7 @@ void ChatTimelineTest::cleanup()
 {
     timeline = nullptr;
     view.reset();
-    messages.reset();
+    messages.reset(); //释放这批消息。
 }
 
 bool ChatTimelineTest::atHistoryEnd() const
@@ -126,6 +130,7 @@ bool ChatTimelineTest::atHistoryEnd() const
 
 QQuickItem *ChatTimelineTest::rowAt(int row) const
 {
+    //用 Qt 的方法按行取委托。没有被实例化的行可能取不到对象。
     QQuickItem *item = nullptr;
     QMetaObject::invokeMethod(
         timeline, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, item), Q_ARG(int, row));
@@ -134,7 +139,7 @@ QQuickItem *ChatTimelineTest::rowAt(int row) const
 
 void ChatTimelineTest::scroll(int delta)
 {
-    const QPointF position(300, 100);
+    const QPointF position(300, 100); //在列表内容区域发送滚轮事件，让视图自己更新位置。
     QWheelEvent event(position, view->mapToGlobal(position.toPoint()), {}, QPoint(0, delta),
         Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     QCoreApplication::sendEvent(view.get(), &event);
@@ -169,7 +174,7 @@ void ChatTimelineTest::prependingHistoryKeepsVisibleAnchor()
     QVERIFY(pages.isValid());
 
     QVERIFY(QMetaObject::invokeMethod(timeline, "requestPage", Q_ARG(QVariant, QVariant(true))));
-    QCOMPARE(pages.size(), 1);
+    QCOMPARE(pages.size(), 1); //检查本地记录保留的消息条数。
     QCOMPARE(pages.first().first().toBool(), true);
     QTRY_VERIFY(rowAt(24));
     QCOMPARE(rowAt(24)->property("serial").toInt(), 104);
@@ -189,7 +194,7 @@ void ChatTimelineTest::searchResultCanContinueToNewerPages()
     QSignalSpy pages(timeline, SIGNAL(pageRequested(bool)));
     QVERIFY(pages.isValid());
     QVERIFY(QMetaObject::invokeMethod(timeline, "flick", Q_ARG(qreal, 0), Q_ARG(qreal, -2400)));
-    QTRY_COMPARE_WITH_TIMEOUT(pages.size(), 1, 3500);
+    QTRY_COMPARE_WITH_TIMEOUT(pages.size(), 1, 3500); //检查本地记录保留的消息条数。
     QVERIFY(timeline->property("contentY").toReal() > oldY);
     QCOMPARE(pages.first().first().toBool(), false);
     QVERIFY(!timeline->property("hasNewer").toBool());

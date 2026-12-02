@@ -11,9 +11,12 @@
 #include <string>
 
 //只去掉空白，字段内容与类型不变，客户端的解析结果完全一致
+
+//长连接与 RPC 共用紧凑 JSON。解析失败留给协议入口转成对应错误码。
+
 inline std::string JsonToCompact(const Json::Value& value)
 {
-	Json::StreamWriterBuilder builder;
+	Json::StreamWriterBuilder builder; //禁用 JSON 缩进，避免在长连接中发送不需要的空白。
 	builder["indentation"] = "";
 	builder["emitUTF8"] = true;
 	return Json::writeString(builder, value);
@@ -23,7 +26,7 @@ inline std::string JsonToCompact(const Json::Value& value)
 //解析失败返回 false，out 不保证是对象；调用方仍需检查 isObject
 inline bool JsonFromString(const std::string& text, Json::Value& out)
 {
-	Json::CharReaderBuilder builder;
+	Json::CharReaderBuilder builder; //在指定字节范围上解析，不把包体当成以零结尾的 C 字符串。
 	builder["collectComments"] = false;
 	std::string errors;
 	std::unique_ptr<Json::CharReader> reader(builder.newCharReader());

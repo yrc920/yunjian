@@ -1,9 +1,8 @@
 import QtQuick
 import YunJian
 
-// 设置索引：文字分组标签 + 单行条目 + 底部固定退出。
-// 索引只展示导航所需的信息，具体设置在右侧页面。
-// 窄窗收成 72 头像条：入口贴顶，退出贴底。
+// 设置索引按账号、应用和关于分组。窄栏改用图标入口，选中的页面仍由 bridge 决定。
+// 退出登录在两种宽度下都固定在栏底。
 Rectangle {
     id: root
     property var controller
@@ -171,6 +170,7 @@ Rectangle {
             Accessible.onPressAction: activate()
             Keys.onReturnPressed: activate()
             Keys.onSpacePressed: activate()
+            // 把当前入口的激活交给页面，鼠标和键盘走同一个动作。
             function activate() { if (root.controller) root.controller.askLogout() }
 
             Rectangle {
@@ -228,6 +228,7 @@ Rectangle {
             Accessible.onPressAction: activate()
             Keys.onReturnPressed: activate()
             Keys.onSpacePressed: activate()
+            // 把当前入口的激活交给页面，鼠标和键盘走同一个动作。
             function activate() { if (root.controller) root.controller.openMyProfile() }
 
             Rectangle {
@@ -273,6 +274,7 @@ Rectangle {
             Accessible.onPressAction: activate()
             Keys.onReturnPressed: activate()
             Keys.onSpacePressed: activate()
+            // 把当前入口的激活交给页面，鼠标和键盘走同一个动作。
             function activate() { if (root.controller) root.controller.openGeneralSettings() }
 
             Rectangle {

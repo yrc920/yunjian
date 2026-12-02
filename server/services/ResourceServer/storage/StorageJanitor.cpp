@@ -16,6 +16,8 @@
 #include <string>
 #include <thread>
 
+//回收从小批量文件开始。清理前重新核对活跃上传和数据库引用。
+
 namespace {
 constexpr int kDefaultStaleHours = 24;
 constexpr int kDefaultSweepMinutes = 60;
@@ -38,7 +40,7 @@ void Sweep(const boost::filesystem::path& root,
 	if (cursor == end)
 		cursor = boost::filesystem::recursive_directory_iterator(root, ec);
 
-	const auto now = std::time(nullptr);
+	const auto now = std::time(nullptr); //记录本次处理的时刻，用于下面的比较或入库。
 	int checked = 0;
 	for (int visited = 0; cursor != end && !ec && visited < 4096 && checked < 128; ++visited) {
 		const auto path = cursor->path();
@@ -54,6 +56,7 @@ void Sweep(const boost::filesystem::path& root,
 			continue;
 
 		boost::system::error_code error;
+		//只把普通文件当成可以处理的附件。
 		if (!boost::filesystem::is_regular_file(boost::filesystem::symlink_status(path, error)) ||
 		    error)
 			continue;
@@ -80,6 +83,7 @@ void Sweep(const boost::filesystem::path& root,
 		++checked;
 		if (MysqlDao::GetInstance()->HasResourceReference(owner, name))
 			continue;
+		//释放不再需要的本机文件。
 		if (boost::filesystem::remove(path, error))
 			Log::Info() << "[janitor] removed " << (partial ? "partial" : "unreferenced")
 			            << " resource " << path.string();
@@ -95,6 +99,7 @@ StorageJanitor::~StorageJanitor()
 
 void StorageJanitor::Start()
 {
+	//启动资源目录巡检线程。
 	if (_thread.joinable())
 		return;
 	_thread = std::thread(&StorageJanitor::Loop, this);
@@ -104,6 +109,7 @@ void StorageJanitor::Stop()
 {
 	{
 		std::lock_guard<std::mutex> lock(_mutex);
+		//用原子交换认领这次收尾，重复路径看见已经置位。
 		if (_stop.exchange(true))
 			return; //已经停过
 	}
@@ -136,7 +142,7 @@ void StorageJanitor::Loop()
 		} catch (std::exception& e) {
 			Log::Error() << "[janitor] sweep failed: " << e.what();
 		}
-		lock.lock();
+		lock.lock(); //重新取得共享状态的锁。
 
 		interval = std::chrono::minutes(sweep_minutes);
 	}

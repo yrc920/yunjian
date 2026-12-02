@@ -14,16 +14,19 @@
 #include <sys/time.h>
 #endif
 
+//Redis 命令借连接执行，失效连接由池回收补建。业务线程在取连接时有等待上限。
+
 namespace {
 //建连与命令都要有上限：Redis 不可达时不能让业务线程永久阻塞
 struct timeval ConnectTimeout()
 {
+	//建立连接允许有限等待，Redis 不通时不会一直卡着业务启动。
 	return timeval{1, 500000};
 }
 
 struct timeval CommandTimeout()
 {
-	return timeval{2, 0};
+	return timeval{2, 0}; //读取命令响应也有超时上限，慢连接不能一直占住池内名额。
 }
 
 //借出的连接必须归还：所有命令实现共用一个守卫，避免每条命令手写 returnConnection
@@ -183,7 +186,7 @@ redisContext* RedisConPool::getConnection()
 	if (!ready) {
 		//唤醒补池线程尽快重建；Redis 恢复后不必再等完整的巡检周期
 		_check_requested = true;
-		lock.unlock();
+		lock.unlock(); //先释放共享状态的锁，再做后续操作。
 		_check_cond.notify_one();
 		Log::Warn() << "[redis] no connection available, wait timed out";
 		return nullptr;
@@ -228,6 +231,7 @@ void RedisConPool::Close()
 {
 	{
 		std::lock_guard<std::mutex> lock(_mutex);
+		//用原子交换认领这次收尾，重复路径看见已经置位。
 		if (_stop.exchange(true))
 			return; //重复 Close 只做一次
 	}
@@ -259,7 +263,7 @@ RedisMgr::RedisMgr()
 
 RedisMgr::~RedisMgr()
 {
-	Close();
+	Close(); //关闭进程内的 Redis 连接池。
 }
 
 bool RedisMgr::Ping()
@@ -373,6 +377,7 @@ int RedisMgr::SetNxEx(const std::string& key, const std::string& value, int seco
 	return result;
 }
 
+//脚本所有键和参数分别传给 Redis；本函数只交回成功得到的结果对象。
 redisReply* RedisMgr::Eval(const std::string& script, const std::vector<std::string>& keys,
     const std::vector<std::string>& args)
 {
@@ -424,6 +429,7 @@ bool RedisMgr::HGetAll(const std::string& key, std::map<std::string, std::string
 
 void RedisMgr::Close()
 {
+	//结束共享连接池的借还，正在等待的线程由池唤醒。
 	if (_con_pool)
 		_con_pool->Close();
 }

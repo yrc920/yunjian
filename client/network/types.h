@@ -6,8 +6,7 @@
 #include <QString>
 
 struct ServerInfo {
-    //跨线程投递要求默认构造与可拷贝
-    ServerInfo() = default;
+    ServerInfo() = default; //跨线程投递要求默认构造与可拷贝
     QString Host; //服务器地址
     QString Port; //服务器端口
     QString Token; //用户令牌
@@ -42,7 +41,7 @@ enum class TransportError {
 };
 
 //由入口读取配置，网络线程启动后只读。
-inline QString gate_url_prefix;
-inline bool tcp_tls_enabled = false;
+inline QString gate_url_prefix; //含协议与主机的网关 URL，认证接口在其后拼路径。
+inline bool tcp_tls_enabled = false; //聊天与资源 TCP 通道的 TLS 开关。
 
 Q_DECLARE_METATYPE(ReqId)

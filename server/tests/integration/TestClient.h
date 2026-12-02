@@ -9,6 +9,8 @@
 #include <string_view>
 #include <utility>
 
+//集成测试走正式 HTTP 与 TCP 协议；请求、响应和主动推送分别读取。
+
 namespace integration {
 
 struct Endpoint {

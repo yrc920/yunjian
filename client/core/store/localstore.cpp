@@ -18,6 +18,8 @@
 #include <QStringList>
 #include <QVariant>
 
+//每个登录账号各有一个 SQLite 文件。关闭连接前合并 WAL，避免从不完整的主文件恢复。
+
 namespace {
 constexpr int kSchemaVersion = 7;
 const char *kConnectionName = "yunjian_local";
@@ -40,6 +42,7 @@ void RestrictPermissions(const QString &path, bool directory)
 //关闭本地缓存时跳过持久化，当前会话仍可使用内存状态。
 bool CacheEnabled()
 {
+    //通过 Qt 的本机设置读取或写回该项偏好。
     QSettings settings(
         QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("config.ini")),
         QSettings::IniFormat);
@@ -55,7 +58,7 @@ bool CacheEnabled()
 //SQLite 的明文文件有固定的 16 字节标识。
 bool IsPlaintextDatabase(const QString &path)
 {
-    QFile file(path);
+    QFile file(path); //读取固定文件头来判断这是不是普通 SQLite 文件。
     if (!file.open(QIODevice::ReadOnly))
         return false;
     const QByteArray head = file.read(16);
@@ -68,7 +71,7 @@ LocalStore::LocalStore() = default;
 
 LocalStore::~LocalStore()
 {
-    Close();
+    Close(); //析构前关闭账号缓存的数据库连接。
 }
 
 //每个账号使用独立的缓存库。库结构无法使用时，保留备份并重建，
@@ -84,7 +87,7 @@ bool LocalStore::Open(int uid)
     if (!openAt(uid))
         return false;
     if (migrate()) {
-        _ready = true;
+        _ready = true; //更新会话就绪标志，后续入口会据此判断能否继续。
         return true;
     }
 
@@ -103,7 +106,7 @@ bool LocalStore::Open(int uid)
         Close();
         return false;
     }
-    _ready = true;
+    _ready = true; //更新会话就绪标志，后续入口会据此判断能否继续。
     return true;
 }
 
@@ -116,6 +119,7 @@ bool LocalStore::openAt(int uid)
         return false;
     }
     const QString dir = QDir(root).filePath(QStringLiteral("users/%1").arg(uid));
+    //先建好保存目录，之后才能创建目标文件。
     if (!QDir().mkpath(dir)) {
         qCWarning(lcStore) << "[store] 创建账号目录失败" << dir;
         return false;
@@ -134,9 +138,10 @@ bool LocalStore::openAt(int uid)
     if (!_db.open()) {
         qCWarning(lcStore) << "[store] 打开数据库失败" << _path << _db.lastError().text();
         _db = QSqlDatabase();
+        //从 Qt 释放这个命名的数据库连接。
         QSqlDatabase::removeDatabase(QString::fromLatin1(kConnectionName));
-        _uid = 0;
-        _path.clear();
+        _uid = 0; //重置用户 UID。
+        _path.clear(); //清空本机文件路径。
         return false;
     }
     applyPragmas();
@@ -154,9 +159,9 @@ bool LocalStore::openAt(int uid)
 void LocalStore::Close()
 {
     if (!_db.isValid()) {
-        _ready = false;
-        _uid = 0;
-        _path.clear();
+        _ready = false; //重置会话就绪标志。
+        _uid = 0; //重置用户 UID。
+        _path.clear(); //清空本机文件路径。
         return;
     }
     const QString name = _db.connectionName();
@@ -164,31 +169,33 @@ void LocalStore::Close()
         //WAL 里可能还有未合并的页；正常退出前合并一次，复制 .db 才是完整快照
         {
             QSqlQuery query(_db);
+            //把 WAL 中待合并的内容落实到主库。
             query.exec(QStringLiteral("PRAGMA wal_checkpoint(TRUNCATE)"));
         }
         _db.close();
     }
     _db = QSqlDatabase();
-    QSqlDatabase::removeDatabase(name);
-    _ready = false;
-    _uid = 0;
-    _path.clear();
+    QSqlDatabase::removeDatabase(name); //从 Qt 释放这个命名的数据库连接。
+    _ready = false; //重置会话就绪标志。
+    _uid = 0; //重置用户 UID。
+    _path.clear(); //清空本机文件路径。
 }
 
 bool LocalStore::IsOpen() const
 {
-    return _ready && _db.isOpen();
+    return _ready && _db.isOpen(); //连接打开和结构准备完成两个条件都满足后，才可读取缓存。
 }
 
 //每次连接都要重设：PRAGMA 是连接级状态，不写进库文件
 void LocalStore::applyPragmas()
 {
     QSqlQuery query(_db);
-    query.exec(QStringLiteral("PRAGMA journal_mode = WAL"));
-    query.exec(QStringLiteral("PRAGMA synchronous = NORMAL"));
+    query.exec(QStringLiteral("PRAGMA journal_mode = WAL")); //启用 WAL，读历史时不阻塞家用写入。
+    query.exec(QStringLiteral("PRAGMA synchronous = NORMAL")); //设置 SQLite 的同步落盘策略。
     query.exec(QStringLiteral("PRAGMA foreign_keys = ON")); //默认关闭，删会话要靠它级联
+    //数据库被短时占用时先等待，而不是马上返回错误。
     query.exec(QStringLiteral("PRAGMA busy_timeout = 5000"));
-    query.exec(QStringLiteral("PRAGMA temp_store = MEMORY"));
+    query.exec(QStringLiteral("PRAGMA temp_store = MEMORY")); //临时查询数据优先使用内存。
     //删除时清零空闲页：否则"清除聊天记录"只是把行从索引里摘掉，
     //正文仍留在文件里，用 strings 就能读出来
     query.exec(QStringLiteral("PRAGMA secure_delete = ON"));
@@ -198,12 +205,13 @@ void LocalStore::applyPragmas()
 bool LocalStore::migrate()
 {
     QSqlQuery query(_db);
+    //读取或写入 SQLite 保存的表结构版本。
     if (!query.exec(QStringLiteral("PRAGMA user_version")) || !query.next()) {
         logError(query);
         return false;
     }
     int version = query.value(0).toInt();
-    query.finish();
+    query.finish(); //结束当前结果的读取。
 
     if (version > kSchemaVersion) {
         qCWarning(lcStore) << "[store] 库版本高于程序" << version << kSchemaVersion;
@@ -387,11 +395,13 @@ bool LocalStore::upgradeSchemaV4()
 
 void LocalStore::logError(const QString &sql) const
 {
+    //把失败的 SQL 与驱动错误一起记录，便于区分语句和库状态的问题。
     qCWarning(lcStore) << "[store]" << (_db.isValid() ? _db.lastError().text() : QString()) << sql;
 }
 
 void LocalStore::logError(const QSqlQuery &query) const
 {
+    //把失败的 SQL 与驱动错误一起记录，便于区分语句和库状态的问题。
     qCWarning(lcStore) << "[store]" << query.lastError().text() << query.lastQuery();
 }
 
@@ -399,5 +409,6 @@ void LocalStore::logError(const QSqlQuery &query) const
 //文本列统一走这里：null 与空串在业务上是同一个意思，落库时都写成空串
 QVariant LocalStore::textValue(const QString &value)
 {
+    //空 QString 需要绑定为空串，避免向非空列传入 SQL NULL。
     return QVariant(value.isNull() ? QStringLiteral("") : value);
 }

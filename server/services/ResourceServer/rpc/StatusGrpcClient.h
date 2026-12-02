@@ -22,5 +22,5 @@ public:
 private:
 	StatusGrpcClient();
 
-	std::unique_ptr<message::StatusService::Stub> _stub;
+	std::unique_ptr<message::StatusService::Stub> _stub; //查询目标用户当前在线路由时使用的 RPC 客户端。
 };

@@ -1,3 +1,5 @@
+# QML 清单决定哪些组件进入应用模块。移动页面时要同时核对这里与页面加载路径。
+
 set(YUNJIAN_QML_FILES
     # app
     qml/app/WorkspaceNavigation.qml

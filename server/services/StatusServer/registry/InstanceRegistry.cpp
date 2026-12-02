@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+//实例定期刷新 TTL 和负载。过期或正在排空的实例不会接收新的登录。
+
 namespace {
 constexpr int kInstanceTtlSeconds = 90;
 
@@ -47,12 +49,12 @@ return 1
 
 std::string InstanceKey(const std::string& name)
 {
-	return "inst_" + name;
+	return "inst_" + name; //每个已注册聊天实例有一个独立 Redis 键。
 }
 
 int ParseInt(const std::map<std::string, std::string>& fields, const std::string& key, int fallback)
 {
-	auto iter = fields.find(key);
+	auto iter = fields.find(key); //把 Redis 中存成文本的负载或端口字段还原成整数。
 	if (iter == fields.end() || iter->second.empty())
 		return fallback;
 	char* end = nullptr;
@@ -80,12 +82,13 @@ InstanceRegistry::InstanceRegistry()
 
 InstanceRegistry& InstanceRegistry::Inst()
 {
-	static InstanceRegistry registry;
+	static InstanceRegistry registry; //状态服务共享的实例注册入口。
 	return registry;
 }
 
 bool InstanceRegistry::Allowed(const std::string& name) const
 {
+	//实例名必须出现在配置的实例列表里。
 	return std::find(_allowed.begin(), _allowed.end(), name) != _allowed.end();
 }
 
@@ -202,7 +205,7 @@ std::vector<InstanceInfo> InstanceRegistry::List()
 	for (const auto& name : _allowed) {
 		InstanceInfo info;
 		if (Get(name, info))
-			result.push_back(info);
+			result.push_back(info); //追加到响应。
 	}
 	return result;
 }

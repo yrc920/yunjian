@@ -1,5 +1,7 @@
 import QtQuick
 
+// 资料字段来自对端公开信息与本机备注；修改备注不应影响对方账号资料。
+
 // 联系人资料：信头（头像、名字、ID）在上，字段在下；内容列上限 680，宽窗只居中。
 // 备注与标签可就地改，也保留"编辑备注与标签"批量入口；删除好友只留一条文字链。
 Item {
@@ -28,6 +30,7 @@ Item {
     readonly property real inset: Math.max(48, (width - contentWidth) / 2)
 
     function closeOthers(except) {
+        // 先确认目前的状态允许这一步，再执行下面的操作。
         if (except !== "remark")
             remarkField.cancel()
         if (except !== "tags")
@@ -35,6 +38,7 @@ Item {
     }
 
     function saveRelation(remarkValue, tagsValue) {
+        // 保存好友关系。
         if (!controller || !profile.uid || !friend)
             return
         controller.saveFriendRemark(profile.uid, remarkValue, tagsValue)
@@ -47,7 +51,7 @@ Item {
                 return
             const field = root.savingField === "tags" ? tagsField : remarkField
             if (ok)
-                field.finish()
+                field.finish() // 结束当前结果的读取。
             else
                 field.fail(root.controller.remarkMessage)
             root.savingField = ""
@@ -197,11 +201,12 @@ Item {
                     editable: root.friend
                     busy: root.savingField === "remark" && root.controller && root.controller.remarkSaving
                     onEditStarted: {
-                        root.closeOthers("remark")
+                        root.closeOthers("remark") // 切到新的资料字段时收起其他正在编辑的字段。
                         if (root.controller)
                             root.controller.clearProfileMessages()
                     }
                     onCommitted: (value) => {
+                        // 提交回包到达后更新当前表单，保留失败时仍需编辑的内容。
                         root.savingField = "remark"
                         root.saveRelation(value, root.tags)
                     }
@@ -216,11 +221,12 @@ Item {
                     editable: root.friend
                     busy: root.savingField === "tags" && root.controller && root.controller.remarkSaving
                     onEditStarted: {
-                        root.closeOthers("tags")
+                        root.closeOthers("tags") // 切到新的资料字段时收起其他正在编辑的字段。
                         if (root.controller)
                             root.controller.clearProfileMessages()
                     }
                     onTagsCommitted: (list) => {
+                        // 提交回包到达后更新当前表单，保留失败时仍需编辑的内容。
                         root.savingField = "tags"
                         root.saveRelation(root.remark, list)
                     }

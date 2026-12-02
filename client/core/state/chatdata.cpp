@@ -7,19 +7,21 @@
 #include <QString>
 #include <vector>
 
+//实时消息和历史同步可能送来同一条记录。合并时先核对身份，再按服务端编号进行排序。
+
 TextChatMsg::TextChatMsg(
     int fromuid, int touid, const QJsonArray &arrays, qint64 thread_id, int thread_type)
-    : _from_uid(fromuid), _to_uid(touid), _thread_id(thread_id), _thread_type(thread_type)
+    : _to_uid(touid), _from_uid(fromuid), _thread_id(thread_id), _thread_type(thread_type)
 {
     for (const auto &msg_data : arrays) {
-        auto msg_obj = msg_data.toObject();
-        auto content = msg_obj["content"].toString();
-        auto msgid = msg_obj["msgid"].toString();
-        auto msg_ptr = std::make_shared<TextChatData>(msgid, content, fromuid, touid,
-            msg_obj["message_id"].toVariant().toLongLong(),
-            msg_obj["thread_id"].toVariant().toLongLong() > 0
-                ? msg_obj["thread_id"].toVariant().toLongLong()
-                : thread_id,
+        const auto msg_obj = msg_data.toObject();
+        const auto content = msg_obj["content"].toString();
+        const auto msgid = msg_obj["msgid"].toString();
+        const auto messageId = msg_obj["message_id"].toVariant().toLongLong();
+        //回执可逐条带会话 ID。消息未填写时，从外层消息包继承。
+        const auto itemThread = msg_obj["thread_id"].toVariant().toLongLong();
+        auto msg_ptr = std::make_shared<TextChatData>(msgid, content, fromuid, touid, messageId,
+            itemThread > 0 ? itemThread : thread_id,
             static_cast<ChatMessageStatus>(
                 msg_obj["status"].toInt(static_cast<int>(ChatMessageStatus::Sent))));
         //实时消息也带服务端落库时间，时间条与列表排序都靠它
@@ -36,6 +38,7 @@ TextChatMsg::TextChatMsg(
     }
 }
 
+//实时帧和历史记录需要生成同一个合并键；尚未确认的发送则依靠客户端消息号。
 QString MessageKey(const std::shared_ptr<TextChatData> &message)
 {
     if (!message)
@@ -58,6 +61,7 @@ void ChatThreadData::AppendMsgs(const std::vector<std::shared_ptr<TextChatData>>
         if (!text)
             continue;
         const QString key = MessageKey(text);
+        //用下面的条件查找对应记录。
         auto existing = std::find_if(_chat_msgs.begin(), _chat_msgs.end(),
             [&](const auto &item) { return MessageKey(item) == key; });
         if (existing == _chat_msgs.end()) {

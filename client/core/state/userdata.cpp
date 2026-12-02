@@ -4,8 +4,11 @@
 
 #include <QString>
 
+//集中处理少量资料模型需要的判定和构造。业务关系由 UserMgr 和服务端维护。
+
 bool FriendInfo::isAccountClosed() const
 {
+    //注销账号以包含 UID 的专用名称标记，不能用普通昵称判断。
     return _name == QString::fromStdString(ClosedAccountName(_uid));
 }
 

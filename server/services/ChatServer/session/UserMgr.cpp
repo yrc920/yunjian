@@ -6,6 +6,8 @@
 #include <mutex>
 #include <string>
 
+//UID 每次只映射到当前连接。断开清理时仍要比对连接编号。
+
 UserMgr::UserMgr()
 {
 }
@@ -42,6 +44,7 @@ void UserMgr::RemoveSession(int uid, std::string session_id)
 
 	auto session_id_ = iter->second->GetSessionId(); //获取当前会话对象的会话ID
 	//不相等说明是其他地方登录了
+	//如果此人已在新的连接登录，不能让旧连接把当前映射删掉。
 	if (session_id_ != session_id)
 		return;
 

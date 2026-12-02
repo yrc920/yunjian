@@ -1,10 +1,13 @@
 import QtQuick
 
+// 搜索和筛选窗共用这段页头、关闭和边框。正文尺寸与内容交给调用方。
+
 Rectangle {
     id: root
 
     required property string title
     property string closeLabel: "关闭搜索"
+    // 调用方只在正文区域放内容，标题和关闭键不随正文滚动。
     property alias body: content
     signal closeRequested()
 

@@ -13,7 +13,7 @@ public:
     TcpThread &operator=(const TcpThread &) = delete;
 
 private:
-    QThread *_thread = nullptr;
+    QThread *_thread = nullptr; //由本实例持有。收发结束并等待线程退出后释放。
 };
 
 #endif // TCPTHREAD_H

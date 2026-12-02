@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Layouts
 import YunJian
 
+// 表单输入绑定登录桥接对象；连上聊天服务后，Main 才会换掉当前页面。
+
 // 登录表单通过 bridge 提交，角色只跟随焦点和请求状态。
 // 表单按「角色 → 标题 → 邮箱 → 密码 → 记住行 → 按钮 → 入口行」排列。
 Item {
@@ -48,8 +50,7 @@ Item {
         Text {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
-            // 与其他认证页的副标题统一带句号
-            text: "见字如面，别来无恙。"
+            text: "见字如面，别来无恙。" // 与其他认证页的副标题统一带句号
             color: Theme.textSecondary
             font.pixelSize: Theme.fontSmall
         }
@@ -81,7 +82,7 @@ Item {
             labeled: true
             label: "邮箱"
             onTextEdited: {
-                bridge.email = text
+                bridge.email = text // 把用户手动编辑后的文字同步到页面的表单状态。
                 AuthDraft.email = text
                 AuthDraft.clearNotice()
             }
@@ -98,12 +99,12 @@ Item {
             password: true
             reveal: bridge.passwordVisible
             onTextEdited: {
-                bridge.password = text
+                bridge.password = text // 把用户手动编辑后的文字同步到页面的表单状态。
                 AuthDraft.password = text
                 AuthDraft.clearNotice()
             }
             onAccepted: {
-                AuthDraft.clearNotice()
+                AuthDraft.clearNotice() // 确认当前输入后提交给对应操作，具体结果由调用方处理。
                 bridge.login()
             }
             onRevealToggled: bridge.togglePasswordVisible()
@@ -132,6 +133,7 @@ Item {
                 Keys.onReturnPressed: toggle()
 
                 function toggle() {
+                    // 通过点击或键盘在同一个入口切换记住登录状态。
                     bridge.remember = !bridge.remember
                     AuthDraft.remember = bridge.remember
                     AuthDraft.rememberTouched = true
@@ -205,7 +207,7 @@ Item {
             text: bridge.busy ? bridge.busyText : "登录"
             busy: bridge.busy
             onClicked: {
-                AuthDraft.clearNotice()
+                AuthDraft.clearNotice() // 清除这组输入或选择。
                 bridge.login()
             }
         }

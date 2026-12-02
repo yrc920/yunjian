@@ -13,6 +13,8 @@
 #include <string>
 #include <unordered_map>
 
+//资源完整保存后使用这个客户端回调聊天服务。上传分片本身不走 RPC。
+
 class ChatGrpcClient : public Singleton<ChatGrpcClient>
 {
 	friend class Singleton<ChatGrpcClient>;

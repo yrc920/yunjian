@@ -59,22 +59,23 @@ signals:
     void countdownChanged();
 
 private:
+    //验证码发送或表单保存期间不接受离开当前认证页的操作。
     bool navigationBlocked() const override { return _busy || _codeBusy; }
     bool checkEmail();
     void setTip(const QString &text, bool ok);
     void setBusy(bool busy);
 
-    QString _user;
-    QString _email;
-    QString _code;
-    QString _password;
-    QString _tipText;
-    bool _tipOk = false;
-    bool _busy = false;
-    bool _codeBusy = false;
-    bool _done = false;
-    int _countdown = 0;
-    QTimer _countdownTimer;
+    QString _user; //与邮箱绑定的用户名，用于改密校验。
+    QString _email; //接收验证码的邮箱。
+    QString _code; //用户从邮件中填入的验证码。
+    QString _password; //准备提交的新密码。
+    QString _tipText; //发码、字段校验或改密结果。
+    bool _tipOk = false; //提示是否使用成功状态。
+    bool _busy = false; //改密请求正在等待网关回包。
+    bool _codeBusy = false; //发码请求尚未返回。
+    bool _done = false; //密码已更新，页面准备返回登录。
+    int _countdown = 0; //下次能重新发码前的秒数。
+    QTimer _countdownTimer; //按秒更新等待时间，页面据此打开重发入口。
 };
 
 #endif // RESETBRIDGE_H

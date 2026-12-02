@@ -1,6 +1,8 @@
 import QtQuick
 import YunJian
 
+// 标签作为一组值交给调用页。重复项和空输入会在编辑期间过滤。
+
 // 好友标签编辑器：已选标签可点 × 移除，回车或点预设标签增删。
 // 申请好友与编辑好友资料共用同一套交互，避免两处行为不一致。
 Column {
@@ -19,10 +21,11 @@ Column {
     width: parent ? parent.width : implicitWidth
 
     function forceInputFocus() {
-        tagInput.forceInputFocus()
+        tagInput.forceInputFocus() // 让新标签从编辑输入框继续输入。
     }
 
     function addTag(text) {
+        // 添加联系人标签。
         const value = text.trim()
         if (value.length === 0 || value.length > maxTagLength)
             return
@@ -41,6 +44,7 @@ Column {
     }
 
     function toggleTag(text) {
+        // 同一个标签再点一次就从当前集合去掉。
         if (root.tags.indexOf(text) >= 0)
             removeTag(text)
         else
@@ -96,7 +100,7 @@ Column {
         placeholder: root.tags.length >= root.maxTags ? "最多 10 个标签" : "输入标签后按回车"
         enabled: root.tags.length < root.maxTags
         onAccepted: {
-            root.addTag(text)
+            root.addTag(text) // 确认当前输入后提交给对应操作，具体结果由调用方处理。
             text = ""
         }
     }

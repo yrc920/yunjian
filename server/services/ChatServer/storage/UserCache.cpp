@@ -8,6 +8,8 @@
 
 #include <string>
 
+//按账号编号或用户名查询同一份资料。修改资料后更新两个缓存入口。
+
 namespace {
 
 //资料缓存不是权威数据：1 小时后重新回源，避免长期不登录的账号一直读到旧昵称
@@ -26,12 +28,12 @@ bool ParseProfile(const std::string& text, int expect_uid, UserInfo& info)
 		return false;
 
 	info.uid = uid;
-	info.name = root["name"].asString();
-	info.email = root["email"].asString();
-	info.nick = root["nick"].asString();
-	info.desc = root["desc"].asString();
-	info.sex = root["sex"].asInt();
-	info.icon = root["icon"].asString();
+	info.name = root["name"].asString(); //把收到的名称记入该对象。
+	info.email = root["email"].asString(); //把收到的邮箱记入该对象。
+	info.nick = root["nick"].asString(); //把收到的昵称记入该对象。
+	info.desc = root["desc"].asString(); //把收到的个性签名记入该对象。
+	info.sex = root["sex"].asInt(); //把收到的资料中的性别值记入该对象。
+	info.icon = root["icon"].asString(); //把收到的头像资源记入该对象。
 	return true;
 }
 
@@ -66,7 +68,7 @@ bool usercache::Get(int uid, UserInfo& userinfo)
 	std::string cached;
 	if (RedisMgr::GetInstance()->Get(UserProfileKey(uid), cached) &&
 	    ParseProfile(cached, uid, userinfo)) {
-		return true;
+		return true; //到这里已满足成功条件。
 	}
 
 	auto from_db = MysqlDao::GetInstance()->GetUser(uid);
@@ -85,7 +87,7 @@ bool usercache::GetByName(const std::string& name, UserInfo& userinfo)
 	std::string cached;
 	if (RedisMgr::GetInstance()->Get(UserNameKey(name), cached) &&
 	    ParseProfile(cached, 0, userinfo) && userinfo.name == name) {
-		return true;
+		return true; //到这里已满足成功条件。
 	}
 
 	auto from_db = MysqlDao::GetInstance()->GetUser(name);
@@ -98,5 +100,6 @@ bool usercache::GetByName(const std::string& name, UserInfo& userinfo)
 
 void usercache::Put(const UserInfo& userinfo)
 {
+	//资料变更后覆盖两个索引；写失败只影响下一次回源，不影响本次请求。
 	StoreProfile(userinfo);
 }

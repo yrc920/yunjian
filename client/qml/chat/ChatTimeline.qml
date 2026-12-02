@@ -1,5 +1,7 @@
 import QtQuick
 
+// 普通收消息、向上补页和搜索跳转共用一份位置状态，根据用户是否仍在底部选择跟随。
+
 MessageListView {
     id: view
 
@@ -18,23 +20,23 @@ MessageListView {
     property real previousY: 0
 
     function followLatest() {
-        requestedPosition = -2
-        cancelFlick()
-        pendingNew = 0
-        Qt.callLater(applyPosition)
+        requestedPosition = -2 // 用 -2 表示回到最新，与按行定位区分开。
+        cancelFlick() // 结束手势惯性，避免它继续移动刚定位的列表。
+        pendingNew = 0 // 已经跟到最新，清空跳转按钮旁的新消息计数。
+        Qt.callLater(applyPosition) // 交给下一轮布局后再计算视口。
     }
 
     function resetPosition() {
-        following = false
+        following = false // 手动查看历史期间不强行跟随新消息。
         followLatest()
     }
 
     function reveal(row) {
-        requestedPosition = row
-        cancelFlick()
-        following = false
-        pendingNew = 0
-        Qt.callLater(applyPosition)
+        requestedPosition = row // 记录搜索结果或书签对应的行号。
+        cancelFlick() // 结束手势惯性，避免它继续移动刚定位的列表。
+        following = false // 手动查看历史期间不强行跟随新消息。
+        pendingNew = 0 // 已经跟到最新，清空跳转按钮旁的新消息计数。
+        Qt.callLater(applyPosition) // 交给下一轮布局后再计算视口。
     }
 
     function openAtBookmark(row) {
@@ -46,6 +48,7 @@ MessageListView {
         forceLayout()
         positionViewAtEnd()
         forceLayout()
+        // 用已经布局的消息项估算滚动边界。
         const bookmark = itemAtIndex(row)
         const fits = bookmark && bookmark.y >= contentY
         positioning = false
@@ -57,7 +60,7 @@ MessageListView {
 
     function applyPosition() {
         const position = requestedPosition
-        requestedPosition = -1
+        requestedPosition = -1 // 消费掉位置请求，后续插入消息不会再触发这次定位。
         if (position === -1 && (!following || moving))
             return
 
@@ -69,7 +72,7 @@ MessageListView {
             positionViewAtEnd()
             following = !hasNewer
         }
-        previousY = contentY
+        previousY = contentY // 记下本次纵向位置，供下一次变化比较。
         positioning = false
         reportLatestDisplayed()
     }
@@ -77,6 +80,7 @@ MessageListView {
     function atHistoryEnd() {
         if (atYEnd || count === 0)
             return true
+        // 用已经布局的消息项估算滚动边界。
         const last = itemAtIndex(count - 1)
         return last !== null && last.y + last.height <= contentY + height + 2
     }
@@ -85,6 +89,7 @@ MessageListView {
         if (!readingLatest || !atHistoryEnd())
             return
         for (let row = count - 1; row >= 0; --row) {
+            // 用已经布局的消息项估算滚动边界。
             const item = itemAtIndex(row)
             if (!item)
                 break
@@ -97,7 +102,7 @@ MessageListView {
 
     function observeScroll() {
         const delta = contentY - previousY
-        previousY = contentY
+        previousY = contentY // 记下本次纵向位置，供下一次变化比较。
         if (positioning || paging || !interactive || !moving || delta === 0)
             return
 
@@ -106,7 +111,7 @@ MessageListView {
         const atEnd = atHistoryEnd()
         following = atEnd && !hasNewer
         if (following)
-            pendingNew = 0
+            pendingNew = 0 // 已经跟到最新，清空跳转按钮旁的新消息计数。
 
         // 分页由滚动方向触发。头部的坐标会随变高消息和前插行变化
         const top = headerItem ? headerItem.y : originY
@@ -134,11 +139,11 @@ MessageListView {
         if (messageId > 0 && model && model.rowForMessage) {
             const row = model.rowForMessage(messageId)
             if (row >= 0) {
-                anchor = itemAtIndex(row)
+                anchor = itemAtIndex(row) // 用已经布局的消息项估算滚动边界。
                 if (!anchor) {
                     positionViewAtIndex(row, ListView.Beginning)
                     forceLayout()
-                    anchor = itemAtIndex(row)
+                    anchor = itemAtIndex(row) // 用已经布局的消息项估算滚动边界。
                 }
             }
         }
@@ -147,11 +152,11 @@ MessageListView {
             if (Math.abs(drift) > 0.5)
                 contentY += drift
         }
-        previousY = contentY
+        previousY = contentY // 记下本次纵向位置，供下一次变化比较。
         paging = false
         if (!older && !hasNewer && atHistoryEnd()) {
-            following = true
-            pendingNew = 0
+            following = true // 从现在起，追加消息时可以跟到底部。
+            pendingNew = 0 // 已经跟到最新，清空跳转按钮旁的新消息计数。
             reportLatestDisplayed()
         }
     }
@@ -159,7 +164,7 @@ MessageListView {
     onContentYChanged: observeScroll()
     onContentHeightChanged: {
         if (following && !positioning && !paging)
-            Qt.callLater(applyPosition)
+            Qt.callLater(applyPosition) // 交给下一轮布局后再计算视口。
     }
     onHeightChanged: if (following) Qt.callLater(applyPosition)
     onMovementEnded: {
@@ -167,7 +172,7 @@ MessageListView {
             const atEnd = atHistoryEnd()
             following = atEnd && !hasNewer
             if (following)
-                pendingNew = 0
+                pendingNew = 0 // 已经跟到最新，清空跳转按钮旁的新消息计数。
             else if (interactive && atEnd && hasNewer)
                 Qt.callLater(requestPage, false)
             reportLatestDisplayed()

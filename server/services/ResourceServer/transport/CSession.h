@@ -16,6 +16,8 @@
 #include <queue>
 #include <string>
 
+//会话记住这一连接的资源请求归属。磁盘任务只持有完整帧和回包路径，不直接读套接字。
+
 namespace net = boost::asio;
 using tcp = boost::asio::ip::tcp;
 class CServer;

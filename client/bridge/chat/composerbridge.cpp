@@ -36,6 +36,8 @@
 #include <QUuid>
 #include <QVariant>
 
+//输入文档先记录能显示的内容；压缩图、原始附件和当前会话草稿分别保存，切换页面时按会话归还。
+
 namespace {
 constexpr int UploadMaxSide = 1600; //上传压缩图的长边上限，点开大图时不至于模糊
 constexpr int ThumbMaxWidth = 480; //气泡缩略图按 2x 屏幕准备，实际显示再缩到 220 宽
@@ -50,6 +52,7 @@ constexpr int EmojiSerialProperty = QTextFormat::UserProperty + 40;
 //带透明像素的图必须存 PNG，否则透明区域会变黑；不透明照片一律 JPEG，体积小很多
 bool hasTransparency(const QImage &image)
 {
+    //没有透明通道可直接判定为不透明；有通道时检查像素的 alpha。
     if (!image.hasAlphaChannel())
         return false;
     const QImage argb = image.convertToFormat(QImage::Format_ARGB32);
@@ -66,6 +69,7 @@ bool hasTransparency(const QImage &image)
 //按长边等比缩放；图片本身更小时不放大，避免把缩略图再糊一层
 QImage shrinkTo(const QImage &image, int max_width, int max_height)
 {
+    //原图已经在上限内就直接复用，超过时等比缩小。
     if (image.width() <= max_width && image.height() <= max_height)
         return image;
     return image.scaled(max_width, max_height, Qt::KeepAspectRatio, Qt::SmoothTransformation);
@@ -73,7 +77,7 @@ QImage shrinkTo(const QImage &image, int max_width, int max_height)
 
 QByteArray encodeImage(const QImage &image, QByteArray *format)
 {
-    QByteArray bytes;
+    QByteArray bytes; //用 QBuffer 接收编码结果，不为这一步额外创建磁盘文件。
     QBuffer buffer(&bytes);
     if (!buffer.open(QIODevice::WriteOnly))
         return {};
@@ -91,6 +95,7 @@ const QString pendingPrefix = QStringLiteral("yunjian-pending-image:");
 
 QImage pendingImage()
 {
+    //先绘制写入文档的占位图，真正的缩略图完成后再替换。
     QImage image(132, 32, QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
     QPainter painter(&image);
@@ -112,8 +117,8 @@ bool replacePendingImage(
                 fragment.charFormat().toImageFormat().name() != marker)
                 continue;
             QTextCursor cursor(&doc);
-            cursor.setPosition(fragment.position());
-            cursor.setPosition(fragment.position() + 1, QTextCursor::KeepAnchor);
+            cursor.setPosition(fragment.position()); //把文本光标移到指定位置。
+            cursor.setPosition(fragment.position() + 1, QTextCursor::KeepAnchor); //把文本光标移到指定位置。
             if (source.isEmpty()) {
                 cursor.removeSelectedText();
             } else {
@@ -123,7 +128,7 @@ bool replacePendingImage(
                     pixels.scaled(PreviewMaxWidth, PreviewMaxHeight, Qt::KeepAspectRatio);
                 format.setWidth(display.width());
                 format.setHeight(display.height());
-                cursor.insertImage(format);
+                cursor.insertImage(format); //在文档当前位置插入图片。
             }
             return true;
         }
@@ -136,8 +141,7 @@ bool replacePendingImage(
 ComposerBridge::ComposerBridge(QObject *parent) : QObject(parent)
 {
     _imagePool.setMaxThreadCount(1);
-    //草稿防抖：连续输入时只在停下后写一次库
-    _draftTimer.setSingleShot(true);
+    _draftTimer.setSingleShot(true); //草稿防抖：连续输入时只在停下后写一次库
     _draftTimer.setInterval(600);
     connect(&_draftTimer, &QTimer::timeout, this, &ComposerBridge::saveDraft);
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
@@ -152,13 +156,13 @@ ComposerBridge::ComposerBridge(QObject *parent) : QObject(parent)
         if (_document)
             disconnect(_document, &QTextDocument::contentsChanged, this, nullptr);
         _document = nullptr;
-        _draftKey = 0;
-        _drafts.clear();
-        _imageJobs.clear();
+        _draftKey = 0; //重置草稿。
+        _drafts.clear(); //清空草稿。
+        _imageJobs.clear(); //清空图片占位。
         _imagePool.clear();
         emit preparingImagesChanged();
         _images.clear();
-        _mentions.clear();
+        _mentions.clear(); //清空提及信息。
         _attachments.clear();
         emit attachmentsChanged();
     });
@@ -173,7 +177,7 @@ ComposerBridge::ComposerBridge(QObject *parent) : QObject(parent)
         }
         emit preparingImagesChanged();
         if (threadId == 0) {
-            _drafts.clear();
+            _drafts.clear(); //清空草稿。
             if (!_attachments.isEmpty()) {
                 _attachments.clear();
                 emit attachmentsChanged();
@@ -184,7 +188,7 @@ ComposerBridge::ComposerBridge(QObject *parent) : QObject(parent)
             }
             return;
         }
-        _drafts.remove(threadId);
+        _drafts.remove(threadId); //按键移除草稿。
         if (threadId == _draftKey) {
             if (!_attachments.isEmpty()) {
                 _attachments.clear();
@@ -211,13 +215,12 @@ bool ComposerBridge::preparingImages() const
 }
 
 void ComposerBridge::saveDraft()
-
 {
     if (_draftKey == 0 || !_document)
         return;
     QVariantMap mentions;
     for (auto it = _mentions.cbegin(); it != _mentions.cend(); ++it)
-        mentions.insert(it.key(), it.value());
+        mentions.insert(it.key(), it.value()); //登记到提及信息。
     QVariantMap images;
     for (auto block = _document->begin(); block.isValid(); block = block.next()) {
         for (auto it = block.begin(); !it.atEnd(); ++it) {
@@ -241,7 +244,7 @@ void ComposerBridge::saveDraft()
 void ComposerBridge::storeDraft(qint64 key, const QVariantMap &draft)
 {
     if (key < 0)
-        _drafts.insert(key, draft);
+        _drafts.insert(key, draft); //登记到草稿。
     else
         UserMgr::GetInstance()->SetThreadDraft(key, draft);
 }
@@ -250,8 +253,8 @@ void ComposerBridge::storeDraft(qint64 key, const QVariantMap &draft)
 void ComposerBridge::clearDraft()
 {
     _draftTimer.stop();
-    _drafts.remove(_draftKey);
-    _mentions.clear();
+    _drafts.remove(_draftKey); //按键移除草稿。
+    _mentions.clear(); //清空提及信息。
     _images.clear();
     if (_draftKey > 0)
         UserMgr::GetInstance()->SetThreadDraft(_draftKey, {});
@@ -274,13 +277,13 @@ void ComposerBridge::refreshInlineContent()
     if (has == _hasInlineContent)
         return;
     _hasInlineContent = has;
-    emit inlineContentChanged();
+    emit inlineContentChanged(); //让输入区重新判断是否可发送。
 }
 
 void ComposerBridge::setError(const QString &message)
 {
     _errorText = message;
-    emit errorTextChanged();
+    emit errorTextChanged(); //显示最新的错误提示。
 }
 
 QString ComposerBridge::imageKey(const QString &source)
@@ -291,6 +294,7 @@ QString ComposerBridge::imageKey(const QString &source)
 
 int ComposerBridge::insertImage(QQuickTextDocument *document, int position, const QUrl &url)
 {
+    //首先限制来源为本机文件，失败时让调用方保持原光标。
     if (!url.isLocalFile()) {
         setError(tr("请拖入本地图片文件"));
         return position;
@@ -312,7 +316,7 @@ int ComposerBridge::prepareImage(
         return position;
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const auto marker = pendingPrefix + id;
-    _imageJobs.insert(marker, _draftKey);
+    _imageJobs.insert(marker, _draftKey); //登记到图片占位。
     emit preparingImagesChanged();
     setError({});
 
@@ -323,8 +327,8 @@ int ComposerBridge::prepareImage(
     format.setWidth(132);
     format.setHeight(32);
     QTextCursor cursor(doc);
-    cursor.setPosition(qBound(0, position, doc->characterCount() - 1));
-    cursor.insertImage(format);
+    cursor.setPosition(qBound(0, position, doc->characterCount() - 1)); //把文本光标移到指定位置。
+    cursor.insertImage(format); //在文档当前位置插入图片。
 
     const QPointer<ComposerBridge> self(this);
     _imagePool.start([self, marker, id, directory, file, image] {
@@ -363,10 +367,11 @@ int ComposerBridge::prepareImage(
                 path =
                     QDir(directory).filePath(id + QLatin1Char('.') + QString::fromLatin1(suffix));
                 QSaveFile output(path);
+                //先建好保存目录，之后才能创建目标文件。
                 if (!QDir().mkpath(directory) || !output.open(QIODevice::WriteOnly) ||
                     output.write(bytes) != bytes.size() || !output.commit()) {
                     error = tr("无法保存待发送图片");
-                    path.clear();
+                    path.clear(); //清空本机文件路径。
                     source.clear();
                 }
             }
@@ -401,16 +406,16 @@ void ComposerBridge::completeImage(const QString &marker, const QString &source,
     } else if (key != 0) {
         auto draft = key < 0 ? _drafts.value(key) : UserMgr::GetInstance()->ThreadDraft(key);
         QTextDocument doc;
-        doc.setHtml(draft.value("html").toString());
+        doc.setHtml(draft.value("html").toString()); //从富文本恢复可显示的文档。
         replaced = replacePendingImage(doc, marker, source, pixels);
         if (replaced) {
-            draft.insert("html", doc.isEmpty() ? QString() : doc.toHtml());
+            draft.insert("html", doc.isEmpty() ? QString() : doc.toHtml()); //登记到草稿。
             if (!source.isEmpty()) {
                 auto images = draft.value("images").toMap();
                 images.insert(
                     imageKey(source), QVariantMap{{"path", uploadPath}, {"width", pixels.width()},
                                           {"height", pixels.height()}});
-                draft.insert("images", images);
+                draft.insert("images", images); //登记到草稿。
             }
             storeDraft(key, draft);
         }
@@ -422,6 +427,7 @@ void ComposerBridge::completeImage(const QString &marker, const QString &source,
 //拖入/粘贴时按扩展名分流；只接受真实存在的本地文件，目录和空文件直接忽略
 QString ComposerBridge::fileKind(const QUrl &url) const
 {
+    //文件类型判断只对本机 URL 有效。
     if (!url.isLocalFile())
         return {};
     const QFileInfo info(url.toLocalFile());
@@ -450,6 +456,7 @@ QVariantList ComposerBridge::clipboardFiles() const
         const QString kind = fileKind(url);
         if (kind.isEmpty())
             continue;
+        //追加到响应。
         result.append(
             QVariantMap{{QStringLiteral("url"), url.toString()}, {QStringLiteral("kind"), kind}});
     }
@@ -465,8 +472,8 @@ int ComposerBridge::paste(QQuickTextDocument *document, int position, int select
         return position;
     QTextCursor cursor(document->textDocument());
     const int end = document->textDocument()->characterCount() - 1;
-    cursor.setPosition(qBound(0, position, end));
-    cursor.setPosition(qBound(0, selectionEnd, end), QTextCursor::KeepAnchor);
+    cursor.setPosition(qBound(0, position, end)); //把文本光标移到指定位置。
+    cursor.setPosition(qBound(0, selectionEnd, end), QTextCursor::KeepAnchor); //把文本光标移到指定位置。
     cursor.removeSelectedText();
     position = cursor.position();
     if (mime->hasUrls()) {
@@ -484,7 +491,7 @@ int ComposerBridge::paste(QQuickTextDocument *document, int position, int select
     }
     if (mime->hasImage())
         return prepareImage(document, position, {}, qvariant_cast<QImage>(mime->imageData()));
-    cursor.insertText(mime->text());
+    cursor.insertText(mime->text()); //在当前编辑位置插入文字。
     return cursor.position();
 }
 
@@ -501,11 +508,12 @@ QVariantList ComposerBridge::parts(QQuickTextDocument *document) const
         QStringList mentions;
         for (auto it = _mentions.cbegin(); it != _mentions.cend(); ++it) {
             if (text.contains(QLatin1Char('@') + it.key()))
-                mentions.append(QString::number(it.value()));
+                mentions.append(QString::number(it.value())); //追加到提及信息。
         }
+        //追加到响应。
         result.append(
             QVariantMap{{"kind", "text"}, {"text", text}, {"mentions", mentions}, {"end", end}});
-        text.clear();
+        text.clear(); //清空消息正文。
     };
     for (QTextBlock block = document->textDocument()->begin(); block.isValid();
         block = block.next()) {
@@ -534,6 +542,7 @@ QVariantList ComposerBridge::parts(QQuickTextDocument *document) const
                                         : QSize(qRound(format.width()), qRound(format.height()));
                 //一个 fragment 可能包含多个相同图片对象，每个都要带上自己的上传文件
                 for (int i = 0; i < fragment.length(); ++i) {
+                    //追加到响应。
                     result.append(QVariantMap{
                         {"kind", "image"},
                         {"source", source},
@@ -552,7 +561,7 @@ QVariantList ComposerBridge::parts(QQuickTextDocument *document) const
     flush(document->textDocument()->characterCount() - 1);
     //附件排在文字/图片之后，按添加顺序逐个发送
     for (const QVariant &attachment : _attachments)
-        result.append(attachment);
+        result.append(attachment); //追加到响应。
     return result;
 }
 
@@ -569,6 +578,7 @@ void ComposerBridge::consumeSent(const QVariantList &parts, int count)
     }
     if (_document && textEnd > 0) {
         QTextCursor cursor(_document);
+        //把文本光标移到指定位置。
         cursor.setPosition(qMin(textEnd, _document->characterCount() - 1), QTextCursor::KeepAnchor);
         cursor.removeSelectedText();
     }
@@ -653,7 +663,7 @@ void ComposerBridge::switchConversation(QQuickTextDocument *document, qint64 thr
     if (threadId > 0 && peerUid > 0 && _draftKey == pendingKey) {
         _draftKey = threadId;
         emit preparingImagesChanged();
-        _drafts.remove(pendingKey);
+        _drafts.remove(pendingKey); //按键移除草稿。
         saveDraft();
         return;
     }
@@ -668,17 +678,17 @@ void ComposerBridge::switchConversation(QQuickTextDocument *document, qint64 thr
         draft = _drafts.take(pendingKey);
         UserMgr::GetInstance()->SetThreadDraft(threadId, draft);
     } else if (threadId > 0) {
-        draft = UserMgr::GetInstance()->ThreadDraft(threadId);
+        draft = UserMgr::GetInstance()->ThreadDraft(threadId); //取出本次处理用的草稿。
     } else {
         draft = _drafts.value(key);
     }
     _draftKey = key;
     emit preparingImagesChanged();
-    _mentions.clear();
+    _mentions.clear(); //清空提及信息。
     _images.clear();
     const auto mentions = draft.value("mentions").toMap();
     for (auto it = mentions.cbegin(); it != mentions.cend(); ++it)
-        _mentions.insert(it.key(), it.value().toInt());
+        _mentions.insert(it.key(), it.value().toInt()); //登记到提及信息。
     const auto images = draft.value("images").toMap();
     for (auto it = images.cbegin(); it != images.cend(); ++it) {
         const auto image = it.value().toMap();
@@ -689,7 +699,7 @@ void ComposerBridge::switchConversation(QQuickTextDocument *document, qint64 thr
     {
         const QSignalBlocker blocker(doc);
         const QString html = draft.value("html").toString();
-        doc->setHtml(html);
+        doc->setHtml(html); //从富文本恢复可显示的文档。
         QStringList interruptions;
         for (auto block = doc->begin(); block.isValid(); block = block.next()) {
             for (auto it = block.begin(); !it.atEnd(); ++it) {
@@ -737,7 +747,7 @@ int ComposerBridge::insertEmoji(QQuickTextDocument *document, int position, cons
 
     QTextDocument *doc = document->textDocument();
     QTextCursor cursor(doc);
-    cursor.setPosition(qBound(0, position, qMax(0, doc->characterCount() - 1)));
+    cursor.setPosition(qBound(0, position, qMax(0, doc->characterCount() - 1))); //把文本光标移到指定位置。
 
     QTextImageFormat format;
     format.setName(url.toString());
@@ -750,7 +760,7 @@ int ComposerBridge::insertEmoji(QQuickTextDocument *document, int position, cons
     format.setProperty(EmojiSerialProperty, ++_emojiSerial);
     //图片顶部贴行顶；高度不超过字体行高，整行的行高与纯文字行完全一致
     format.setVerticalAlignment(QTextCharFormat::AlignTop);
-    cursor.insertImage(format);
+    cursor.insertImage(format); //在文档当前位置插入图片。
     refreshInlineContent();
     return cursor.position();
 }
@@ -767,7 +777,7 @@ void ComposerBridge::normalizeEmoji(QQuickTextDocument *document)
     const int count = doc->characterCount();
     for (int pos = 0; pos < count; ++pos) {
         QTextCursor probe(doc);
-        probe.setPosition(pos);
+        probe.setPosition(pos); //把文本光标移到指定位置。
         const QTextCharFormat format = probe.charFormat();
         if (!format.isImageFormat())
             continue;
@@ -777,7 +787,7 @@ void ComposerBridge::normalizeEmoji(QQuickTextDocument *document)
             continue;
         }
         QTextCursor target(doc);
-        target.setPosition(pos);
+        target.setPosition(pos); //把文本光标移到指定位置。
         //文档末尾的表情后面没有字符，选区终点要夹在有效范围内
         target.setPosition(qMin(pos + 1, doc->characterCount() - 1), QTextCursor::KeepAnchor);
         image.setProperty(EmojiSerialProperty, ++_emojiSerial);
@@ -795,8 +805,8 @@ bool ComposerBridge::insertMention(
     clean.replace(QLatin1Char('\n'), QLatin1Char(' '));
     clean.replace(QLatin1Char('\r'), QLatin1Char(' '));
     QTextCursor cursor(document->textDocument());
-    cursor.setPosition(qMax(0, position));
-    cursor.insertText(QStringLiteral("@%1 ").arg(clean));
-    _mentions.insert(clean, uid);
+    cursor.setPosition(qMax(0, position)); //把文本光标移到指定位置。
+    cursor.insertText(QStringLiteral("@%1 ").arg(clean)); //在当前编辑位置插入文字。
+    _mentions.insert(clean, uid); //登记到提及信息。
     return true;
 }

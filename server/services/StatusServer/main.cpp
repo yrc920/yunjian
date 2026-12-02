@@ -12,6 +12,8 @@
 #include <string>
 #include <thread>
 
+//运行状态服务的 gRPC 入口，退出时收束跨实例通知线程。
+
 int main(int argc, char** argv)
 {
 	Log::Init("StatusServer"); //日志最先初始化，后面所有启动信息都走这里
@@ -28,8 +30,7 @@ int main(int argc, char** argv)
 		builder.AddListeningPort(server_address, grpc::InsecureServerCredentials());
 		builder.RegisterService(&service);
 
-		//构建并启动gRPC服务器
-		std::unique_ptr<grpc::Server> server(builder.BuildAndStart());
+		std::unique_ptr<grpc::Server> server(builder.BuildAndStart()); //构建并启动gRPC服务器
 		//端口占用等原因可能使BuildAndStart返回空指针，启动失败时直接退出，不能继续调用Wait或Shutdown
 		if (!server) {
 			Log::Error() << "Cannot start gRPC server on " << server_address;
@@ -53,6 +54,7 @@ int main(int argc, char** argv)
 
 		server->Wait(); //等待服务器关闭
 		//先把已排队的踢人通知处理完，再释放 io_context
+		//状态 RPC 已停，等在途的跨实例断开通知完成后再退出。
 		ChatControlClient::Inst().Shutdown();
 		io_context.stop();
 		//信号线程引用了局部io_context，必须等线程退出后才能离开作用域，不能让线程访问已析构的对象

@@ -1,5 +1,7 @@
 import QtQuick
 
+// 日期或题头占据分隔线中间，左右两段线随文字宽度伸缩。
+
 // 日期分隔：一条发丝线、一枚火漆点、一句日期，像信纸上的邮戳。
 Item {
     id: root
@@ -27,7 +29,7 @@ Item {
         height: 4
         radius: 2
         color: Theme.seal
-        visible: label.text.length > 0
+        visible: label.text.length > 0 // 标签为空时不额外显示邮戳装饰。
     }
 
     Rectangle {

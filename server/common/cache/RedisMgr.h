@@ -28,8 +28,9 @@ class RedisMgr;
 class RedisConPool
 {
 public:
+	//按配置初始化地址、口令和容量，并启动检查线程。
 	RedisConPool(std::size_t pool_size, const std::string& host, int port, const std::string& pwd);
-	~RedisConPool();
+	~RedisConPool(); //执行 Close，保证空闲连接与巡检线程都被释放。
 
 	RedisConPool(const RedisConPool&) = delete;
 	RedisConPool& operator=(const RedisConPool&) = delete;
@@ -42,20 +43,20 @@ private:
 	bool connectOne(); //新建一条带认证的连接并放回池中
 	void checkThread(); //周期性 PING 空闲连接并补齐容量
 
-	std::atomic<bool> _stop{false};
-	std::size_t _pool_size;
-	std::string _host;
-	std::string _pwd;
-	int _port;
+	std::atomic<bool> _stop{false}; //池已停止时拒绝借出连接。
+	std::size_t _pool_size; //连接总数的上限，包含借出中的连接。
+	std::string _host; //建立和修复连接时使用的 Redis 主机。
+	std::string _pwd; //新连接用于认证的口令。
+	int _port; //Redis 的 TCP 端口。
 
-	std::deque<redisContext*> _idle;
-	std::mutex _mutex;
+	std::deque<redisContext*> _idle; //目前可借出的健康连接。
+	std::mutex _mutex; //保护空闲队列、连接计数和补池标记。
 	std::condition_variable _cond; //等待空闲连接
 	std::condition_variable _check_cond; //唤醒补池线程
 
 	std::size_t _connection_count = 0; //空闲 + 借出的连接总数
 	bool _check_requested = true; //启动时先补齐未建成的连接
-	std::thread _check_thread;
+	std::thread _check_thread; //空闲连接探活与补池线程。
 };
 
 class RedisMgr : public Singleton<RedisMgr>
@@ -63,14 +64,14 @@ class RedisMgr : public Singleton<RedisMgr>
 	friend class Singleton<RedisMgr>;
 
 public:
-	~RedisMgr();
+	~RedisMgr(); //关闭进程内的 Redis 连接池。
 
 	bool Ping(); //连通性探测，给健康检查用
 	bool Get(const std::string& key, std::string& value); //读字符串，key 不存在返回 false
 	bool SetEx(
 	    const std::string& key, const std::string& value, int seconds); //SETEX，写入与过期原子完成
 	bool Expire(const std::string& key, int seconds); //只改过期时间；key 不存在返回 false
-	bool Del(const std::string& key);
+	bool Del(const std::string& key); //删除键。调用方可用它清理验证码或限流状态。
 
 	//自增并在首次写入时设置过期秒数，返回自增后的值，失败返回 -1
 	long long IncrWithTtl(const std::string& key, int seconds);
@@ -81,12 +82,13 @@ public:
 	redisReply* Eval(const std::string& script, const std::vector<std::string>& keys,
 	    const std::vector<std::string>& args);
 
+	//一次读取哈希的全部字段，结果写入 fields。
 	bool HGetAll(const std::string& key, std::map<std::string, std::string>& fields);
 
 	void Close();
 
 private:
-	RedisMgr();
+	RedisMgr(); //读取 Redis 配置并创建本进程共享的连接池。
 
-	std::shared_ptr<RedisConPool> _con_pool;
+	std::shared_ptr<RedisConPool> _con_pool; //Redis 命令从这里借用连接。
 };

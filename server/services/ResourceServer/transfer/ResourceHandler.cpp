@@ -22,6 +22,8 @@
 #include <string>
 #include <utility>
 
+//上传与下载在这里检查身份、文件名、偏移和消息权限，校验完成后才允许访问磁盘。
+
 namespace {
 constexpr int kDefaultQuotaMb = 1024;
 
@@ -32,14 +34,14 @@ using namespace resource_frame; //帧编码与文件名约束在 ResourceFrame.h
 void SendResponse(
     const std::shared_ptr<CSession>& session, const Json::Value& header, std::uint16_t msg_id)
 {
-	session->Send(BuildFrame(header, nullptr, 0), msg_id);
+	session->Send(BuildFrame(header, nullptr, 0), msg_id); //把资源操作结果按响应编号排到当前连接。
 }
 
 //返回ErrorCodes，用来区分“uid没有登录令牌”和“令牌不匹配”
 int ValidateToken(int uid, const std::string& token)
 {
 	if (uid <= 0 || token.empty())
-		return ErrorCodes::UidInvalid;
+		return ErrorCodes::UidInvalid; //用户或会话身份无效。
 
 	std::string value;
 	if (!RedisMgr::GetInstance()->Get(UserTokenKey(uid), value))
@@ -51,13 +53,15 @@ int ValidateToken(int uid, const std::string& token)
 int EnsureSessionUser(const std::shared_ptr<CSession>& session, int uid, const std::string& token)
 {
 	if (uid <= 0)
-		return ErrorCodes::UidInvalid;
+		return ErrorCodes::UidInvalid; //用户或会话身份无效。
 
 	const int bound_uid = session->GetUserId();
+	//先校验这条记录属于目标账号，再修改持久化状态。
 	if (bound_uid != 0 && bound_uid != uid)
-		return ErrorCodes::TokenInvalid;
+		return ErrorCodes::TokenInvalid; //登录凭据失效。
 
 	const int error = ValidateToken(uid, token);
+	//请求没有通过这一轮校验，下面按该错误返回。
 	if (error != ErrorCodes::Success)
 		return error;
 	return session->BindUser(uid) ? ErrorCodes::Success : ErrorCodes::TokenInvalid;
@@ -69,13 +73,16 @@ long long StorageUsage(int uid)
 {
 	boost::system::error_code ec;
 	auto dir = ConfigMgr::Inst().GetStoragePath() / std::to_string(uid);
+	//先检查实际文件是否还在磁盘上。
 	if (!boost::filesystem::exists(dir, ec))
 		return 0;
 
 	long long total = 0;
 	boost::filesystem::recursive_directory_iterator it(dir, ec), end;
 	while (it != end && !ec) {
+		//只把普通文件当成可以处理的附件。
 		if (boost::filesystem::is_regular_file(it->path(), ec))
+			//从文件系统获取实际大小。
 			total += static_cast<long long>(boost::filesystem::file_size(it->path(), ec));
 		it.increment(ec);
 	}
@@ -100,7 +107,9 @@ bool CheckQuota(int uid, const std::string& name, const std::string& key, long l
 	auto dir = ConfigMgr::Inst().GetStoragePath() / std::to_string(uid);
 	for (const std::string& candidate : {name, name + "." + key + kUploadPartSuffix}) {
 		const auto path = dir / candidate;
+		//只把普通文件当成可以处理的附件。
 		if (boost::filesystem::is_regular_file(path, ec))
+			//从文件系统获取实际大小。
 			used -= static_cast<long long>(boost::filesystem::file_size(path, ec));
 	}
 	if (used < 0)
@@ -161,9 +170,9 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 		SendUploadResponse(session, avatar, ErrorCodes::Error_Json, "", "", 0, 0, 0, 0, 0);
 		return;
 	}
-	const long long chat_msg_id = root.get("message_id", Json::Int64(0)).asInt64();
+	const long long chat_msg_id = root.get("message_id", Json::Int64(0)).asInt64(); //读取消息标识。
 	const int touid = root.get("touid", 0).asInt();
-	const long long chat_thread_id = root.get("thread_id", Json::Int64(0)).asInt64();
+	const long long chat_thread_id = root.get("thread_id", Json::Int64(0)).asInt64(); //读取会话标识。
 	const std::string unique_id = root.get("unique_id", "").asString();
 	//群聊资源上传带 2，资源服务器据此把完成通知发到发送者所在实例再广播
 	const int thread_type = root.get("thread_type", 1).asInt() == 2 ? 2 : 1;
@@ -306,12 +315,13 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 	if (!FileSystem::GetInstance()->PostUploadTask(std::move(task))) {
 		file_info->_accepted_seq = seq - 1;
 		if (seq == 1)
-			LogicSystem::GetInstance()->RemoveFileInfo(file_info);
+			LogicSystem::GetInstance()->RemoveFileInfo(file_info); //清掉已经完成或取消的续传记录。
 		SendUploadResponse(session, avatar, ErrorCodes::ServiceUnavailable, md5, name, seq,
 		    total_size, trans_size, last, uid);
 	}
 }
 
+//只返回服务器已确认的一段连续进度，客户端以这个位置继续发片。
 void resource::HandleSync(std::shared_ptr<CSession> session, const std::string& data)
 {
 	Json::Value root;
@@ -382,11 +392,11 @@ void SendDownloadError(const std::shared_ptr<CSession>& session, int error,
 
 } // namespace
 
+//先核对当前连接的身份和资源是否可访问，再创建读盘任务。
 void resource::HandleDownload(std::shared_ptr<CSession> session, const std::string& data)
 {
 	Json::Value root;
-	//下载请求同样带头长，数据段必须为空
-	const char* payload = nullptr;
+	const char* payload = nullptr; //下载请求同样带头长，数据段必须为空
 	std::size_t payload_len = 0;
 	if (!SplitFrame(data, root, payload, payload_len) || payload_len != 0 || !root["uid"].isInt() ||
 	    !root["token"].isString() || !root["owner_uid"].isInt() || !root["name"].isString() ||
@@ -402,7 +412,7 @@ void resource::HandleDownload(std::shared_ptr<CSession> session, const std::stri
 	const std::string name = root["name"].asString(); //资源文件名
 	const int seq = root["seq"].asInt();
 	const auto key = root.get("download_key", "").asString();
-	const auto message_id = root.get("message_id", Json::Int64(0)).asInt64();
+	const auto message_id = root.get("message_id", Json::Int64(0)).asInt64(); //读取服务端消息号。
 	if (key.size() > 160) {
 		SendDownloadError(session, ErrorCodes::Error_Json, name, seq);
 		return;
@@ -445,7 +455,7 @@ void resource::HandleDownload(std::shared_ptr<CSession> session, const std::stri
 	auto task =
 	    std::make_shared<DownloadTask>(session, path.string(), name, seq, std::move(callback));
 	boost::system::error_code size_error;
-	const auto bytes = boost::filesystem::file_size(path, size_error);
+	const auto bytes = boost::filesystem::file_size(path, size_error); //从文件系统获取实际大小。
 	task->_small = !size_error && bytes <= 2 * wire::fileChunkBytes;
 	if (!FileSystem::GetInstance()->PostDownloadTask(std::move(task)))
 		SendDownloadError(session, ErrorCodes::ServiceUnavailable, name, seq, key);

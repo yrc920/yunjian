@@ -30,12 +30,13 @@ public:
 
     explicit ApplyListModel(QObject *parent = nullptr);
 
+    //顶层每行是一条好友申请，包括发出与收到两个方向。
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    //按行和角色读取申请对象，方向和状态用于选择申请操作。
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    //未处理的申请数，用于侧边栏红点
-    int pendingCount() const;
+    int pendingCount() const; //未处理的申请数，用于侧边栏红点
 
     Q_INVOKABLE QVariantMap get(int row) const;
 

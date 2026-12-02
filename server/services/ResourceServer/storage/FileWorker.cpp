@@ -25,6 +25,8 @@
 #include <thread>
 #include <utility>
 
+//按预期偏移写分片，正式文件只有在收齐并验证后才出现。
+
 namespace {
 
 //文件线程只把结果放进Json，回包字段由逻辑层的回调补齐
@@ -43,6 +45,7 @@ void FinishTask(const std::shared_ptr<FileTask>& task, int error, bool complete 
 
 bool DigestMatches(const boost::filesystem::path& path, const std::string& expected)
 {
+	//只有落盘内容与任务提供的摘要一致，才能提交正式文件。
 	std::ifstream input(path.string(), std::ios::binary);
 	std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(
 	    EVP_MD_CTX_new(), &EVP_MD_CTX_free);
@@ -145,11 +148,12 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 	try {
 		const bool final_exists =
 		    (task->_seq == 1 || task->_last) && boost::filesystem::exists(final_path);
+		//从文件系统获取实际大小。
 		if (final_exists && (boost::filesystem::file_size(final_path) !=
 		                            static_cast<boost::uintmax_t>(task->_total_size) ||
 		                        !DigestMatches(final_path, task->_digest))) {
 			if (task->_seq == 1)
-				LogicSystem::GetInstance()->RemoveFileInfo(file_info);
+				LogicSystem::GetInstance()->RemoveFileInfo(file_info); //清掉已经完成或取消的续传记录。
 			FinishTask(task, ResourceError::FileDataInvalid);
 			return;
 		}
@@ -158,10 +162,11 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 			//新引用和群头像写回之间也享有完整的回收宽限期。
 			boost::filesystem::last_write_time(final_path, std::time(nullptr));
 			boost::system::error_code error;
-			boost::filesystem::remove(file_path, error);
+			boost::filesystem::remove(file_path, error); //释放不再需要的本机文件。
 		} else {
 			//头像目录按uid分层，第一次上传时目录通常还不存在
 			auto dir_path = file_path.parent_path(); //父目录
+			//先检查实际文件是否还在磁盘上。
 			if (!dir_path.empty() && !boost::filesystem::exists(dir_path)) {
 				boost::filesystem::create_directories(dir_path); //首次上传时补建目录
 			}
@@ -170,7 +175,7 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 			mode |= (task->_seq == 1) ? std::ios::trunc : std::ios::app; //首片覆盖，其余追加
 			if (task->_seq > 1) {
 				const auto offset = static_cast<boost::uintmax_t>(file_info->_trans_size);
-				const auto bytes = boost::filesystem::file_size(file_path);
+				const auto bytes = boost::filesystem::file_size(file_path); //从文件系统获取实际大小。
 				if (bytes < offset) {
 					FinishTask(task, ResourceError::FileOffsetInvalid);
 					return;
@@ -192,12 +197,13 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 				FinishTask(task, ResourceError::FileWritePermissionFailed);
 				return;
 			}
+			//到达最后一片时，按这里的分支完成收尾。
 			if (task->_last) {
 				if (!DigestMatches(file_path, task->_digest)) {
 					FinishTask(task, ResourceError::FileDataInvalid);
 					return;
 				}
-				boost::filesystem::rename(file_path, final_path);
+				boost::filesystem::rename(file_path, final_path); //用改名提交当前文件位置。
 			}
 		}
 	} catch (std::exception& e) { //文件系统异常不能逃出线程
@@ -234,9 +240,9 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 	file_info->_remaining.store(complete ? 0 : task->_total_size - task->_trans_size);
 	file_info->_last_progress.store(std::chrono::steady_clock::now());
 	if (complete)
-		LogicSystem::GetInstance()->RemoveFileInfo(file_info);
+		LogicSystem::GetInstance()->RemoveFileInfo(file_info); //清掉已经完成或取消的续传记录。
 	else if (task->_seq == 1 || task->_seq % 16 == 0)
-		LogicSystem::GetInstance()->SaveFileInfo(file_info);
+		LogicSystem::GetInstance()->SaveFileInfo(file_info); //同步保存服务端确认的续传位置。
 
 	FinishTask(task, ErrorCodes::Success, reused);
 }

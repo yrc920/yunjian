@@ -14,6 +14,8 @@
 #include <QString>
 #include <QUrl>
 
+//HTTP 请求的回包先分通讯结果与业务正文，然后按发起模块通知认证服务。
+
 HttpMgr::HttpMgr()
 {
     //将http请求完成的信号连接到对应的槽函数,槽函数再根据模块分发到对应的模块处理(解耦合)
@@ -26,52 +28,38 @@ HttpMgr::~HttpMgr()
 
 void HttpMgr::PostHttpReq(QUrl url, QJsonObject json, HttpRequest req_id, Modules mod)
 {
-    QByteArray data = QJsonDocument(json).toJson(); //将json对象转换为字节数组
-    //设置请求头，指定内容类型为json，并设置内容长度
+    const QByteArray data = QJsonDocument(json).toJson();
     QNetworkRequest request(url);
     request.setTransferTimeout(12000);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     request.setHeader(QNetworkRequest::ContentLengthHeader, QByteArray::number(data.length()));
 
-    auto self = shared_from_this(); //使引用计数增加，确保lambda表达式中可以安全地访问this指针
-    QNetworkReply *reply = _manager.post(request, data); //发送post请求
-    //接受http回包,把信息通过信号发送出去
+    auto self = shared_from_this(); //收到回包前保持 HttpMgr 存活
+    QNetworkReply *reply = _manager.post(request, data);
     QObject::connect(reply, &QNetworkReply::finished, [self, reply, req_id, mod]() {
-        //处理错误情况(防御式编程)
         if (reply->error() != QNetworkReply::NoError) {
             qCDebug(lcNet) << reply->errorString();
-            //发送信号通知完成
             emit self->sig_http_finish(req_id, "", TransportError::Network, mod);
-            reply->deleteLater(); //释放reply对象的内存
-            return;
+        } else {
+            const QString res = reply->readAll();
+            emit self->sig_http_finish(req_id, res, TransportError::Success, mod);
         }
-
-        //无错误
-        QString res = reply->readAll();
-        //发送信号通知完成
-        emit self->sig_http_finish(req_id, res, TransportError::Success, mod);
-        reply->deleteLater(); //释放reply对象的内存
-        return;
+        reply->deleteLater(); //等 finished 回调退出后再销毁
     });
 }
 
 void HttpMgr::slot_http_finished(HttpRequest id, QString res, TransportError err, Modules mod)
 {
-    //如果是注册模块
-    if (mod == Modules::REGISTERMOD) {
-        //发送信号通知指定模块http的响应结束了
+    //按请求发起的认证页面分派，不让每个页面接收其他模块的回包。
+    switch (mod) {
+    case Modules::REGISTERMOD:
         emit sig_reg_mod_finish(id, res, err);
-    }
-
-    //如果是重置密码模块
-    if (mod == Modules::RESETMOD) {
-        //发送信号通知指定模块http的响应结束了
+        break;
+    case Modules::RESETMOD:
         emit sig_reset_mod_finish(id, res, err);
-    }
-
-    //如果是登录模块
-    if (mod == Modules::LOGINMOD) {
-        //发送信号通知指定模块http的响应结束了
+        break;
+    case Modules::LOGINMOD:
         emit sig_login_mod_finish(id, res, err);
+        break;
     }
 }

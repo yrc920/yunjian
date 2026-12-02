@@ -23,16 +23,18 @@ class MysqlDao : public Singleton<MysqlDao>
 public:
 	//注册用户, 返回用户ID, 如果注册失败则返回-1
 	int RegUser(const std::string& name, const std::string& email, const std::string& pwd);
+	//校验账号归属并写入新密码。revoke 用来撤销原会话的认证状态。
 	int ResetPassword(const std::string& name, const std::string& email,
 	    const std::string& password, int& uid, const std::function<int(int)>& revoke);
+	//签发令牌前再次确认密码记录仍和刚通过校验的一致。
 	bool WithCurrentCredential(const UserInfo& user, const std::function<void()>& issue);
-	//连通性探测：健康检查用，失败说明连接池或数据库不可用
-	bool Ping();
+	bool Ping(); //连通性探测：健康检查用，失败说明连接池或数据库不可用
 
 	//检查用户名和密码是否匹配, 如果匹配则将用户信息存储在userInfo中。
 	//db_error 区分"数据库不可用"与"密码错误"，前者不能计入登录失败次数
 	bool CheckPwd(
 	    const std::string& email, const std::string& pwd, UserInfo& userInfo, bool& db_error);
+	//确认密码和名下群归属，在写入注销状态前撤销登录凭据。
 	int CloseAccount(int uid, const std::string& password,
 	    std::vector<std::pair<long long, std::string>>& owned_groups,
 	    const std::function<bool(const std::string&)>& revoke);

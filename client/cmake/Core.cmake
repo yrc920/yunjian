@@ -1,3 +1,5 @@
+# C++ 核心库只加入业务、状态、存储和网络。界面与测试目标都可以链接这一份。
+
 set(CORE_SOURCES
     core/log.cpp
     core/state/chatdata.cpp

@@ -10,6 +10,9 @@
 //在业务分发前统一检查请求字段和会话身份，只有校验通过才交给对应的handler处理
 //这里校验登录请求的字段格式，token是否有效仍由LoginHandler查询Redis后判断
 //uid/fromuid在不同消息中含义不同：搜索uid和touid是目标用户，不能用来判断操作者身份
+
+//先校验登录状态与消息结构，再进入具体业务。会话中绑定的人才是请求发起者。
+
 inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int session_uid)
 {
 	if (!root.isObject())
@@ -94,6 +97,7 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
 		const auto unique_id = root["unique_id"].asString();
 		//md5 是后续续传键, name 是落盘文件名, 不能带路径分隔符
 		if (md5.size() != 32 || name.empty() || name.size() > 128 ||
+		    //查找名称。
 		    name.find('/') != std::string::npos || name.find('\\') != std::string::npos ||
 		    name.front() == '.' || unique_id.empty())
 			return Error_Json;
@@ -123,6 +127,7 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
 		const auto unique_id = root["unique_id"].asString();
 		const auto file_name = root["file_name"].asString();
 		if (md5.size() != 32 || name.empty() || name.size() > 128 ||
+		    //查找名称。
 		    name.find('/') != std::string::npos || name.find('\\') != std::string::npos ||
 		    name.front() == '.' || unique_id.empty() || file_name.empty() || file_name.size() > 255)
 			return Error_Json;
@@ -135,6 +140,7 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
 			const auto thumb = root["thumb"].asString();
 			if (!thumb.empty() &&
 			    (thumb.size() > 128 || thumb.find('/') != std::string::npos ||
+			        //查找缩略图资源名。
 			        thumb.find('\\') != std::string::npos || thumb.front() == '.'))
 				return Error_Json;
 		}

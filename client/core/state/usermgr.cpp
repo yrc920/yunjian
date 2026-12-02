@@ -22,12 +22,15 @@
 #include <QVariant>
 #include <utility>
 
+//这里只负责账号级的共享状态，以及缓存恢复和账号切换。不同业务的读写在各自实现文件中。
+
 namespace {
 constexpr qint64 MaxAvatarBytes = 4 * 1024 * 1024;
 
 //头像文件按 PNG 签名和 IEND 尾块校验：下载中断留下的半截文件不能当图片用
 bool isAvatarPng(const QByteArray &png)
 {
+    //先核对 PNG 文件头和长度，下载中途留下的文件不能当成有效头像。
     static const QByteArray signature("\x89PNG\r\n\x1a\n", 8);
     if (png.size() <= signature.size() + 8 || png.size() > MaxAvatarBytes ||
         !png.startsWith(signature))
@@ -38,6 +41,7 @@ bool isAvatarPng(const QByteArray &png)
 //直接给 data URL：同一路径覆盖保存后 Image 会命中旧缓存，data URL 每次都是新内容
 QString avatarSource(const QByteArray &png)
 {
+    //将头像字节编成 QML 能直接显示的 data URL，替换文件后不会命中相同 URL 的缓存。
     return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(png.toBase64());
 }
 
@@ -60,12 +64,12 @@ QString draftPreview(const QVariantMap &draft)
 {
     const QString html = draft.value("html").toString();
     QTextDocument doc;
-    doc.setHtml(html);
+    doc.setHtml(html); //从富文本恢复可显示的文档。
     const QString raw = doc.toPlainText();
     //图片/表情在文本里是对象替换符；只有它们没有文字时，仍算一条草稿
     const bool has_object = raw.contains(QChar::ObjectReplacementCharacter);
     QString text = raw;
-    text.remove(QChar::ObjectReplacementCharacter);
+    text.remove(QChar::ObjectReplacementCharacter); //按键移除消息正文。
     text.replace(QChar::ParagraphSeparator, QLatin1Char(' '));
     text.replace(QLatin1Char('\n'), QLatin1Char(' '));
     text = text.simplified();
@@ -165,6 +169,7 @@ QString UserMgr::AccountRootPath()
     if (root.isEmpty())
         return {};
 
+    //按当前平台的路径规则生成本机文件位置。
     return QDir(root).filePath(QStringLiteral("users/%1").arg(uid));
 }
 
@@ -173,7 +178,7 @@ QString UserMgr::LocalAvatarPath()
     const QString account = AccountRootPath();
     if (account.isEmpty())
         return {};
-    return QDir(account).filePath(QStringLiteral("avatar.png"));
+    return QDir(account).filePath(QStringLiteral("avatar.png")); //按当前平台的路径规则生成本机文件位置。
 }
 
 //下载中断、进程被杀都会留下半截文件；只校验非空会把残图当成已缓存，之后不再重试
@@ -236,10 +241,10 @@ void UserMgr::RestoreFromCache()
             item.uid, item.name, item.nick, item.icon, item.sex, item.signature, item.remark);
         info->_tags = item.tags;
         info->_is_friend = item.is_friend;
-        info->_chat_thread->_thread_id = 0;
-        _friend_map.insert(item.uid, info);
+        info->_chat_thread->_thread_id = 0; //重置会话标识。
+        _friend_map.insert(item.uid, info); //登记到好友索引。
         if (item.is_friend)
-            _friend_list.push_back(info);
+            _friend_list.push_back(info); //追加到好友索引。
     }
 
     const auto groups = store->LoadGroups();
@@ -254,8 +259,8 @@ void UserMgr::RestoreFromCache()
         group->_left_state = item.left_state;
         group->_member_count = item.member_count;
         group->_created_at = item.created_at;
-        _group_map.insert(item.thread_id, group);
-        _group_list.push_back(group);
+        _group_map.insert(item.thread_id, group); //登记到群聊索引。
+        _group_list.push_back(group); //追加到群聊索引。
     }
 
     //成员整表读回：气泡上的发送者名字、@ 候选与群昵称都靠它，不必等 5004
@@ -315,7 +320,7 @@ void UserMgr::RestoreFromCache()
         }
     }
 
-    emit FriendListChanged();
+    emit FriendListChanged(); //通知联系人列表刷新索引。
     emit GroupListChanged();
     emit UnreadChanged();
     emit FriendTagsChanged();
@@ -335,13 +340,14 @@ void UserMgr::SetThreadDraft(qint64 thread_id, QVariantMap draft)
     previous.remove("edited_at");
     const QString preview = draftPreview(draft);
     if (preview.isEmpty())
-        draft.clear();
+        draft.clear(); //清空草稿。
     auto data = findThreadData(thread_id);
     if (draft == previous && (!data || data->_draft_preview == preview))
         return;
+    //记录本次处理的时刻，用于下面的比较或入库。
     const qint64 now = preview.isEmpty() ? 0 : QDateTime::currentMSecsSinceEpoch();
     const QString value = draft.isEmpty() ? QString() : [&] {
-        draft.insert("edited_at", now);
+        draft.insert("edited_at", now); //登记到草稿。
         return QString::fromUtf8(QJsonDocument::fromVariant(draft).toJson(QJsonDocument::Compact));
     }();
     LocalStore::GetInstance()->SaveThreadDraft(thread_id, value);
@@ -363,27 +369,27 @@ void UserMgr::ClearSession()
     emit ApplyListAboutToChange();
     emit FriendListAboutToChange();
     _user_info.reset();
-    _token.clear();
+    _token.clear(); //清空登录令牌。
     _localIcon.clear();
-    _apply_list.clear();
-    _friend_list.clear();
-    _friend_map.clear();
-    _group_list.clear();
-    _group_map.clear();
+    _apply_list.clear(); //清空好友申请列表。
+    _friend_list.clear(); //清空好友索引。
+    _friend_map.clear(); //清空好友索引。
+    _group_list.clear(); //清空群聊索引。
+    _group_map.clear(); //清空群聊索引。
     _pending_private_chats.clear();
-    _uploads.clear();
-    _downloads.clear();
+    _uploads.clear(); //清空上传任务表。
+    _downloads.clear(); //清空下载任务。
     _upload_paused = false;
 
-    emit ApplyListChanged();
-    emit FriendListChanged();
+    emit ApplyListChanged(); //通知界面重新读取申请列表。
+    emit FriendListChanged(); //通知联系人列表刷新索引。
     emit GroupListChanged();
     emit FriendTagsChanged(); //换账号后筛选条不能留着上一个账号的标签
     _unread.clear(); //未读属于上一次登录，换账号必须清掉
     _at_me_threads.clear();
     _active_thread = 0;
-    _window_thread = 0;
-    _window_has_newer = false;
+    _window_thread = 0; //重置消息窗口所属会话。
+    _window_has_newer = false; //重置窗口后面是否还有消息。
     emit UnreadChanged();
     if (hadIcon)
         emit UserIconChanged();

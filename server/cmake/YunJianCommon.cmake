@@ -1,3 +1,5 @@
+# 服务产物的配置复制和平台运行库部署集中在这里，调用方提供各自的目标与配置。
+
 #  YunJianCommon.cmake — 后端公共部署规则
 #
 #  yunjian_deploy(<target>) 在目标构建完成后执行：

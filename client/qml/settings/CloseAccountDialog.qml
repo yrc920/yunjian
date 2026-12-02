@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import YunJian
 
+// 密码用于确认注销。名下还有群时，弹层把用户带到相应群资料处理归属。
+
 Popup {
     id: root
     objectName: "closeAccountDialog"
@@ -22,7 +24,7 @@ Popup {
     Overlay.modal: Rectangle { color: Theme.overlay }
 
     onOpened: {
-        busy = false
+        busy = false // 解除等待，让操作可以再次触发。
         errorText = ""
         groups = []
         passwordInput.text = ""
@@ -34,7 +36,7 @@ Popup {
     function submit() {
         if (busy || !controller || passwordInput.composing || passwordInput.text.length === 0)
             return
-        busy = true
+        busy = true // 暂时禁用会发出同类请求的入口。
         errorText = ""
         groups = []
         controller.closeAccount(passwordInput.text)
@@ -46,7 +48,7 @@ Popup {
         function onAccountClosureFailed(error, ownedGroups) {
             if (!root.opened)
                 return
-            root.busy = false
+            root.busy = false // 解除等待，让操作可以再次触发。
             root.groups = ownedGroups
             root.errorText = error === 1019
                 ? "请先解散或转让这些群聊，再注销账号。"

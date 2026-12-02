@@ -8,6 +8,9 @@
 #include <vector>
 
 //用户信息结构体
+
+//数据库查询与聊天协议序列化之间的数据结构，会话和消息使用服务端编号关联。
+
 struct UserInfo {
 	UserInfo() : name(""), uid(0), email(""), nick(""), desc(""), sex(0), icon(""), back("") {}
 	std::string name; //用户名

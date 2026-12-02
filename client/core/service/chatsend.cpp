@@ -38,6 +38,8 @@
 #include <QUrl>
 #include <QUuid>
 
+//消息的本机占位先让界面看见；服务端编号由回执补齐，附件本体按类型随后传输。
+
 namespace {
 constexpr int ThumbMaxWidth = 480; //与 ComposerBridge 的图片缩略图尺寸保持一致
 constexpr int ThumbMaxHeight = 360;
@@ -50,6 +52,7 @@ constexpr int MaxSuffixLength = 12;
 //资源名后缀只取安全字符，避免拼出带路径的文件名
 QString resourceSuffix(const QString &path)
 {
+    //用本机文件后缀保存类型信息；无可用后缀时按普通二进制文件处理。
     QString suffix = QFileInfo(path).suffix().toLower();
     if (suffix.isEmpty() || suffix.size() > MaxSuffixLength)
         return QStringLiteral("bin");
@@ -63,13 +66,14 @@ QString resourceSuffix(const QString &path)
 //资源名始终含上传者与内容标识，界面原文件名独立保存。
 QString resourceName(int uid, const QString &digest, const QString &suffix)
 {
+    //服务端资源名由所有者、内容摘要与后缀组成。
     return QString::number(uid) + QLatin1Char('-') + digest + QLatin1Char('.') + suffix;
 }
 
 //大视频不能整体读进内存，按流计算 md5
 QString fileMd5(const QString &path)
 {
-    QFile file(path);
+    QFile file(path); //逐段读取本地文件计算摘要，文件内容不用一次装进内存。
     if (!file.open(QIODevice::ReadOnly))
         return {};
     QCryptographicHash hash(QCryptographicHash::Md5);
@@ -81,7 +85,7 @@ QString fileMd5(const QString &path)
 //视频首帧统一存 JPEG；透明通道对视频帧没有意义
 QByteArray encodeVideoThumb(const QImage &source)
 {
-    QImage image = source;
+    QImage image = source; //先把首帧压到预览尺寸，再用它生成上传字节。
     if (image.width() > VideoThumbMaxWidth || image.height() > VideoThumbMaxHeight)
         image = image.scaled(
             VideoThumbMaxWidth, VideoThumbMaxHeight, Qt::KeepAspectRatio, Qt::SmoothTransformation);
@@ -134,7 +138,7 @@ void ChatService::ensurePrivateChat(int uid)
         return;
     mgr->MarkPrivateChatPending(uid, true);
     QJsonObject request{{"fromuid", mgr->GetUid()}, {"touid", uid}};
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_CREATE_PRIVATE_CHAT_REQ, QJsonDocument(request).toJson(QJsonDocument::Compact));
 }
 
@@ -173,7 +177,7 @@ bool ChatService::sendText(const ConversationRef &conv, const QString &text,
             return QJsonDocument(frame).toJson(QJsonDocument::Compact);
         };
         const qsizetype remaining = text.size() - offset;
-        qsizetype length = qMin<qsizetype>(remaining, 7000);
+        qsizetype length = qMin<qsizetype>(remaining, 7000); //把长度限制在可用范围内。
         QByteArray payload = encode(text.mid(offset, length));
         if (payload.size() > 7000 || length < remaining) {
             qsizetype low = 0;
@@ -197,7 +201,7 @@ bool ChatService::sendText(const ConversationRef &conv, const QString &text,
         const QString content = text.mid(offset, length);
         offset += length;
 
-        emit TcpMgr::GetInstance() -> sig_send_data(ReqId::ID_TEXT_CHAT_MSG_REQ, payload);
+        emit TcpMgr::GetInstance()->sig_send_data(ReqId::ID_TEXT_CHAT_MSG_REQ, payload);
         auto pending = std::make_shared<TextChatData>(
             msgId, content, from, conv._peer_uid, 0, conv._thread_id, ChatMessageStatus::Sending);
         if (type == static_cast<int>(ChatMsgType::MergeRecord))
@@ -213,6 +217,7 @@ bool ChatService::sendText(const ConversationRef &conv, const QString &text,
 
 //发出后等回执的兜底：网络半死（连着但不通）时心跳不一定立刻断，
 //用 10 秒超时把消息标失败，比让用户盯着"发送中"更好
+//等待期结束时仍未确认的消息转为失败，让同一个输入内容可以重新发送。
 void ChatService::StartSendTimeout(const ConversationRef &conv, const QString &msgId)
 {
     QTimer::singleShot(
@@ -294,7 +299,7 @@ QString ChatService::EnsureImageThumbnail(const QString &name, QSize *pixelSize)
         painter.drawImage(0, 0, image);
         image = canvas;
     }
-    QDir().mkpath(QFileInfo(thumb).absolutePath());
+    QDir().mkpath(QFileInfo(thumb).absolutePath()); //先建好保存目录，之后才能创建目标文件。
     if (!image.save(thumb, "JPG", ThumbQuality))
         return {};
     if (pixelSize)
@@ -318,7 +323,7 @@ bool ChatService::sendImage(const ConversationRef &conv, const QString &thumbnai
     QFile upload(uploadPath);
     if (!upload.open(QIODevice::ReadOnly))
         return false;
-    const QByteArray data = upload.readAll();
+    const QByteArray data = upload.readAll(); //取出当前可读的全部数据。
     upload.close();
     if (data.isEmpty())
         return false;
@@ -345,7 +350,7 @@ bool ChatService::sendImage(const ConversationRef &conv, const QString &thumbnai
     const bool same_file =
         QFileInfo(uploadPath).absoluteFilePath() == QFileInfo(cache).absoluteFilePath();
     if (!same_file) {
-        QDir().mkpath(QFileInfo(cache).absolutePath());
+        QDir().mkpath(QFileInfo(cache).absolutePath()); //先建好保存目录，之后才能创建目标文件。
         QFile::remove(cache);
         if (!QFile::copy(uploadPath, cache)) {
             qCWarning(lcApp) << "[chat] cache outgoing image failed:" << cache;
@@ -378,7 +383,7 @@ bool ChatService::sendImage(const ConversationRef &conv, const QString &thumbnai
     frame["name"] = name;
     frame["token"] = mgr->GetToken();
     frame["unique_id"] = uniqueId;
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_IMG_CHAT_MSG_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
     return true;
 }
@@ -390,7 +395,7 @@ void ChatService::uploadPendingImage(
     if (iter == _pending_images.end())
         return;
     const PendingImage image = iter.value();
-    _pending_images.erase(iter);
+    _pending_images.erase(iter); //移除待上传任务表。
 
     FileService::GetInstance()->UploadChatResource(image.name, image.path, image.md5, messageId,
         conv._peer_uid, conv._thread_id, static_cast<int>(conv._kind), uniqueId);
@@ -404,6 +409,7 @@ void ChatService::discardPendingImage(const QString &uniqueId)
 bool ChatService::sendVideo(const ConversationRef &conv, const QString &path,
     const QString &fileName, qint64, const QString &retryId)
 {
+    //视频和文件共用准备流程，视频另有首帧处理。
     return queueMediaPreparation(ChatMsgType::Video, conv, path, fileName, retryId);
 }
 
@@ -494,13 +500,14 @@ bool ChatService::queueMediaPreparation(ChatMsgType type, const ConversationRef 
                     message->_local_path = cache;
                     mgr->AppendChatMsgs(conv, {message});
                     if (type == ChatMsgType::Video) {
+                        //登记到待上传任务表。
                         _pending_videos.insert(
                             uniqueId, PendingVideo{conv, cache, name, md5, original, size});
                         grabPreparedVideo(cache, uniqueId);
                     } else {
                         PendingResource resource{
                             type, conv, cache, name, md5, original, size, {}, uniqueId};
-                        _pending_resources.insert(uniqueId, resource);
+                        _pending_resources.insert(uniqueId, resource); //登记到待上传任务表。
                         sendResourceRequest(resource);
                     }
                 },
@@ -515,11 +522,11 @@ void ChatService::grabPreparedVideo(const QString &cache, const QString &uniqueI
     auto *thumbnailer = new VideoThumbnailer(FileService::GetInstance().get());
     QObject::connect(thumbnailer, &VideoThumbnailer::finished, qApp,
         [this, thumbnailer, uniqueId](const QImage &image) {
-            thumbnailer->deleteLater();
+            thumbnailer->deleteLater(); //交由所属事件循环销毁对象。
             startVideoMessage(uniqueId, image);
         });
     QObject::connect(thumbnailer, &VideoThumbnailer::failed, qApp, [this, thumbnailer, uniqueId] {
-        thumbnailer->deleteLater();
+        thumbnailer->deleteLater(); //交由所属事件循环销毁对象。
         startVideoMessage(uniqueId, QImage());
     });
     thumbnailer->grab(cache);
@@ -538,10 +545,11 @@ void ChatService::startVideoMessage(const QString &uniqueId, const QImage &image
         if (!bytes.isEmpty()) {
             const QString md5 = QString::fromLatin1(
                 QCryptographicHash::hash(bytes, QCryptographicHash::Md5).toHex());
+            //取出本次处理用的缩略图资源名。
             thumbName = resourceName(UserMgr::GetInstance()->GetUid(), md5, QStringLiteral("jpg"));
             const QString thumbPath = VideoThumbPath(thumbName);
             if (!thumbPath.isEmpty()) {
-                QDir().mkpath(QFileInfo(thumbPath).absolutePath());
+                QDir().mkpath(QFileInfo(thumbPath).absolutePath()); //先建好保存目录，之后才能创建目标文件。
                 QFile file(thumbPath);
                 if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size()) {
                     file.close();
@@ -571,7 +579,7 @@ void ChatService::sendVideoRequest(const QString &uniqueId, const QString &thumb
     if (pending == _pending_videos.end())
         return;
     const PendingVideo video = pending.value();
-    _pending_videos.erase(pending);
+    _pending_videos.erase(pending); //移除待上传任务表。
 
     auto message = UserMgr::GetInstance()->FindMessageByUniqueId(uniqueId);
     if (message)
@@ -587,16 +595,18 @@ void ChatService::sendVideoRequest(const QString &uniqueId, const QString &thumb
     resource.file_size = video.file_size;
     resource.thumb_name = thumbName;
     resource.unique_id = uniqueId;
-    _pending_resources.insert(uniqueId, resource);
+    _pending_resources.insert(uniqueId, resource); //登记到待上传任务表。
     sendResourceRequest(resource);
 }
 
 bool ChatService::sendFile(const ConversationRef &conv, const QString &path,
     const QString &fileName, qint64, const QString &retryId)
 {
+    //文件先准备本地上传材料，再由统一的附件链路发送。
     return queueMediaPreparation(ChatMsgType::File, conv, path, fileName, retryId);
 }
 
+//请求中只带资源描述；数据分片交给文件服务，避免长连接占用较大包体。
 void ChatService::sendResourceRequest(const PendingResource &resource)
 {
     auto *mgr = UserMgr::GetInstance().get();
@@ -610,7 +620,7 @@ void ChatService::sendResourceRequest(const PendingResource &resource)
     frame["md5"] = resource.md5;
     frame["token"] = mgr->GetToken();
     frame["unique_id"] = resource.unique_id;
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_RESOURCE_CHAT_MSG_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }
 
@@ -623,7 +633,7 @@ void ChatService::HandleResourceRsp(const QJsonObject &data)
     if (pending == _pending_resources.end())
         return;
     const PendingResource resource = pending.value();
-    _pending_resources.erase(pending);
+    _pending_resources.erase(pending); //移除待上传任务表。
 
     auto *mgr = UserMgr::GetInstance().get();
     if (data.value("error").toInt(1) != 0) {
@@ -637,7 +647,7 @@ void ChatService::HandleResourceRsp(const QJsonObject &data)
     if (threadId > 0) {
         conv._thread_id = threadId;
         if (conv._kind == ThreadType::Private && conv._peer_uid > 0)
-            mgr->SetThreadId(conv._peer_uid, threadId);
+            mgr->SetThreadId(conv._peer_uid, threadId); //补上已确认的会话编号。
     }
     const qint64 messageId = data.value("message_id").toVariant().toLongLong();
     mgr->UpdateChatMessage(conv, uniqueId, messageId, ChatMessageStatus::Sending);

@@ -24,6 +24,9 @@
 #include <QString>
 #include <QUrl>
 
+//入口负责应用级资源的生存顺序：网络线程先于界面建立，退出时先关界面与连接，最后释放 Qt 里的全局对
+//象。
+
 int main(int argc, char *argv[])
 {
     //QApplication 只为 QSystemTrayIcon 提供 QtWidgets 后端；QML/Quick 仍是唯一 UI 层，
@@ -33,8 +36,7 @@ int main(int argc, char *argv[])
     QGuiApplication::setOrganizationName(QStringLiteral("YunJian"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("云笺"));
     QGuiApplication::setApplicationVersion(QStringLiteral("1.2.0"));
-    //先打开日志，后续的启动错误也能写入文件。
-    Log::Init();
+    Log::Init(); //先打开日志，后续的启动错误也能写入文件。
     QFont font = app.font();
 #if defined(Q_OS_WIN)
     font.setFamilies({QStringLiteral("Microsoft YaHei UI"), QStringLiteral("Segoe UI")});

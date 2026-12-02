@@ -1,6 +1,8 @@
 import QtQuick
 import YunJian
 
+// 本人资料与好友备注是两个不同的保存目标，用共用弹层显示各自表单与结果。
+
 // 资料编辑共用弹层，两种形态：
 // self   —— 改自己的昵称、性别、个性签名
 // remark —— 给某个好友设备注
@@ -35,7 +37,7 @@ FocusScope {
                                         ? controller.profileMessage : controller.remarkMessage
 
     function closeDialog() {
-        overlay = ""
+        overlay = "" // 关闭时清理本弹层持有的状态，并回到原交互位置。
     }
 
     // 打开时按当前资料回填，清掉上一次的错误提示。
@@ -58,7 +60,7 @@ FocusScope {
     }
 
     function openRemark(uid, display, userName, icon, remark, tags) {
-        remarkUid = uid
+        remarkUid = uid // 打开好友备注。
         remarkDisplay = display
         remarkUser = userName
         remarkIcon = icon
@@ -71,6 +73,7 @@ FocusScope {
     }
 
     function submit() {
+        // 资料正在保存时，避免再次提交同一张表单。
         if (saving)
             return
         if (overlay === "self")
@@ -83,10 +86,12 @@ FocusScope {
     Connections {
         target: root.controller
         function onProfileSaved(ok) {
+            // 提交回包到达后更新当前表单，保留失败时仍需编辑的内容。
             if (ok && root.overlay === "self")
                 root.overlay = ""
         }
         function onRemarkSaved(ok, uid) {
+            // 提交回包到达后更新当前表单，保留失败时仍需编辑的内容。
             if (ok && root.overlay === "remark" && uid === root.remarkUid)
                 root.overlay = ""
         }

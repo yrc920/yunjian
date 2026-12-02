@@ -20,14 +20,14 @@ public:
 	ArchiveJanitor(const ArchiveJanitor&) = delete;
 	ArchiveJanitor& operator=(const ArchiveJanitor&) = delete;
 
-	void Start();
+	void Start(); //启动归档线程，等待配置中的首次检查时间。
 	void Stop(); //幂等
 
 private:
-	void Loop();
+	void Loop(); //按保留天数和批量限制搬移消息，两轮之间等待可取消。
 
-	std::atomic<bool> _stop{false};
-	std::mutex _mutex;
-	std::condition_variable _cv;
-	std::thread _thread;
+	std::atomic<bool> _stop{false}; //归档线程收到停机要求后停止安排下一批。
+	std::mutex _mutex; //配合条件变量管理两次归档之间的等待。
+	std::condition_variable _cv; //停服时打断定时等待。
+	std::thread _thread; //单独执行批量归档，避免和接入线程争用事件循环。
 };

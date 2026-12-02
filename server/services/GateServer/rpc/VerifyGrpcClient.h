@@ -38,6 +38,7 @@ private:
 class RPConPool
 {
 public:
+	//以配置的主机、端口和容量建立验证码 Stub 池。
 	RPConPool(size_t poolSize, std::string host, std::string port);
 	//从连接池中获取一个可用的VerifyService::Stub对象, 如果连接池为空则等待直到有连接可用
 	std::unique_ptr<VerifyService::Stub> getConnection();

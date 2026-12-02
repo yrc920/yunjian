@@ -26,6 +26,7 @@ public:
 	bool UpdateChatMessageStatus(long long message_id, int sender, const std::string& resource);
 	//下载鉴权：本人、共用同一会话的成员，或对方当前头像
 	bool CanAccessResource(int requester, int owner, const std::string& name, long long message_id);
+	//保洁前核对一个文件是否仍被账号头像或消息引用。
 	bool HasResourceReference(int owner, const std::string& name);
 
 private:

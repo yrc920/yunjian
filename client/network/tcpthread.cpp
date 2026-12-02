@@ -5,6 +5,8 @@
 #include <QMetaObject>
 #include <QThread>
 
+//聊天线程的析构等待套接字关闭和对象回迁完成，然后才退出事件循环。
+
 TcpThread::TcpThread()
 {
     //TcpMgr 是单例，先在主线程创建，再整体交给网络线程；
@@ -35,5 +37,5 @@ TcpThread::~TcpThread()
         _thread->wait(); //等线程结束
     }
     delete _thread; //释放QThread对象
-    _thread = nullptr;
+    _thread = nullptr; //重置会话编号。
 }

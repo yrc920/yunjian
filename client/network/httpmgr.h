@@ -10,22 +10,20 @@
 #include <QObject>
 #include <QString>
 #include <QUrl>
-//http管理者
-
-//CRTP技术
+//网关 HTTP 请求的入口。认证页按模块接收回包，通讯错误由调用方转成提示。
 class HttpMgr : public QObject,
                 public Singleton<HttpMgr>,
                 public std::enable_shared_from_this<HttpMgr>
 {
-Q_OBJECT //使得HttpMgr可以使用Qt的信号和槽机制
+    Q_OBJECT
 
-    public : ~HttpMgr(); //使基类析构时可以访问派生类的析构函数
-    //发送http请求
-    void PostHttpReq(QUrl url, QJsonObject json, HttpRequest req_id, Modules mod);
+public:
+    ~HttpMgr(); //释放 Qt 网络管理器及其持有的请求。
+    void PostHttpReq(QUrl url, QJsonObject json, HttpRequest req_id, Modules mod); //发送http请求
 
 private:
     friend class Singleton<HttpMgr>; //使基类创建实例时可以访问私有构造函数
-    HttpMgr();
+    HttpMgr(); //把通用完成信号接到模块分发槽。
     QNetworkAccessManager _manager; //网络访问管理器，用于发送http请求
 
 private slots:

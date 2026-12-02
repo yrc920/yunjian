@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import YunJian
 
+// 宽窗借用索引栏输入位置，窄窗把输入挂到浮层。两种宽度下查询与结果仍是同一份状态。
+
 // 联系人页的加好友浮层：说明、搜索按钮和结果都在这里，输入框仍是上方那一条。
 // 搜索、已是好友、已发申请、未找到都在浮层内表达，只有填写申请时才打开表单。
 PopoverFrame {
@@ -21,6 +23,7 @@ PopoverFrame {
     readonly property bool hasResult: controller.searchState === ChatBridge.SearchStranger
         || controller.searchState === ChatBridge.SearchAlreadyFriend
         || controller.searchState === ChatBridge.SearchAlreadyApplied
+    // 申请提交后保留结果卡片，在原位置显示等待或发送结果。
     readonly property bool sending: controller.applyState === ChatBridge.ApplySending
     readonly property bool sent: controller.applyState === ChatBridge.ApplySent
     readonly property bool failed: controller.applyState === ChatBridge.ApplyFailed

@@ -4,6 +4,8 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import YunJian
 
+// 页面把输入框、时间线和操作浮层接在一起。进入不同会话时从各自的本地窗口恢复。
+
 // 会话页只管理编辑与呈现，提交内容由外层交给聊天服务。
 // 结构：标题栏 → 消息列表 → 输入区；列表滚动与光标跟随都在本页处理。
 Item {
@@ -92,7 +94,7 @@ Item {
     // 新会话从最新消息开始，收起上个会话的选择、搜索和浮层。
     onConversationKeyChanged: {
         messageSearchOpen = false
-        selecting = false
+        selecting = false // 离开多选，恢复普通消息动作。
         selectedItems = []
         forwardOpen = false
         recordView = null
@@ -105,6 +107,7 @@ Item {
         Qt.callLater(root.positionOnEntry)
     }
     function positionOnEntry() {
+        // 重新打开会话时先确定未读入口，再决定贴到最新还是定位到未读附近。
         if (!bridge || root.highlightMessageId > 0 || bridge.scrollToMessageId > 0 || !root.visible)
             return
         const row = bridge.entryDividerId > 0 ? bridge.messageRow(bridge.entryDividerId) : -1
@@ -126,6 +129,7 @@ Item {
     }
 
     function syncDraft() {
+        // 切换目标会话时，把文档交给草稿桥接对象保存和恢复。
         if (bridge)
             composerBridge.switchConversation(input.textDocument, bridge.currentThreadId, bridge.currentUid)
     }
@@ -140,6 +144,7 @@ Item {
     }
     onVisibleChanged: if (visible && !inputLocked) input.forceActiveFocus()
     onInputLockedChanged: {
+        // 失去发言能力时停掉辅助输入并取消编辑焦点。
         if (inputLocked) {
             root.emojiOpen = false
             root.reAddOpen = false
@@ -148,6 +153,7 @@ Item {
     }
     onCanRequestFriendChanged: if (!canRequestFriend) reAddOpen = false
     function goToLatest() {
+        // 先把消息窗口恢复到最近页，再让时间线滚到末尾。
         if (root.bridge)
             root.bridge.loadLatestMessages()
         messageList.followLatest()
@@ -173,7 +179,7 @@ Item {
         currentThreadId: root.currentThreadId
         currentKind: root.currentKind
         onCloseRequested: {
-            root.messageSearchOpen = false
+            root.messageSearchOpen = false // 关闭时清理本弹层持有的状态，并回到原交互位置。
             if (!root.inputLocked)
                 root.focusComposer()
         }
@@ -204,6 +210,7 @@ Item {
     Connections {
         target: root.bridge
         function onScrollToMessageChanged() {
+            // 搜索结果已加载后才执行定位，目标是消息号而不是旧行索引。
             const id = root.bridge ? root.bridge.scrollToMessageId : 0
             if (id > 0) {
                 root.waitingForBookmark = false
@@ -223,10 +230,11 @@ Item {
     Connections {
         target: root.bridge
         function onResourceSaved(ok, path) {
+            // 提交回包到达后更新当前表单，保留失败时仍需编辑的内容。
             root.showActionMessage(ok ? "已保存" : "没有保存，再试一次。")
         }
         function onResourceNotice(message) {
-            root.showActionMessage(message)
+            root.showActionMessage(message) // 在聊天页显示资源操作本次遇到的提示。
         }
         // 服务端判定"已经不是好友"时给一句明确提示，弹完即清，避免重复
         function onChatNoticeChanged() {
@@ -485,6 +493,7 @@ Item {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
+                    // 补发验证先给一条可编辑的默认留言。
                     root.reAddDraft = "你好，我是" + (root.bridge ? root.bridge.myName : "")
                     root.reAddOpen = true
                 }
@@ -565,6 +574,7 @@ Item {
                         text: "发送"
                         enabled: root.reAddDraft.trim().length > 0
                         onClicked: {
+                            // 把用户编辑后的验证留言交给好友服务，再收起输入。
                             root.bridge.sendReAdd(root.reAddDraft.trim())
                             root.reAddOpen = false
                         }
@@ -765,10 +775,12 @@ Item {
                 property real pressSceneY: 0
                 property int startExtra: 0
                 onPressed: (mouse) => {
+                    // 先记录按下时的目标和坐标，后续动作以这次按下为基准。
                     pressSceneY = mapToItem(null, mouse.x, mouse.y).y
                     startExtra = root.composerExtra
                 }
                 onPositionChanged: (mouse) => {
+                    // 用当前指针位置更新拖动中的布局或滚动状态。
                     if (!pressed)
                         return
                     const dy = mapToItem(null, mouse.x, mouse.y).y - pressSceneY
@@ -776,7 +788,7 @@ Item {
                 }
                 onReleased: root.layoutPrefs.composerExtra = root.composerExtra
                 onDoubleClicked: {
-                    root.composerExtra = 0
+                    root.composerExtra = 0 // 双击走单独的快捷动作，不沿用普通点击的流程。
                     root.layoutPrefs.composerExtra = 0
                 }
             }
@@ -906,6 +918,7 @@ Item {
                             anchors.fill: parent
                             acceptedButtons: Qt.RightButton
                             onPressed: (mouse) => {
+                                // 先记录按下时的目标和坐标，后续动作以这次按下为基准。
                                 const p = mapToItem(root, mouse.x, mouse.y)
                                 root.showAttachmentMenu(index, p.x, p.y)
                             }
@@ -954,6 +967,7 @@ Item {
             WheelHandler {
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 onWheel: (event) => {
+                    // 将滚轮事件用在当前区域，按此处的规则调整位置。
                     const maxY = Math.max(0, inputView.contentHeight - inputView.height)
                     inputView.contentY = Math.min(Math.max(inputView.contentY - event.angleDelta.y, 0), maxY)
                 }
@@ -984,14 +998,14 @@ Item {
                 Keys.onPressed: (event) => {
                     if (event.matches(StandardKey.Paste)) {
                         root.pasteFromClipboard()
-                        event.accepted = true
+                        event.accepted = true // 由当前控件消费这个输入事件。
                         return
                     }
                     if (inputMethodComposing)
                         return
                     if (event.key === Qt.Key_Escape && root.emojiOpen) {
                         root.emojiOpen = false
-                        event.accepted = true
+                        event.accepted = true // 由当前控件消费这个输入事件。
                         return
                     }
                     if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
@@ -999,13 +1013,13 @@ Item {
                         const target = input.nextItemInFocusChain(forward)
                         if (target)
                             target.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
-                        event.accepted = true
+                        event.accepted = true // 由当前控件消费这个输入事件。
                         return
                     }
                     if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                         if (event.modifiers & Qt.ShiftModifier)
                             return
-                        event.accepted = true
+                        event.accepted = true // 由当前控件消费这个输入事件。
                         root.submit()
                     }
                 }
@@ -1039,7 +1053,7 @@ Item {
             anchors.fill: parent
             onEntered: (drag) => { drag.accepted = drag.hasUrls }
             onDropped: (drop) => {
-                root.acceptFiles(drop.urls)
+                root.acceptFiles(drop.urls) // 把放入区域的文件交给当前控件，按它支持的类型处理。
                 drop.acceptProposedAction()
             }
         }
@@ -1127,8 +1141,7 @@ Item {
 
                     Image {
                         anchors.centerIn: parent
-                        // 比消息内尺寸略大即可；再放大只会让面板显得笨重
-                        width: Emoji.size * 1.4
+                        width: Emoji.size * 1.4 // 比消息内尺寸略大即可；再放大只会让面板显得笨重
                         height: Emoji.height * 1.4
                         source: Emoji.assetUrl(modelData.file)
                         fillMode: Image.PreserveAspectFit
@@ -1170,6 +1183,7 @@ Item {
 
     // 光标移出视口时把编辑区滚到可见位置，留 4px 余量避免贴边
     function followCursor() {
+        // 根据光标在输入文档中的位置调整滚动视口。
         const rect = input.cursorRectangle
         if (!rect || rect.height <= 0)
             return
@@ -1183,6 +1197,7 @@ Item {
     }
 
     function submit() {
+        // 只把当前能提交的输入交给 bridge，剩余编辑内容按发送结果保留。
         const parts = composerBridge.parts(input.textDocument)
         if (parts.length === 0)
             return
@@ -1193,6 +1208,7 @@ Item {
     // 只跟踪群聊里的 @：从光标往前找最近的 "@"，遇到空格/换行就停。
     // 关键词超过 12 个字视为普通文字，不再弹成员列表
     function trackMention() {
+        // 用光标附近的文本决定是否打开成员选择框。
         if (!root.isGroup) {
             if (root.mentionOpen)
                 closeMentionPicker()
@@ -1229,7 +1245,7 @@ Item {
     }
 
     function closeMentionPicker() {
-        root.mentionOpen = false
+        root.mentionOpen = false // 清理当前提及上下文，避免下次输入复用上一次候选。
         root.mentionAnchor = -1
         root.mentionQuery = ""
     }
@@ -1248,18 +1264,19 @@ Item {
 
     // 仅在外层接受提交后清空，断线时原文仍留在编辑区。
     function clearInput() {
-        input.clear()
+        input.clear() // 只在需要丢弃当前编辑内容时清空对应输入状态。
         inputView.contentY = 0
         composerBridge.clearAttachments()
         composerBridge.clearDraft()
     }
 
     function keepUnsent(parts, sentCount) {
-        composerBridge.consumeSent(parts, sentCount)
+        composerBridge.consumeSent(parts, sentCount) // 提交了一部分时，回填剩下未发送的段落或附件。
     }
 
     // 自己刚发出一条消息：无论之前翻到哪里都跟到底部
     function sent() {
+        // 根据成功发送的段数收尾，保留没有被接受的部分。
         if (root.bridge)
             root.bridge.clearEntryDivider()
         root.goToLatest()
@@ -1275,6 +1292,7 @@ Item {
     }
 
     function formatSize(bytes) {
+        // 先排除缺失尺寸，再决定显示何种字节单位。
         if (!bytes || bytes <= 0)
             return "0 B"
         if (bytes < 1024)
@@ -1292,6 +1310,7 @@ Item {
             const url = typeof raw === "string" ? raw : raw.toString()
             const kind = composerBridge.fileKind(url)
             if (kind === "image") {
+                // 在文档当前位置插入图片。
                 input.cursorPosition = composerBridge.insertImage(
                     input.textDocument, input.cursorPosition, url)
             }
@@ -1334,6 +1353,7 @@ Item {
 
     // 普通消息：目前提供复制，图片额外支持查看、复制图片、另存为与定位文件
     function retryBubble(msgId, msgType) {
+        // 使用气泡保存的客户端标识请求重发，界面不自行制造新回执。
         const code = bridge.retryMessage(msgId)
         if (code === 1)
             showActionMessage(blockedText.length > 0
@@ -1385,6 +1405,7 @@ Item {
 
     // 视频/文件：按传输状态给出下载、暂停、继续、打开、定位与另存为
     function showMediaMenu(messageId, msgId, msgType, state, fileName, point, canRecall) {
+        // 按当前消息的资源类型和下载状态组织菜单操作。
         const paused = state === 3 || state === 5
         const active = state === 2 || state === 4
         const done = state === 6
@@ -1422,6 +1443,7 @@ Item {
 
     // 图片按实际地址猜扩展名，避免把 JPEG 存成 .png
     function beginImageSaveAs(messageId, imageUrl) {
+        // 已有本机资源时进入保存位置选择，下载尚未结束时由 bridge 接手。
         let suffix = "jpg"
         const text = String(imageUrl || "")
         if (text.indexOf("data:image/png") === 0)
@@ -1448,14 +1470,16 @@ Item {
 
     // 查看器按当前会话顺序打开；消息不在列表里时用气泡缩略图兜底
     function openImage(messageId, fallbackUrl) {
+        // 准备当前会话图片列表，再将选中资源交给查看器。
         root.openMedia(messageId, fallbackUrl, 1, "图片")
     }
 
     function openVideo(messageId, fileName) {
-        root.openMedia(messageId, "", 2, fileName)
+        root.openMedia(messageId, "", 2, fileName) // 用可播放的本机地址打开视频查看器。
     }
 
     function openMedia(messageId, fallbackUrl, type, title) {
+        // 根据媒体类型选择图片或视频打开入口。
         let items = root.bridge ? root.bridge.mediaItems() : []
         let index = -1
         for (let i = 0; i < items.length; ++i) {
@@ -1484,6 +1508,7 @@ Item {
 
     // 单条附件右键：移除当前或全部
     function showAttachmentMenu(index, x, y) {
+        // 使用这张附件卡片的信息建立操作菜单。
         contextMenu.open(x, y, [
             { text: "移除附件", icon: "trash", action: () => composerBridge.removeAttachment(index) },
             { text: "移除全部附件", icon: "trash", enabled: composerBridge.attachments.length > 1,
@@ -1492,6 +1517,7 @@ Item {
     }
 
     function handleResourceAction(messageId, msgId, msgType, action, fileName) {
+        // 卡片当前是下载、暂停、恢复还是打开，由资源状态决定。
         if (!root.bridge || action === "noop")
             return
         if (action === "download") {
@@ -1541,9 +1567,11 @@ Item {
 
     // ---- 多选与转发/删除 ----
     function messageKey(msgId, messageId) {        const client = String(msgId || "")
+        // 以当前可见数据的数量判断这项状态。
         return client.length > 0 ? "c:" + client : "s:" + String(messageId || 0)
     }
     function isSelected(msgId, messageId) {
+        // 判断当前选中项。
         if (!selecting)
             return false
         const client = String(msgId || "")
@@ -1559,6 +1587,7 @@ Item {
         return false
     }
     function toggleSelected(msgId, messageId) {
+        // 按消息编号增删多选项，避免消息顺序变化导致选错行。
         const key = messageKey(msgId, messageId)
         const client = String(msgId || "")
         const next = selectedItems.slice()
@@ -1582,10 +1611,10 @@ Item {
         closeMentionPicker()
         input.focus = false
         selectedItems = []
-        selecting = true
+        selecting = true // 后续点击用于增删选中项。
     }
     function cancelSelecting() {
-        selecting = false
+        selecting = false // 离开多选，恢复普通消息动作。
         selectedItems = []
         forwardOpen = false
         recordView = null
@@ -1594,28 +1623,32 @@ Item {
         pendingDeleteItems = []
     }
     function requestDelete(items) {
+        // 将这次操作的目标先暂存，再打开确认弹层。
         if (!items || items.length === 0)
             return
         pendingDeleteItems = items.slice()
         deleteSelectedConfirm.ask()
     }
     function requestDeleteSelected() {
-        requestDelete(selectedItems)
+        requestDelete(selectedItems) // 用当前多选结果作为本机删除的目标。
     }
     // 单条消息直接转发：借用多选的转发面板，关闭时清掉临时选中
     function forwardSingle(messageId, msgId) {
+        // 将单条消息包装成转发目标选择所需的选中列表。
         selectedItems = [{ key: messageKey(msgId, messageId),
                            msgId: String(msgId || ""), messageId: messageId }]
         mergeMode = false
         forwardOpen = true
     }
     function confirmDelete() {
+        // 确认后按之前保存的目标删除，按钮点击时不再读取新的选中项。
         const count = root.bridge.deleteMessages(pendingDeleteItems)
         pendingDeleteItems = []
         cancelSelecting()
         showActionMessage(count > 0 ? "已删除 " + count + " 条本机记录" : "没有可删除的消息")
     }
     function chooseForwardTarget(threadId, kind, uid) {
+        // 得到目标会话后按当前转发方式决定发送原消息还是合并快照。
         const requested = selectedCount
         const merge = root.mergeMode
         const count = merge
@@ -1638,6 +1671,7 @@ Item {
     // 聊天记录快照是紧凑 JSON：字段缺失或损坏时退回空值，不让气泡整块消失
     // 卡片里最多三行预览，和微信一致：只给"谁说了什么"
     function openRecord(text) {
+        // 先解析合并转发里的快照，再交给记录查看窗显示。
         try {
             const obj = JSON.parse(text)
             if (obj && obj.items && obj.items.length > 0)
@@ -1659,6 +1693,7 @@ Item {
         title: "另存为"
         fileMode: FileDialog.SaveFile
         onAccepted: {
+            // 确认当前输入后提交给对应操作，具体结果由调用方处理。
             const result = root.bridge.saveResourceAs(root.saveAsMessageId, selectedFile)
             if (result === 1)
                 root.showActionMessage("已保存")
@@ -1735,7 +1770,7 @@ Item {
                 enabled: root.selectedCount > 0
                 opacity: enabled ? 1 : 0.45
                 onClicked: {
-                    root.mergeMode = false
+                    root.mergeMode = false // 普通转发先选目标会话，选定后逐条发送。
                     root.forwardOpen = true
                 }
             }
@@ -1744,7 +1779,7 @@ Item {
                 enabled: root.selectedCount > 0
                 opacity: enabled ? 1 : 0.45
                 onClicked: {
-                    root.mergeMode = true
+                    root.mergeMode = true // 为下一步选择目标标记合并转发，原聊天仍保持选中状态。
                     root.forwardOpen = true
                 }
             }

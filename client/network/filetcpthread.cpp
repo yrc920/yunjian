@@ -5,6 +5,8 @@
 #include <QMetaObject>
 #include <QThread>
 
+//资源套接字有独立线程归属。销毁线程前，把连接对象归还到主线程。
+
 FileTcpThread::FileTcpThread()
 {
     //头像/文件连接单独占一个线程：大文件分片不能和聊天消息抢同一个事件循环
@@ -33,5 +35,5 @@ FileTcpThread::~FileTcpThread()
         _thread->wait(); //等线程结束
     }
     delete _thread; //释放QThread
-    _thread = nullptr;
+    _thread = nullptr; //重置会话编号。
 }

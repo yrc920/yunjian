@@ -1,3 +1,5 @@
+# 应用入口只组装运行环境。业务库源码、桌面依赖和 QML 注册分别在 cmake 目录的清单中维护。
+
 #  YunJian Client — 聊天客户端（Qt6 桌面程序）
 #
 #  技术栈: Qt 6.5 (Core / Gui / Network / Quick / QuickControls2 / QuickDialogs2) + C++17

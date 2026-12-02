@@ -13,6 +13,9 @@
 #include <QUrl>
 #include <QVariant>
 
+//联系人页负责搜索、申请与资料操作。从聊天内补发申请时，保留正在看的会话。
+
+//编辑了关键词就不能继续展示上一词的搜索结果。
 void ChatBridge::setSearchText(const QString &text)
 {
     if (_searchText == text)
@@ -24,7 +27,7 @@ void ChatBridge::setSearchText(const QString &text)
     if (text.trimmed().isEmpty()) {
         clearSearch();
     } else if (_searchState != SearchSearching) {
-        _searchResult.clear();
+        _searchResult.clear(); //清空搜索结果。
         _searchMessage.clear();
         _searchState = SearchIdle;
         setApplyState(ApplyIdle);
@@ -39,7 +42,7 @@ void ChatBridge::search()
     if (text.isEmpty() || _searchState == SearchSearching)
         return;
     if (!SessionService::GetInstance()->isReady()) {
-        _searchResult.clear();
+        _searchResult.clear(); //清空搜索结果。
         _searchState = SearchNotFound;
         _searchMessage = tr("聊天服务尚未连接，请稍后再试");
         emit searchResultChanged();
@@ -49,7 +52,7 @@ void ChatBridge::search()
 
     //先切到「搜索中」，界面据此禁用重复回车；旧结果同时清掉，避免闪一下上一个人
     _pendingQuery = text;
-    _searchResult.clear();
+    _searchResult.clear(); //清空搜索结果。
     _searchState = SearchSearching;
     _searchMessage.clear();
     setApplyState(ApplyIdle);
@@ -68,10 +71,10 @@ void ChatBridge::clearSearch()
     if (_searchState == SearchIdle && _searchResult.isEmpty() && _searchText.isEmpty())
         return;
 
-    _searchText.clear();
-    _searchResult.clear();
+    _searchText.clear(); //清空搜索词。
+    _searchResult.clear(); //清空搜索结果。
     _searchMessage.clear();
-    _pendingQuery.clear();
+    _pendingQuery.clear(); //清空搜索词。
     _searchState = SearchIdle;
     setApplyState(ApplyIdle);
     emit searchTextChanged();
@@ -154,6 +157,7 @@ void ChatBridge::setApplyState(int state, const QString &message)
 
 void ChatBridge::authApply(int uid, const QString &remark, const QStringList &tags)
 {
+    //确认通过时提交申请人、自己的备注和标签。
     FriendService::GetInstance()->authFriend(uid, remark, tags);
 }
 
@@ -214,7 +218,7 @@ void ChatBridge::setTagFilter(const QString &tag)
 
 void ChatBridge::clearTagFilter()
 {
-    setTagFilter(QString());
+    setTagFilter(QString()); //空标签是“全部联系人”，通过同一个筛选入口清除条件。
 }
 
 //单聊顶部的常驻提示：我删了对方、被对方删除后发送失败、验证已经发出。
@@ -248,6 +252,7 @@ QString ChatBridge::chatBlockedText() const
 
 bool ChatBridge::chatPeerClosed() const
 {
+    //只有单聊才需要判断对端账号是否注销。
     if (isGroup() || _currentUid <= 0)
         return false;
     const auto info = UserMgr::GetInstance()->GetFriendById(_currentUid);
@@ -256,6 +261,7 @@ bool ChatBridge::chatPeerClosed() const
 
 bool ChatBridge::chatCanRequestFriend() const
 {
+    //已经申请过或当前没有单聊对端时，不再展示补发验证入口。
     if (isGroup() || _currentUid <= 0 || _reAddSentUid == _currentUid)
         return false;
     const auto info = UserMgr::GetInstance()->GetFriendById(_currentUid);
@@ -331,12 +337,12 @@ QString ChatBridge::myName() const
     if (!info)
         return {};
 
-    //昵称优先，没有昵称才退回用户名
-    return info->_nick.isEmpty() ? info->_name : info->_nick;
+    return info->_nick.isEmpty() ? info->_name : info->_nick; //昵称优先，没有昵称才退回用户名
 }
 
 QString ChatBridge::myUserName() const
 {
+    //直接取账号用户名，不用把显示昵称填进身份字段。
     auto info = UserMgr::GetInstance()->GetUserInfo();
     return info ? info->_name : QString();
 }
@@ -372,6 +378,7 @@ void ChatBridge::askDeleteFriend(int uid)
     emit deleteConfirmChanged();
 }
 
+//确认以弹层打开时保存的 UID 为准，不随当前选中人而改变。
 void ChatBridge::confirmDeleteFriend()
 {
     const int uid = _deleteTargetUid;
@@ -396,12 +403,10 @@ void ChatBridge::openProfile(int uid)
     if (!info)
         return;
 
-    //联系人列表、空态等入口：返回时回联系人区域
-    _contactProfileUid = uid;
+    _contactProfileUid = uid; //联系人列表、空态等入口：返回时回联系人区域
     closeAddFriend();
     rebuildProfile(info);
-    //资料页同样拉一次最新昵称与签名
-    ProfileService::GetInstance()->requestProfile(uid);
+    ProfileService::GetInstance()->requestProfile(uid); //资料页同样拉一次最新昵称与签名
 
     _lastContactPane = FriendInfoPage;
     navigate(ContactMode, FriendInfoPage);
@@ -463,7 +468,7 @@ void ChatBridge::refreshFriendSnapshot(int uid)
 
 void ChatBridge::openApplyList()
 {
-    closeAddFriend();
+    closeAddFriend(); //切到申请列表前关闭添加朋友浮层。
     _lastContactPane = ApplyFriendPage;
     navigate(ContactMode, ApplyFriendPage);
 }
@@ -471,6 +476,7 @@ void ChatBridge::openApplyList()
 //群资料页：从聊天标题进入，进页先保证成员列表是最新的
 void ChatBridge::clearContactSelection()
 {
+    //只清联系人区域的选中项；聊天选中的会话由聊天区管理。
     if (_mode != ContactMode)
         return;
     _lastContactPane = EmptyPane;

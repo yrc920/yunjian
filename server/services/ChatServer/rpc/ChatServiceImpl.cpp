@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 
+//收到其他服务的通知后，用本实例的连接索引决定是否还能投递；需要回写的资料或消息状态先写库。
+
 ChatServiceImpl::ChatServiceImpl()
 {
 }
@@ -55,8 +57,7 @@ Status ChatServiceImpl::NotifyAddFriend(
 Status ChatServiceImpl::NotifyAuthFriend(
     ServerContext* context, const AuthFriendReq* request, AuthFriendRsp* reply)
 {
-	//查找用户是否在本服务器
-	auto touid = request->touid();
+	auto touid = request->touid(); //查找用户是否在本服务器
 	auto fromuid = request->fromuid();
 	auto session = UserMgr::GetInstance()->GetSession(touid);
 
@@ -72,8 +73,7 @@ Status ChatServiceImpl::NotifyAuthFriend(
 		return Status::OK;
 	}
 
-	//在内存中则直接发送通知对方
-	Json::Value rtvalue;
+	Json::Value rtvalue; //在内存中则直接发送通知对方
 	rtvalue["error"] = ErrorCodes::Success;
 	rtvalue["fromuid"] = request->fromuid();
 	rtvalue["touid"] = request->touid();
@@ -115,8 +115,7 @@ Status ChatServiceImpl::NotifyAuthFriend(
 Status ChatServiceImpl::NotifyTextChatMsg(
     ::grpc::ServerContext* context, const TextChatMsgReq* request, TextChatMsgRsp* reply)
 {
-	//查找用户是否在本服务器
-	auto touid = request->touid();
+	auto touid = request->touid(); //查找用户是否在本服务器
 	auto session = UserMgr::GetInstance()->GetSession(touid);
 	reply->set_error(ErrorCodes::Success);
 	reply->set_thread_id(request->thread_id());
@@ -128,15 +127,13 @@ Status ChatServiceImpl::NotifyTextChatMsg(
 		return Status::OK;
 	}
 
-	//在内存中则直接发送通知对方
-	Json::Value rtvalue;
+	Json::Value rtvalue; //在内存中则直接发送通知对方
 	rtvalue["error"] = ErrorCodes::Success;
 	rtvalue["fromuid"] = request->fromuid();
 	rtvalue["touid"] = request->touid();
 	rtvalue["thread_id"] = Json::Int64(request->thread_id());
 
-	//将聊天数据组织为数组
-	Json::Value text_array;
+	Json::Value text_array; //将聊天数据组织为数组
 	for (auto& msg : request->textmsgs()) {
 		Json::Value element;
 		element["content"] = msg.msgcontent();

@@ -21,6 +21,8 @@
 #include <QString>
 #include <QThread>
 
+//聊天连接循环读取固定长度的头和包体。同一读回调可能收到多帧，也可能只收到半帧。
+
 namespace {
 //帧体不是合法 JSON：协议层异常，带上消息号便于与服务端日志对照
 void LogBadBody(ReqId id)
@@ -37,7 +39,7 @@ TcpMgr::TcpMgr() : _host(""), _port(0), _b_recv_pending(false), _message_id(0), 
     auto on_transport_ready = [this]() {
         qCInfo(lcNet, "chat channel connected");
         _manual_close = false;
-        emit sig_con_success(true); //连接成功后发出信号通知界面更新状态
+        emit sig_con_success(true);
     };
     QObject::connect(&_socket, &QTcpSocket::connected, this, [this, on_transport_ready]() {
         if (tcp_tls_enabled)
@@ -63,27 +65,22 @@ TcpMgr::TcpMgr() : _host(""), _port(0), _b_recv_pending(false), _message_id(0), 
             emit sig_con_failed(_socket.errorString());
         });
 
+    //有新字节可读时进入回调，缓冲中可能还留着上一段半包。
     QObject::connect(&_socket, &QTcpSocket::readyRead, this, [this]() {
-        //当有数据可读时，读取所有数据并追加到缓冲区
         _buffer.append(_socket.readAll());
 
-        forever
-        {
-            //先解析头部
+        forever {
             if (!_b_recv_pending) {
-                //检查缓冲区中的数据是否足够解析出一个消息头(消息ID + 消息长度)
                 if (_buffer.size() < wire::chatHeaderBytes)
-                    return; //数据不够，等待更多数据
+                    return; //包头未满，等待下一次 readyRead
 
-                //每次解析头部都新建 stream：QDataStream 的读取位置是它自己的内部状态，
-                //不会因为 _buffer 被消费而回到 0；复用同一个对象会让第二帧从错误偏移开始读
+                //每次从当前缓冲区的首字节读头，QDataStream 的读取位置不会随缓冲区重置。
                 QDataStream stream(_buffer.left(wire::chatHeaderBytes));
                 stream.setByteOrder(QDataStream::BigEndian);
                 stream >> _message_id >> _message_len;
-                _buffer.remove(0, wire::chatHeaderBytes); //原地摘掉头部，比 mid 重新分配更省
+                _buffer.remove(0, wire::chatHeaderBytes);
 
-                //空包或超长说明字节流已经错位，继续等包体只会把后续帧一起吞掉；
-                //清掉半包状态并断开，让登录流程重新建连
+                //无法确定下一帧边界，交给会话层重新接入。
                 if (_message_len == 0 || _message_len > wire::chatResponseBytes) {
                     qCWarning(lcNet) << "[tcp] invalid frame length" << _message_len;
                     resetRecvState();
@@ -92,43 +89,40 @@ TcpMgr::TcpMgr() : _host(""), _port(0), _b_recv_pending(false), _message_id(0), 
                 }
             }
 
-            //buffer剩余长读是否满足消息体长度，不满足则退出继续等待接受
             if (_buffer.size() < _message_len) {
-                _b_recv_pending = true; //设置标志，表示正在等待接收完整消息
+                _b_recv_pending = true; //保留已经解析的头，下次直接等包体
                 return;
             }
 
-            _b_recv_pending = false; //重置标志，准备接收下一条消息
-            //读取消息体
+            _b_recv_pending = false;
             const QByteArray messageBody = _buffer.left(_message_len);
-            _buffer.remove(0, _message_len); //原地移除已处理的包体，剩余数据继续解析
-            //调用消息处理函数，根据消息ID分发到对应的处理函数
+            _buffer.remove(0, _message_len); //其余字节可能是下一帧
             handleMsg(ReqId(_message_id), _message_len, messageBody);
         }
     });
 
-    //处理连接断开
     QObject::connect(&_socket, &QTcpSocket::disconnected, this, [this]() {
         qCInfo(lcNet, "chat channel disconnected");
-        resetRecvState(); //旧连接可能停在半包，重连后不能把残留字节拼到新帧头
+        //收发缓冲属于断开的连接，重连时从空状态开始。
+        resetRecvState();
         _send_queue.clear();
         _current_block.clear();
         _bytes_sent = 0;
         _pending = false;
+
         if (_manual_close) {
             _manual_close = false;
             return;
         }
-        emit sig_connection_closed(); //并且发送通知到界面
+        emit sig_connection_closed();
     });
 
-    //连接发送信号用来发送数据
     QObject::connect(this, &TcpMgr::sig_send_data, this, &TcpMgr::slot_send_data);
     //连接请求与关闭请求也交给本对象所在线程执行
     QObject::connect(this, &TcpMgr::sig_connect_tcp, this, &TcpMgr::slot_tcp_connect);
     QObject::connect(this, &TcpMgr::sig_close_connection, this, &TcpMgr::CloseConnection);
 
-    //Qt的socket非阻塞，缓冲区满时write只写出一部分；由bytesWritten续写剩余部分
+    //按 bytesWritten 推进当前帧，帧写完后才取下一项。
     QObject::connect(&_socket, &QTcpSocket::bytesWritten, this, [this](qint64 bytes) {
         _bytes_sent += bytes;
         if (_bytes_sent < _current_block.size()) {
@@ -149,7 +143,7 @@ TcpMgr::TcpMgr() : _host(""), _port(0), _b_recv_pending(false), _message_id(0), 
         _socket.write(_current_block);
     });
 
-    initHandlers(); //注册消息
+    initHandlers();
 }
 
 void TcpMgr::registerMetaType()
@@ -168,38 +162,38 @@ void TcpMgr::MoveToThread(QThread *thread)
 {
     if (!thread)
         return;
-    //moveToThread不会带走没有父子关系的成员socket，必须单独迁移，否则socket仍在主线程
+    //成员 socket 没有设置 QObject 父对象，需要单独移到网络线程。
     moveToThread(thread);
     _socket.moveToThread(thread);
 }
 
 void TcpMgr::ConnectToServer(const ServerInfo &info)
 {
-    emit sig_connect_tcp(info);
+    emit sig_connect_tcp(info); //将当前的聊天端点和凭据排队交给网络线程。
 }
 
 void TcpMgr::CloseConnectionAsync()
 {
-    emit sig_close_connection();
+    emit sig_close_connection(); //关闭动作在聊天网络线程上执行，调用方不用直接动套接字。
 }
 
 void TcpMgr::resetRecvState()
 {
     _buffer.clear(); //半包数据属于上一条流，不能带到下一次解析
     _b_recv_pending = false; //回到等待4字节头部的状态
-    _message_id = 0;
-    _message_len = 0;
+    _message_id = 0; //清掉当前帧的编号。
+    _message_len = 0; //清掉当前包长，下一帧须重新读头。
 }
 
 void TcpMgr::CloseConnection()
 {
     _manual_close = true;
-    _socket.abort();
+    _socket.abort(); //立即结束当前连接。
     resetRecvState();
-    _send_queue.clear();
-    _current_block.clear();
-    _bytes_sent = 0;
-    _pending = false;
+    _send_queue.clear(); //清空发送队列。
+    _current_block.clear(); //释放已经发送完或不能再发送的帧。
+    _bytes_sent = 0; //下一帧从第一个字节开始写。
+    _pending = false; //本轮写入结束。下一个待发帧可以重新启动写入。
 }
 
 TcpMgr::~TcpMgr()
@@ -215,9 +209,8 @@ void TcpMgr::initHandlers()
     _handlers.insert(ID_CHAT_LOGIN_RSP, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len); //表示这个参数在函数体内未使用，避免编译器警告
 
-        QJsonDocument jsonDoc = QJsonDocument::fromJson(data); //将QByteArray转换为QJsonDocument
+        QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -245,6 +238,7 @@ void TcpMgr::initHandlers()
     });
 
     auto emitJson = [this](ReqId expected, auto signal) {
+        //登记到处理函数表。
         _handlers.insert(expected, [this, signal](ReqId id, int len, QByteArray data) {
             Q_UNUSED(id);
             Q_UNUSED(len);
@@ -256,12 +250,15 @@ void TcpMgr::initHandlers()
                 emit(this->*signal)(object);
         });
     };
+    //注册好友列表回包的接收处理。
     _handlers.insert(ID_LIST_FRIENDS_RSP, [this](ReqId, int, QByteArray bytes) {
         emit sig_friend_page(QJsonDocument::fromJson(bytes).object());
     });
+    //注册会话列表回包的接收处理。
     _handlers.insert(ID_LOAD_CHAT_THREAD_RSP, [this](ReqId, int, QByteArray bytes) {
         emit sig_chat_threads(QJsonDocument::fromJson(bytes).object());
     });
+    //注册历史消息回包的接收处理。
     _handlers.insert(ID_LOAD_CHAT_MSG_RSP, [this](ReqId, int, QByteArray bytes) {
         const auto document = QJsonDocument::fromJson(bytes);
         emit sig_chat_messages(document.object());
@@ -294,6 +291,7 @@ void TcpMgr::initHandlers()
         if (document.isObject())
             emit sig_profile_updated(document.object());
     });
+    //注册修改好友备注回包的接收处理。
     _handlers.insert(ID_UPDATE_FRIEND_REMARK_RSP, [this](ReqId, int, QByteArray data) {
         const auto document = QJsonDocument::fromJson(data);
         if (document.isObject())
@@ -329,6 +327,7 @@ void TcpMgr::initHandlers()
         if (document.isObject())
             emit sig_recall_rsp(document.object());
     });
+    //登记到处理函数表。
     _handlers.insert(ID_NOTIFY_MSG_RECALLED, [this](ReqId, int, QByteArray data) {
         const auto document = QJsonDocument::fromJson(data);
         if (document.isObject())
@@ -347,16 +346,19 @@ void TcpMgr::initHandlers()
         if (document.isObject())
             emit sig_group_created(document.object());
     });
+    //注册群资料查询回包的接收处理。
     _handlers.insert(ID_GET_GROUP_INFO_RSP, [this](ReqId, int, QByteArray data) {
         const auto document = QJsonDocument::fromJson(data);
         if (document.isObject())
             emit sig_group_info(document.object());
     });
+    //注册修改群资料回包的接收处理。
     _handlers.insert(ID_UPDATE_GROUP_RSP, [this](ReqId, int, QByteArray data) {
         const auto document = QJsonDocument::fromJson(data);
         if (document.isObject())
             emit sig_group_updated(document.object());
     });
+    //注册群成员操作回包的接收处理。
     _handlers.insert(ID_GROUP_MEMBER_OP_RSP, [this](ReqId, int, QByteArray data) {
         const auto document = QJsonDocument::fromJson(data);
         if (document.isObject())
@@ -373,9 +375,8 @@ void TcpMgr::initHandlers()
     _handlers.insert(ID_SEARCH_USER_RSP, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len); //表示这个参数在函数体内未使用，避免编译器警告
 
-        QJsonDocument jsonDoc = QJsonDocument::fromJson(data); //将QByteArray转换为QJsonDocument
+        QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -427,9 +428,8 @@ void TcpMgr::initHandlers()
     _handlers.insert(ID_NOTIFY_ADD_FRIEND_REQ, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len); //表示这个参数在函数体内未使用，避免编译器警告
 
-        QJsonDocument jsonDoc = QJsonDocument::fromJson(data); //将QByteArray转换为QJsonDocument
+        QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -456,7 +456,7 @@ void TcpMgr::initHandlers()
         QString desc = jsonObj["desc"].toString();
         QString icon = jsonObj["icon"].toString();
         QString nick = jsonObj["nick"].toString();
-        int sex = jsonObj["sex"].toInt();
+        int sex = jsonObj["sex"].toInt(); //取出本次处理用的资料中的性别值。
         auto apply_info = std::make_shared<AddFriendApply>(from_uid, name, desc, icon, nick, sex);
 
         emit sig_friend_apply(apply_info); //发出好友申请通知的信号
@@ -465,10 +465,8 @@ void TcpMgr::initHandlers()
     //注册处理好友申请认证通知的消息处理函数(申请人同意了我的好友申请))
     _handlers.insert(ID_NOTIFY_AUTH_FRIEND_REQ, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len);
-        //将QByteArray转换为QJsonDocument
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -490,7 +488,7 @@ void TcpMgr::initHandlers()
         QString name = jsonObj["name"].toString();
         QString nick = jsonObj["nick"].toString();
         QString icon = jsonObj["icon"].toString();
-        int sex = jsonObj["sex"].toInt();
+        int sex = jsonObj["sex"].toInt(); //取出本次处理用的资料中的性别值。
 
         //3008 是"对方通过我的申请"：用 AuthRsp 交给会话层，走和 3007 同一套装配，
         //否则通过语不会计未读、顶部关系提示也不会清
@@ -522,10 +520,8 @@ void TcpMgr::initHandlers()
     //注册处理好友申请认证通知的消息处理函数(我同意了对方的好友申请，对方收到通知)
     _handlers.insert(ID_AUTH_FRIEND_RSP, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len);
-        //将QByteArray转换为QJsonDocument
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -547,12 +543,11 @@ void TcpMgr::initHandlers()
         auto name = jsonObj["name"].toString();
         auto nick = jsonObj["nick"].toString();
         auto icon = jsonObj["icon"].toString();
-        auto sex = jsonObj["sex"].toInt();
+        auto sex = jsonObj["sex"].toInt(); //取出本次处理用的资料中的性别值。
         auto uid = jsonObj["uid"].toInt();
         auto rsp = std::make_shared<AuthRsp>(
             uid, name, nick, icon, sex, jsonObj["thread_id"].toVariant().toLongLong());
-        //同意时填写的备注随回包返回，本地好友列表立即使用
-        rsp->_back = jsonObj["back"].toString();
+        rsp->_back = jsonObj["back"].toString(); //同意时填写的备注随回包返回，本地好友列表立即使用
         for (const auto &value : jsonObj["welcome_msgs"].toArray()) {
             const auto item = value.toObject();
             auto welcome = std::make_shared<TextChatData>(item["msgid"].toString(),
@@ -568,12 +563,11 @@ void TcpMgr::initHandlers()
         emit sig_auth_friend_rsp(rsp);
     });
 
+    //注册文本消息回包的接收处理。
     _handlers.insert(ID_TEXT_CHAT_MSG_RSP, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len);
-        //将QByteArray转换为QJsonDocument
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -604,12 +598,11 @@ void TcpMgr::initHandlers()
         emit sig_text_chat_msg(message);
     });
 
+    //注册文本消息的接收处理。
     _handlers.insert(ID_NOTIFY_TEXT_CHAT_MSG_REQ, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len);
-        //将QByteArray转换为QJsonDocument
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -634,12 +627,11 @@ void TcpMgr::initHandlers()
         emit sig_text_chat_msg(msg_ptr);
     });
 
+    //登记到处理函数表。
     _handlers.insert(ID_NOTIFY_OFF_LINE_REQ, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len);
-        //将QByteArray转换为QJsonDocument
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -665,20 +657,19 @@ void TcpMgr::initHandlers()
         emit sig_notify_offline(reason);
     });
 
+    //注册主动登出回包的接收处理。
     _handlers.insert(ID_LOGOUT_RSP, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(id);
         Q_UNUSED(len);
         Q_UNUSED(data);
-        //收到回包只通知会话层收尾，界面已经回到登录页
-        emit sig_logout_rsp();
+        emit sig_logout_rsp(); //收到回包只通知会话层收尾，界面已经回到登录页
     });
 
+    //登记到处理函数表。
     _handlers.insert(ID_HEARTBEAT_RSP, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len);
-        //将QByteArray转换为QJsonDocument
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -725,6 +716,7 @@ void TcpMgr::slot_tcp_connect(ServerInfo info)
         _socket.connectToHost(_host, _port); //连接到服务器(异步)
 }
 
+//按聊天协议写入消息号和包体长度，再由同一个套接字按队列顺序发送。
 void TcpMgr::slot_send_data(ReqId reqId, QByteArray dataBytes)
 {
     if (_socket.state() != QAbstractSocket::ConnectedState ||
@@ -737,23 +729,21 @@ void TcpMgr::slot_send_data(ReqId reqId, QByteArray dataBytes)
     uint16_t id = reqId; //将ReqId转换为uint16_t类型的消息ID
     quint16 len = static_cast<quint16>(dataBytes.size()); //计算长度(使用网络字节序转换)
 
-    //创建一个QByteArray用于存储要发送的所有数据
-    QByteArray block;
+    QByteArray block; //创建一个QByteArray用于存储要发送的所有数据
     QDataStream out(&block, QIODevice::WriteOnly);
 
-    //设置数据流使用网络字节序
-    out.setByteOrder(QDataStream::BigEndian);
+    out.setByteOrder(QDataStream::BigEndian); //设置数据流使用网络字节序
     out << id << len; //写入ID和长度
     block.append(dataBytes); //添加字符串数据
 
     //已有数据在发送时先入队，等bytesWritten把当前块发完再取
     if (_pending) {
-        _send_queue.enqueue(block);
+        _send_queue.enqueue(block); //排入发送队列。
         return;
     }
 
     _current_block = block;
-    _bytes_sent = 0;
-    _pending = true;
+    _bytes_sent = 0; //下一帧从第一个字节开始写。
+    _pending = true; //记录当前已有写入，避免再次从同一位置发送。
     _socket.write(_current_block);
 }

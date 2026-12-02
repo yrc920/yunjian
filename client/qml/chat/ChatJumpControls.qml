@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls.Basic as BasicControls
 import YunJian
 
+// 回到最新和未读提示放在时间线边缘，消息增删时不占用列表行。
+
 Item {
     id: root
     property int newCount: 0
@@ -13,6 +15,7 @@ Item {
 
     BasicControls.Button {
         id: latest
+        // 有新消息时用下方带数量的提示代替普通回到底部按钮。
         visible: root.canJump && root.newCount === 0
         anchors.right: parent.right
         anchors.bottom: parent.bottom

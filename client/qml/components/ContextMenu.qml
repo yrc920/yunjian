@@ -1,5 +1,7 @@
 import QtQuick
 
+// 菜单项由调用方提供，弹层只管理位置、键盘焦点和动作选择。
+
 // 轻量右键菜单：条目由调用方给出 {text, icon, enabled, action}，点击后先关闭再执行。
 // 覆盖整个父项，菜单外的点击或 Esc 都只关闭菜单，不把事件传给下层。
 Item {
@@ -34,7 +36,7 @@ Item {
         panel.x = Math.max(8, Math.min(px, width - panel.width - 8))
         const below = py + panel.height + 8 <= height
         panel.y = below ? py : Math.max(8, py - panel.height)
-        visible = true
+        visible = true // 使这块内容参与布局与交互。
         forceActiveFocus()
     }
 
@@ -44,13 +46,14 @@ Item {
             activeIndex = -1
             return
         }
-        visible = false
+        visible = false // 暂时隐藏这块内容。
         items = []
         activeIndex = -1
         closed()
     }
 
     function move(delta) {
+        // 在可操作的菜单项之间移动键盘选择，不停在禁用操作上。
         if (items.length === 0)
             return
         let next = activeIndex
@@ -63,6 +66,7 @@ Item {
     }
 
     function activate(index) {
+        // 取得当前可用动作，关闭菜单后再执行它。
         if (index < 0 || index >= items.length)
             return
         const item = items[index]

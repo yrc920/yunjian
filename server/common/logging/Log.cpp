@@ -17,6 +17,8 @@
 #include <string>
 #include <vector>
 
+//服务日志统一使用轮转文件和异步队列。停机时先结束业务，再让日志收尾。
+
 namespace {
 
 constexpr std::size_t kQueueSize = 8192; //异步队列：满了丢最旧的，不阻塞业务线程
@@ -91,7 +93,7 @@ void Log::Init(const std::string& service)
 	}
 
 	try {
-		std::filesystem::create_directories(dir);
+		std::filesystem::create_directories(dir); //为目标文件提前建好存放目录。
 		const std::string file = dir + "/" + service + ".log";
 		auto file_sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(file,
 		    static_cast<std::size_t>(file_max_mb) * 1024 * 1024,
@@ -115,7 +117,7 @@ void Log::Init(const std::string& service)
 	spdlog::set_default_logger(logger);
 	spdlog::flush_every(std::chrono::seconds(2));
 	initialized = true;
-	g_ready.store(true);
+	g_ready.store(true); //将这个跨线程标志提交给其他执行路径观察。
 
 	//把生效的日志配置写一行，排障时先确认"看到的是不是这套设置"
 	logger->info("log ready service={} level={} dir={} rotate={}MB x{} console={}", service,
@@ -124,7 +126,7 @@ void Log::Init(const std::string& service)
 
 void Log::Shutdown()
 {
-	g_ready.store(false);
+	g_ready.store(false); //将这个跨线程标志提交给其他执行路径观察。
 	spdlog::shutdown();
 }
 
@@ -133,7 +135,7 @@ Log::Line::~Line()
 	std::string text = _stream.str();
 	//调用方沿用 std::endl 收尾，去掉末尾换行，避免每条日志后面多一个空行
 	while (!text.empty() && (text.back() == '\n' || text.back() == '\r'))
-		text.pop_back();
+		text.pop_back(); //去掉容器末尾一项。
 	if (text.empty() || !g_ready.load())
 		return;
 

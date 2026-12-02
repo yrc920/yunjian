@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 
+//这组处理器同时涉及方向性的好友关系和用户公开资料。修改备注与更新本人资料是不同事务。
+
 namespace {
 constexpr int kMaxNickLen = 20; //昵称最多 20 个字符，界面的输入上限与这里保持一致
 constexpr int kMaxDescLen = 60; //个性签名最多 60 个字符
@@ -40,8 +42,7 @@ void LogicSystem::SearchInfo(
 	Defer defer(
 	    [&rtvalue, session]() { session->Send(JsonToCompact(rtvalue), ID_SEARCH_USER_RSP); });
 
-	//搜索只返回公开资料：邮箱属于账号信息，不随搜索结果下发
-	UserInfo target_info;
+	UserInfo target_info; //搜索只返回公开资料：邮箱属于账号信息，不随搜索结果下发
 	bool found = false;
 	if (isPureDigit(query)) {
 		int target_uid = 0;
@@ -77,8 +78,7 @@ void LogicSystem::SearchInfo(
 void LogicSystem::AddFriendApply(
     std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
-	//从解析后的Json对象中获取申请添加好友的相关信息
-	auto uid = root["uid"].asInt();
+	auto uid = root["uid"].asInt(); //从解析后的Json对象中获取申请添加好友的相关信息
 	std::string welcome = root["applyname"].asString();
 	if (welcome.empty())
 		welcome = kDefaultFriendWelcome;
@@ -87,7 +87,7 @@ void LogicSystem::AddFriendApply(
 	//标签缺省时是空数组; 申请通过后这些标签直接成为申请方的分组
 	std::vector<std::string> tags;
 	for (const auto& tag : root["tags"])
-		tags.push_back(tag.asString());
+		tags.push_back(tag.asString()); //追加到联系人标签。
 
 	Json::Value rtvalue; //创建Json值对象，用于存储返回给客户端的数据
 	rtvalue["error"] = ErrorCodes::Success; //默认返回成功状态码
@@ -126,8 +126,7 @@ void LogicSystem::AddFriendApply(
 	}
 	Log::Debug() << "[friend] apply uid=" << uid << " target=" << touid << " route=" << to_ip_value;
 
-	//从配置文件中获取自身服务器的名称
-	auto& cfg = ConfigMgr::Inst();
+	auto& cfg = ConfigMgr::Inst(); //从配置文件中获取自身服务器的名称
 	auto self_name = cfg["SelfServer"]["Name"];
 
 	UserInfo apply_info;
@@ -300,8 +299,7 @@ void LogicSystem::AuthFriendApply(
 	if (to_ip_value == self_name) {
 		auto session = UserMgr::GetInstance()->GetSession(touid);
 		if (session) {
-			//在内存中则直接发送通知对方
-			Json::Value notify;
+			Json::Value notify; //在内存中则直接发送通知对方
 			notify["error"] = ErrorCodes::Success;
 			notify["fromuid"] = uid;
 			notify["touid"] = touid;
@@ -346,8 +344,7 @@ void LogicSystem::AuthFriendApply(
 		welcome->set_touid(item["touid"].asInt());
 	}
 
-	//发送通知
-	ChatGrpcClient::GetInstance()->NotifyAuthFriend(to_ip_value, auth_req);
+	ChatGrpcClient::GetInstance()->NotifyAuthFriend(to_ip_value, auth_req); //发送通知
 }
 
 void LogicSystem::UpdateProfile(
@@ -477,7 +474,7 @@ void LogicSystem::UpdateFriendRemark(
 	//标签整组替换: 客户端提交的就是编辑后的完整集合, 空数组表示清空
 	std::vector<std::string> tags;
 	for (const auto& tag : root["tags"])
-		tags.push_back(tag.asString());
+		tags.push_back(tag.asString()); //追加到联系人标签。
 	if (self_uid <= 0) {
 		rtvalue["error"] = ErrorCodes::UidInvalid;
 		return;
@@ -502,8 +499,7 @@ void LogicSystem::UpdateFriendRemark(
 
 	rtvalue["touid"] = friend_uid;
 	rtvalue["remark"] = remark;
-	//回包带回标签, 客户端用它刷新列表与筛选条
-	rtvalue["tags"] = Json::arrayValue;
+	rtvalue["tags"] = Json::arrayValue; //回包带回标签, 客户端用它刷新列表与筛选条
 	for (const auto& tag : tags)
 		rtvalue["tags"].append(tag);
 }
@@ -580,8 +576,7 @@ bool LogicSystem::isPureDigit(const std::string& str)
 
 bool LogicSystem::GetFriendApplyInfo(int to_uid, std::vector<std::shared_ptr<ApplyInfo>>& list)
 {
-	//从mysql获取好友申请列表
-	return MysqlDao::GetInstance()->GetApplyList(to_uid, list, 0, 10);
+	return MysqlDao::GetInstance()->GetApplyList(to_uid, list, 0, 10); //从mysql获取好友申请列表
 }
 
 void LogicSystem::ListFriends(

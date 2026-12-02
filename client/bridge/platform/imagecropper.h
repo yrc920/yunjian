@@ -24,6 +24,7 @@ class ImageCropper : public QQuickPaintedItem
 
 public:
     explicit ImageCropper(QQuickItem *parent = nullptr);
+    //只有图片已经成功解码时，裁剪区才可用。
     bool ready() const { return !_image.isNull(); }
     QString error() const { return _error; }
     QString previewSource() const { return _preview; }
@@ -83,18 +84,18 @@ private:
     void setError(const QString &message);
     QImage croppedImage(int side) const;
 
-    QImage _image;
-    QRectF _crop;
-    QString _error;
-    QString _preview;
-    QColor _backgroundColor = QColor(0x29, 0x38, 0x30);
-    QColor _maskColor = QColor(0, 0, 0, 150);
-    QColor _frameColor = Qt::white;
-    Handle _dragHandle = Outside;
-    QPointF _dragStart;
-    QRectF _dragCrop;
-    int _ownerUid = 0;
-    QString _ownerPath;
+    QImage _image; //用于裁剪的原图。
+    QRectF _crop; //以原图像素为单位的当前裁剪框。
+    QString _error; //加载或保存失败时面板显示的提示。
+    QString _preview; //裁剪视图使用的预览来源。
+    QColor _backgroundColor = QColor(0x29, 0x38, 0x30); //预览底色，由编辑器跟着主题设置。
+    QColor _maskColor = QColor(0, 0, 0, 150); //裁剪框外显示的遮罩色。
+    QColor _frameColor = Qt::white; //裁剪框边缘与控制点的颜色。
+    Handle _dragHandle = Outside; //本次拖动操作作用于哪个把手或区域。
+    QPointF _dragStart; //按下时的起始位置，用于计算拖动距离。
+    QRectF _dragCrop; //按下时的裁剪框，拖动以它为基准。
+    int _ownerUid = 0; //打开编辑器时的账号，提交前用来核对当前账号。
+    QString _ownerPath; //本次编辑对应的账号存储路径。
 };
 
 #endif // IMAGECROPPER_H

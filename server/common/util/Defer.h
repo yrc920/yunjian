@@ -7,12 +7,15 @@
 #include <functional>
 #include <utility>
 
+//注册一项作用域退出动作。正常返回和提前返回都会执行，适合统一回包或清理。
+
 class Defer
 {
 public:
 	explicit Defer(std::function<void()> func) : _func(std::move(func)) {}
 	~Defer()
 	{
+		//有注册回调时才执行清理动作，空回调没有副作用。
 		if (_func)
 			_func();
 	}

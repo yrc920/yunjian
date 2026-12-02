@@ -8,17 +8,21 @@
 #include <QString>
 #include <QTimer>
 
+//改密成功后保留邮箱供登录页填写，密码由用户重新输入。
+
 namespace {
 constexpr int kResendSeconds = 60;
 
 bool validEmail(const QString &email)
 {
+    //用固定的邮箱表达式检查用户输入，重复校验共用同一个表达式对象。
     static const QRegularExpression regex(QStringLiteral(R"((\w+)(\.|_)?(\w*)@(\w+)(\.(\w+))+)"));
     return regex.match(email).hasMatch();
 }
 
 bool validPassword(const QString &password)
 {
+    //先核对表单允许的长度，再检查密码中的字符。
     if (password.length() < 6 || password.length() > 15)
         return false;
     static const QRegularExpression regex(QStringLiteral("^[a-zA-Z0-9!@#$%^&*.]{6,15}$"));
@@ -124,6 +128,7 @@ void ResetBridge::sendCode()
 //逐项校验后提交改密；任一校验失败就地给提示，不发请求
 void ResetBridge::submit()
 {
+    //验证码或改密请求正处于等待时，不允许提交第二次。
     if (_busy || _done || _codeBusy)
         return;
 
@@ -150,6 +155,7 @@ void ResetBridge::submit()
 //邮箱格式校验
 bool ResetBridge::checkEmail()
 {
+    //表单邮箱错误时在当前页提示，而不是让网关代做输入校验。
     if (!validEmail(_email)) {
         setTip(QStringLiteral("邮箱地址不正确"), false);
         return false;
@@ -172,5 +178,5 @@ void ResetBridge::setBusy(bool busy)
     if (_busy == busy)
         return;
     _busy = busy;
-    emit busyChanged();
+    emit busyChanged(); //通知表单刷新等待状态。
 }

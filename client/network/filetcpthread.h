@@ -13,7 +13,7 @@ public:
     FileTcpThread &operator=(const FileTcpThread &) = delete;
 
 private:
-    QThread *_thread = nullptr;
+    QThread *_thread = nullptr; //文件连接专用事件循环，由析构函数等待退出并释放。
 };
 
 #endif // FILETCPTHREAD_H

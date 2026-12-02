@@ -22,12 +22,17 @@
 
 //本地消息搜索：只查本机已同步的文本，不触发网络请求。
 //结果按最新在前，点击后由 openMessageResult 切会话并装载上下文
+
+//打开会话时一起确定消息窗口、标题和未读起点。打开资料等操作不等同于正在读消息。
+
+//后台查询只接收数据库路径和搜索参数，不读取正在显示的模型。
 void ChatBridge::searchMessages(const QString &query, bool currentOnly)
 {
     const auto generation = ++_messageSearchGeneration;
     _messageSearchPool.clear();
-    _messageSearchResults.clear();
+    _messageSearchResults.clear(); //清空历史搜索结果。
     const QString text = query.trimmed();
+    //先给会话编号一个空值或默认状态，下面根据结果填写。
     const qint64 threadId = currentOnly ? _currentThreadId : 0;
     _messageSearchPending = !text.isEmpty() && (!currentOnly || threadId > 0);
     emit messageSearchChanged();
@@ -43,6 +48,7 @@ void ChatBridge::searchMessages(const QString &query, bool currentOnly)
             qApp,
             [self, generation, uid, hits = std::move(hits)] {
                 if (self && generation == self->_messageSearchGeneration &&
+                    //取出本次处理用的用户 UID。
                     uid == UserMgr::GetInstance()->GetUid())
                     self->showMessageSearchResults(hits);
             },
@@ -52,7 +58,7 @@ void ChatBridge::searchMessages(const QString &query, bool currentOnly)
 
 void ChatBridge::showMessageSearchResults(const QVector<MessageSearchHit> &hits)
 {
-    _messageSearchPending = false;
+    _messageSearchPending = false; //重置是否正在查找历史消息。
     auto *mgr = UserMgr::GetInstance().get();
     for (const auto &hit : hits) {
         const qint64 id = hit.message.thread_id;
@@ -89,7 +95,7 @@ void ChatBridge::showMessageSearchResults(const QVector<MessageSearchHit> &hits)
                                              .toString(QStringLiteral("MM-dd HH:mm"))
                                        : QString());
         item.insert(QStringLiteral("isGroup"), group);
-        _messageSearchResults.append(item);
+        _messageSearchResults.append(item); //追加到历史搜索结果。
     }
     emit messageSearchChanged();
 }
@@ -105,14 +111,15 @@ void ChatBridge::clearMessageSearch()
     _messageSearchPool.clear();
     if (_messageSearchResults.isEmpty() && !_messageSearchPending)
         return;
-    _messageSearchPending = false;
-    _messageSearchResults.clear();
+    _messageSearchPending = false; //重置是否正在查找历史消息。
+    _messageSearchResults.clear(); //清空历史搜索结果。
     emit messageSearchChanged();
 }
 
 //搜索结果点击：切会话 → 按消息号装载上下文 → 让列表定位并高亮
 void ChatBridge::openMessageResult(qint64 threadId, int kind, int peerUid, qint64 messageId)
 {
+    //先确认本次操作涉及的编号有效，再访问对应记录。
     if (threadId <= 0 || messageId <= 0)
         return;
     _openingHistory = true;
@@ -129,7 +136,7 @@ void ChatBridge::openMessageResult(qint64 threadId, int kind, int peerUid, qint6
                 _hasOlderMessages = hasOlder;
                 _hasNewerMessages = hasNewer;
                 _messages->reload();
-                emit historyChanged();
+                emit historyChanged(); //通知时间线更新翻页入口。
             }
         }
         if (found) {
@@ -143,6 +150,7 @@ void ChatBridge::openMessageResult(qint64 threadId, int kind, int peerUid, qint6
 
 int ChatBridge::messageRow(qint64 messageId) const
 {
+    //将目标消息号换成当前可见窗口里的行号；没有对应行返回 -1。
     return _messages ? _messages->rowForMessage(messageId) : -1;
 }
 
@@ -150,7 +158,7 @@ void ChatBridge::clearScrollToMessage()
 {
     if (_scrollToMessageId == 0)
         return;
-    _scrollToMessageId = 0;
+    _scrollToMessageId = 0; //重置消息标识。
     emit scrollToMessageChanged();
 }
 
@@ -162,7 +170,7 @@ int ChatBridge::unreadTotal() const
 
 QString ChatBridge::currentIcon() const
 {
-    auto mgr = UserMgr::GetInstance();
+    auto mgr = UserMgr::GetInstance(); //群头像和私聊联系人头像从不同索引查找。
     if (isGroup())
         return mgr->GroupIconPath(_currentThreadId);
     auto info = mgr->GetFriendById(_currentUid);
@@ -174,8 +182,8 @@ void ChatBridge::clearConversation()
     clearEntryDivider();
     if (_currentThreadId <= 0 && _currentUid <= 0)
         return;
-    _currentThreadId = 0;
-    _currentUid = 0;
+    _currentThreadId = 0; //重置当前会话编号。
+    _currentUid = 0; //重置当前对端 UID。
     _currentName.clear();
     _currentSubtitle.clear();
     _messages->setConversation(0, _currentKind, 0);
@@ -214,6 +222,7 @@ void ChatBridge::askDeleteConversation(qint64 threadId, int kind, const QString 
     emit clearConfirmChanged();
 }
 
+//删入口和清历史都会清本机消息，但只有前者会把会话从列表隐藏。
 void ChatBridge::confirmClearHistory()
 {
     if (!_clearConfirmVisible)
@@ -223,7 +232,7 @@ void ChatBridge::confirmClearHistory()
     const bool deleting = _clearConfirmDelete;
     _clearConfirmVisible = false;
     _clearConfirmDelete = false;
-    _clearThreadId = 0;
+    _clearThreadId = 0; //重置会话标识。
     _clearConfirmTitle.clear();
     emit clearConfirmChanged();
     if (threadId <= 0)
@@ -234,9 +243,8 @@ void ChatBridge::confirmClearHistory()
         UserMgr::GetInstance()->SetThreadHidden(threadId, true);
     UserMgr::GetInstance()->ClearThreadHistory(threadId);
     if (deleting && was_current) {
-        //当前会话被删掉：右侧回到空态，输入区与标题一起清空
-        _currentThreadId = 0;
-        _currentUid = 0;
+        _currentThreadId = 0; //当前会话被删掉：右侧回到空态，输入区与标题一起清空
+        _currentUid = 0; //重置当前对端 UID。
         _currentName.clear();
         _currentSubtitle.clear();
         _messages->setConversation(0, _currentKind, 0);
@@ -254,7 +262,7 @@ void ChatBridge::cancelClearHistory()
         return;
     _clearConfirmVisible = false;
     _clearConfirmDelete = false;
-    _clearThreadId = 0;
+    _clearThreadId = 0; //重置会话标识。
     _clearConfirmTitle.clear();
     emit clearConfirmChanged();
 }
@@ -262,6 +270,7 @@ void ChatBridge::cancelClearHistory()
 //本机会话整理：只改当前账号的本地库，不通知服务端
 void ChatBridge::setThreadPinned(qint64 threadId, bool pinned)
 {
+    //会话的置顶只写本机状态，不发群设置请求。
     UserMgr::GetInstance()->SetThreadPinned(threadId, pinned);
 }
 
@@ -274,6 +283,7 @@ void ChatBridge::setThreadMuted(qint64 threadId, bool muted)
 
 void ChatBridge::markThreadUnread(qint64 threadId)
 {
+    //由本机标记这一会话未读，之后读到最新时再清除。
     UserMgr::GetInstance()->MarkThreadUnread(threadId);
 }
 
@@ -318,8 +328,7 @@ void ChatBridge::openChat(int uid)
 
     //消息模型切到这条会话，随后触发的 countChanged 会让界面滚到底
     _messages->setConversation(_currentThreadId, _currentKind, uid);
-    //未读还在的时候先记下起点，后面进入会话会把它清零
-    captureEntryUnread(_currentThreadId);
+    captureEntryUnread(_currentThreadId); //未读还在的时候先记下起点，后面进入会话会把它清零
     emit currentChanged();
     emit groupChanged();
     emit chatBlockedChanged();
@@ -350,7 +359,7 @@ void ChatBridge::openGroup(qint64 threadId)
     setChatAtBottom(false);
     _pendingOpenGroup = 0;
     _currentKind = static_cast<int>(ThreadType::Group);
-    _currentUid = 0;
+    _currentUid = 0; //重置当前对端 UID。
     _currentThreadId = threadId;
     _currentName = group->_name;
     //离开的群用状态说明替代人数，标题下面一眼能看出这个群不能再发言
@@ -402,11 +411,12 @@ void ChatBridge::loadLatestWindow()
 {
     _hasOlderMessages = ChatService::GetInstance()->OpenWindow(_currentThreadId);
     _hasNewerMessages = false;
-    emit historyChanged();
+    emit historyChanged(); //通知时间线更新翻页入口。
 }
 
 void ChatBridge::loadLatestMessages()
 {
+    //用最近一页替换正在浏览的历史，再通知界面定位到末尾。
     if (!_hasNewerMessages)
         return;
     loadLatestWindow();
@@ -418,8 +428,9 @@ void ChatBridge::loadHistoryPage(bool older)
     bool &hasMore = older ? _hasOlderMessages : _hasNewerMessages;
     if (_currentThreadId <= 0 || !hasMore)
         return;
+    //取出本次处理用的是否还有一页消息。
     hasMore = ChatService::GetInstance()->LoadWindowPage(_currentThreadId, older);
-    emit historyChanged();
+    emit historyChanged(); //通知时间线更新翻页入口。
 }
 
 ConversationRef ChatBridge::currentConversation() const
@@ -433,7 +444,7 @@ ConversationRef ChatBridge::currentConversation() const
 
 bool ChatBridge::isGroup() const
 {
-    return _currentKind == static_cast<int>(ThreadType::Group);
+    return _currentKind == static_cast<int>(ThreadType::Group); //判断群资料。
 }
 
 void ChatBridge::refreshConversation()
@@ -458,6 +469,7 @@ void ChatBridge::refreshConversation()
 
 //当前是否真的在看某个会话：窗口在前台、停在会话页、列表在底部，三者同时成立才算。
 //只看 mode/pane 会把"切到浏览器"和"上翻历史"都当成已读，用户就会漏消息
+//窗口在前台、右侧打开聊天并贴近最新消息时，才把它交给已读逻辑。
 void ChatBridge::refreshActiveThread()
 {
     const bool viewing = _windowActive && _chatAtBottom && !_openingHistory && !_hasNewerMessages &&
@@ -470,6 +482,7 @@ void ChatBridge::refreshActiveThread()
 
 void ChatBridge::setWindowActive(bool active)
 {
+    //前后台切换后重新判断当前消息可否标为已读。
     if (_windowActive == active)
         return;
     _windowActive = active;
@@ -480,6 +493,7 @@ void ChatBridge::setWindowActive(bool active)
 
 void ChatBridge::setChatAtBottom(bool atBottom)
 {
+    //滚动位置变化只更新当前会话的阅读条件。
     if (_chatAtBottom == atBottom)
         return;
     _chatAtBottom = atBottom;
@@ -514,7 +528,7 @@ void ChatBridge::captureEntryUnread(qint64 thread_id)
                 _hasOlderMessages = older;
                 _hasNewerMessages = newer;
                 _messages->reload();
-                emit historyChanged();
+                emit historyChanged(); //通知时间线更新翻页入口。
             }
         }
     }

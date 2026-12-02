@@ -23,44 +23,45 @@
 #include <QStringList>
 #include <QVariant>
 #include <vector>
-//用户管理类，负责保存用户信息
+//当前账号的内存数据。列表和消息模型通过信号刷新，SQLite 保存本机可恢复的内容。
 
 class UserMgr : public QObject,
                 public Singleton<UserMgr>,
                 public std::enable_shared_from_this<UserMgr>
 {
-Q_OBJECT //使得UserMgr可以使用Qt的信号和槽机制
+    Q_OBJECT
 
-    public : friend class Singleton<UserMgr>; //使基类创建实例时可以访问私有构造函数
-    ~UserMgr(); //使基类析构时可以访问派生类的析构函数
+public:
+    friend class Singleton<UserMgr>;
+    ~UserMgr(); //销毁账号内存索引。缓存连接在应用退出顺序中关闭。
 
     void SetUserInfo(std::shared_ptr<UserInfo> user_info); //设置用户信息
-    std::shared_ptr<UserInfo> GetUserInfo();
+    std::shared_ptr<UserInfo> GetUserInfo(); //取当前账号资料对象，未登录时返回空。
     //本人资料修改成功: 更新昵称/性别/签名并通知界面
     void UpdateMyProfile(const QString &nick, int sex, const QString &desc);
     //好友备注与标签修改成功: 只改自己这一侧，界面刷新对应行
     bool UpdateFriendRelation(int uid, const QString &remark, const QStringList &tags);
     //好友文字资料刷新成功: 昵称、签名与性别随时会变；sex<0 表示这次没有性别信息
     bool UpdateFriendProfile(int uid, const QString &nick, const QString &desc, int sex = -1);
-    void MarkFriendAccountClosed(int uid);
-    //所有好友标签的并集，按名称排序，供联系人页筛选条使用
-    QStringList AllTags() const;
+    void MarkFriendAccountClosed(int uid); //将联系人标记为已注销，保留本机聊天记录的归属。
+    QStringList AllTags() const; //所有好友标签的并集，按名称排序，供联系人页筛选条使用
     int GetUid(); //获取用户ID
     void SetToken(const QString &token); //资源服务器用同一个会话令牌校验身份
-    QString GetToken() const;
+    QString GetToken() const; //取得当前账号的会话令牌，供资源通道认证。
     static QString LocalAvatarPath(); //当前账号的头像文件
     static QString ResourceCachePath(int ownerUid, const QString &name); //好友头像缓存
     //本机资源统一按登录账号分层，换账号不会读到别人的图片和头像缓存
     static QString AccountRootPath(); //AppData/users/<uid>
     //图片、视频、文件按类型分目录，资源名都是服务器下发的 <md5>.<ext>
     static QString ResourcePath(ChatMsgType type, const QString &name);
+    //返回本账号下指定资源类型的缩略图文件位置。
     static QString ResourceThumbPath(ChatMsgType type, const QString &name);
     static QString ChatImagePath(const QString &name); //本账号的聊天压缩图
     static QString ChatImageThumbPath(const QString &name); //本账号的气泡缩略图
     static QString PendingImageDir(); //输入区待上传的临时压缩图目录
     static void CleanPendingImages(); //登录后清掉本账号上次退出时的临时图
     static bool IsCompleteAvatarFile(const QString &path); //文件存在且是完整PNG，半截文件返回false
-    QString GetIcon() const;
+    QString GetIcon() const; //优先返回本机头像，缺失时让界面回退到资料图标。
     bool SetLocalAvatar(const QByteArray &png); //发布已落盘的头像，不修改服务器头像字段
 
     //上传/下载状态由网络线程读写，和好友数据共用同一把递归锁
@@ -79,11 +80,12 @@ Q_OBJECT //使得UserMgr可以使用Qt的信号和槽机制
     void SetGroupIcon(qint64 thread_id, const QString &icon);
     QString GroupIconPath(qint64 thread_id) const;
 
-    void AppendApplyList(QJsonArray array);
-    //登录下发的会话列表：单聊补 thread_id，群聊写入群会话；两者共用同一份游标
+    void AppendApplyList(QJsonArray array); //合并登录或重连下发的申请。UID 和申请方向共同确定一项。
+    //把服务端好友页合到本地索引。每页只更新列表中出现的 UID。
     void AppendFriendList(QJsonArray array);
     bool AlreadySentApply(int uid); //是否已经向这个人发过还未通过的申请
     void AddApplyList(std::shared_ptr<ApplyInfo> app); //别人申请我，追加到申请列表
+    //将服务端确认的出站好友申请加入「新的朋友」。
     void AddSentApply(int uid, const QString &name, const QString &nick, const QString &icon,
         const QString &desc);
     void SetApplyStatus(int uid, int status, int direction = 0); //0 待处理 / 1 已通过
@@ -108,13 +110,14 @@ Q_OBJECT //使得UserMgr可以使用Qt的信号和槽机制
     int FriendIdByThread(qint64 thread_id) const; //反查单聊会话属于哪个好友, 群聊返回0
     //按 thread 取消息容器；单聊与群聊都走这里，找不到返回空
     std::shared_ptr<ChatThreadData> ThreadData(qint64 thread_id) const;
-    ThreadType ThreadKind(qint64 thread_id) const;
+    ThreadType ThreadKind(qint64 thread_id) const; //从索引辨认会话类型，群和私聊无需各存一份编号。
     int ThreadPeer(qint64 thread_id) const; //单聊对方 uid，群聊 0
     QString ThreadTitle(qint64 thread_id) const; //单聊显示名或群名称
     int ThreadMemberCount(qint64 thread_id) const; //群成员数，单聊返回0
     bool ThreadMuted(qint64 thread_id) const; //群免打扰看服务端字段，单聊看本地标记
     qint64 LastMessageId(qint64 thread_id) const; //当前最大消息ID, 作为翻页游标
     bool HasPendingPrivateChat(int friend_id) const; //是否正在等待 4002 回包
+    //登记或清除在途建单聊请求。同一好友只发一次。
     void MarkPrivateChatPending(int friend_id, bool pending);
     //对端已读：把自己发的、消息号不超过 last_read_id 的消息标成已读
     bool MarkMessagesReadTo(qint64 thread_id, qint64 last_read_id);
@@ -126,9 +129,9 @@ Q_OBJECT //使得UserMgr可以使用Qt的信号和槽机制
     bool RemoveChatMessage(const ConversationRef &conv, const QString &msg_id);
     //未读：只按会话计数，打开会话时清零；群聊另外记录"有人@我"
     void IncThreadUnread(qint64 thread_id, qint64 message_id = 0);
-    void ClearThreadUnread(qint64 thread_id);
-    int ThreadUnread(qint64 thread_id) const;
-    bool ThreadAtMe(qint64 thread_id) const;
+    void ClearThreadUnread(qint64 thread_id); //清掉会话未读和提及状态，并更新角标。
+    int ThreadUnread(qint64 thread_id) const; //读取一个会话的未读条数。
+    bool ThreadAtMe(qint64 thread_id) const; //判断这个会话是否还有未读提及。
     //未读里出现 @我：会话行显示"[有人@我]"，打开会话时随未读一起清掉
     void MarkThreadAtMe(qint64 thread_id);
     //本机会话整理：置顶、单聊免打扰、删除会话后隐藏；只影响这台设备
@@ -139,15 +142,15 @@ Q_OBJECT //使得UserMgr可以使用Qt的信号和槽机制
     void MarkThreadUnread(qint64 thread_id, int count = 1);
     //收到未知群的消息时先建占位，避免系统消息与首条聊天没有容器可放
     void EnsureGroup(qint64 thread_id);
-    int UnreadTotal() const;
-    //导航角标：跳过免打扰的群，其余的未读照常累加
-    int UnreadBadgeTotal() const;
+    int UnreadTotal() const; //读取所有会话的未读总数，包含免打扰群。
+    int UnreadBadgeTotal() const; //导航角标：跳过免打扰的群，其余的未读照常累加
     //当前正在看的会话；设置后该会话的未读立即清零，收到新消息也不再计数
     void SetActiveThread(qint64 thread_id);
+    //当前参与已读判断的会话。0 表示没有。
     qint64 ActiveThread() const { return _active_thread; }
     void UpdateChatMessage(const ConversationRef &conv, const QString &msg_id, qint64 message_id,
         ChatMessageStatus status); //回执补 ID/状态并重新排序
-    //上传进度按资源名回写：同一资源的多条消息一起更新，完成/失败同时改消息状态
+    //上传进度按客户端消息号回写；内容相同的文件也可以是两次独立发送。
     void UpdateUploadProgress(const QString &uniqueId, qint64 trans, qint64 total);
     void FinishResourceUpload(const QString &uniqueId);
     void FailResourceUpload(const QString &uniqueId);
@@ -181,7 +184,7 @@ Q_OBJECT //使得UserMgr可以使用Qt的信号和槽机制
     //供列表模型按行读取：模型不复制数据，只引用这里的原始对象
     int FriendCount() const;
     std::shared_ptr<FriendInfo> FriendAt(int index) const;
-    //会话对象：好友 + 已删好友但仍有历史的人，联系人列表按它遍历
+    //会话对象包括已删好友。会话列表可继续显示本机保留的消息。
     int PeerCount() const;
     std::shared_ptr<FriendInfo> PeerAt(int index) const;
     //删好友成功：从联系人列表移除，保留对象与消息，会话列表仍能看到历史
@@ -202,7 +205,7 @@ Q_OBJECT //使得UserMgr可以使用Qt的信号和槽机制
     void AddGroupMember(qint64 thread_id, const GroupMember &member);
     //成员数变化：服务端下发的人数优先，缺省时按成员表长度
     void SetGroupMemberCount(qint64 thread_id, int count);
-    //被移出或解散：从会话列表移除；服务端保留历史，本机是否清理由用户决定
+    //按会话号取群对象。已离开的群仍可用于本机历史展示。
     std::shared_ptr<GroupInfo> GetGroup(qint64 thread_id) const;
     int GroupCount() const;
     std::shared_ptr<GroupInfo> GroupAt(int index) const;
@@ -224,21 +227,17 @@ Q_OBJECT //使得UserMgr可以使用Qt的信号和槽机制
         qint64 thread_id, const std::vector<std::shared_ptr<TextChatData>> &msgs, bool has_newer);
     //上滑翻页：把更早的一页插到窗口头部，行号整体后移，模型按增量插入
     void PrependChatMsgs(qint64 thread_id, const std::vector<std::shared_ptr<TextChatData>> &msgs);
-    //当前会话的本地起草内容，切走再切回时恢复
-    QVariantMap ThreadDraft(qint64 thread_id) const;
-    void SetThreadDraft(qint64 thread_id, QVariantMap draft);
+    QVariantMap ThreadDraft(qint64 thread_id) const; //当前会话的本地起草内容，切走再切回时恢复
+    void SetThreadDraft(qint64 thread_id, QVariantMap draft); //更新内存中的草稿预览和本机草稿记录。
 
     //---- 离开与清理 ----
     //被移出群或群解散：保留对象与全部历史，只标记状态，之后不能再发消息
     void MarkGroupLeft(qint64 thread_id, int state);
     //登录时用服务端会话列表做差集：本地有、服务端没有的群标记为已离开
     void MarkMissingGroupsLeft(const QSet<qint64> &alive_threads);
-    //清除单个会话的聊天记录：会话本身、游标与时间保留
-    void ClearThreadHistory(qint64 thread_id);
-    //清除全部聊天记录：好友、群、会话与游标保留
-    void ClearAllHistory();
-    //本地媒体文件被清掉后，把当前窗口里的资源状态退回未下载
-    void ForgetActiveResources();
+    void ClearThreadHistory(qint64 thread_id); //清除单个会话的聊天记录：会话本身、游标与时间保留
+    void ClearAllHistory(); //清除全部聊天记录：好友、群、会话与游标保留
+    void ForgetActiveResources(); //本地媒体文件被清掉后，把当前窗口里的资源状态退回未下载
 
 signals:
     void SessionCleared(); //换账号前清空会话，业务层据此丢弃在途资源任务
@@ -278,8 +277,8 @@ private:
         const ConversationRef &conv, std::shared_ptr<ChatThreadData> &data, ThreadType &kind) const;
 
     mutable std::recursive_mutex _mtx; //数据被主线程与网络线程共同访问
-    std::shared_ptr<UserInfo> _user_info;
-    QString _token;
+    std::shared_ptr<UserInfo> _user_info; //已经登录的账号资料，与好友索引各自保存。
+    QString _token; //当前会话令牌，退出或换账号时清空。
     QString _localIcon; //本机头像 data URL, 为空时回落到服务端 icon
     std::vector<std::shared_ptr<ApplyInfo>> _apply_list; //好友申请列表，新的排最前
     long long _apply_seq = 0; //申请列表的自增序号，保证新条目一定比旧的大
@@ -297,8 +296,8 @@ private:
     //消息窗口所属会话：只用于"保留整段消息窗口"，与已读判定无关。
     //切到设置/联系人、窗口失焦或上翻历史时不能清掉，否则下一条消息会把历史替换成一条
     qint64 _window_thread = 0;
-    bool _window_has_newer = false;
-    bool _upload_paused = false;
+    bool _window_has_newer = false; //当前在看历史窗口，窗口后面还有消息。
+    bool _upload_paused = false; //头像上传的总暂停开关，聊天附件还有各自的暂停状态。
 };
 
 #endif // USERMGR_H

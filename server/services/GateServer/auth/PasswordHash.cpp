@@ -7,6 +7,8 @@
 #include <sodium.h>
 #include <string>
 
+//密码校验和哈希使用 libsodium。成功登录时可以观察记录是否需要采用当前参数重新计算。
+
 namespace {
 //Argon2id 的运算开销，取 libsodium 的"交互式"档：
 //2 次迭代、64 MiB 内存。内网企业聊天不需要 256 MiB 的离线破解成本，
@@ -44,6 +46,7 @@ bool PasswordHash::Verify(const std::string& plain, const std::string& stored)
 	EnsureSodiumReady();
 
 	//校验失败（含存储串格式不合法）返回非 0；比较内部为常量时间实现
+	//校验使用存储串自带的算法参数，密码内容不会写进日志。
 	return crypto_pwhash_str_verify(stored.c_str(), plain.data(), plain.size()) == 0;
 }
 

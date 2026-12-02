@@ -20,9 +20,11 @@
 #include <QStringList>
 #include <QUrl>
 
+//接收通知和历史同步都可能引用同一个文件，下载按资源归属合并，视频本体和首帧各走各的进度。
+
 QString ChatService::ResourcePath(ChatMsgType type, const QString &name)
 {
-    return UserMgr::ResourcePath(type, name);
+    return UserMgr::ResourcePath(type, name); //附件本体的位置按当前账号和资源类型计算。
 }
 
 QString ChatService::ImageCachePath(const QString &name)
@@ -32,11 +34,12 @@ QString ChatService::ImageCachePath(const QString &name)
 
 QString ChatService::ImageThumbPath(const QString &name)
 {
-    return UserMgr::ChatImageThumbPath(name);
+    return UserMgr::ChatImageThumbPath(name); //返回聊天气泡使用的本机图片缩略图路径。
 }
 
 QString ChatService::VideoThumbPath(const QString &name)
 {
+    //返回视频首帧缓存的位置，与视频本体的保存路径分开。
     return UserMgr::ResourceThumbPath(ChatMsgType::Video, name);
 }
 
@@ -70,7 +73,7 @@ void ChatService::HandleImageNotify(const QJsonObject &data)
         conv._peer_uid = sender;
         //对方刚建的会话可能还没同步到本机，这里补上映射
         if (mgr->ThreadId(sender) <= 0)
-            mgr->SetThreadId(sender, threadId);
+            mgr->SetThreadId(sender, threadId); //补上已确认的会话编号。
     }
 
     auto message =
@@ -127,7 +130,7 @@ void ChatService::HandleResourceNotify(const QJsonObject &data)
             return;
         conv._peer_uid = sender;
         if (mgr->ThreadId(sender) <= 0)
-            mgr->SetThreadId(sender, threadId);
+            mgr->SetThreadId(sender, threadId); //补上已确认的会话编号。
     }
 
     auto message = BuildResourceMessage(sender, conv._peer_uid, messageId, threadId, msgType,
@@ -165,7 +168,7 @@ void ChatService::enqueueDownload(const ChatDownload &task, bool urgent)
     if (urgent)
         _download_queue.prepend(task);
     else
-        _download_queue.append(task);
+        _download_queue.append(task); //追加到下载任务。
     pumpDownloads();
 }
 
@@ -181,13 +184,14 @@ int ChatService::activeDownloadCount() const
 
 //按并发上限从队列取任务。登录后一次拉很多历史图片，
 //同时开满会把资源连接占死，进度条也会一起乱跳
+//先识别已有完整文件，再占一个下载名额。视频首帧就绪不会把视频本体标成已下载。
 void ChatService::pumpDownloads()
 {
     if (!FileService::GetInstance()->IsConnected())
         return;
 
     while (!_download_queue.isEmpty() && activeDownloadCount() < MaxConcurrentImageDownloads) {
-        ChatDownload task = _download_queue.takeFirst();
+        ChatDownload task = _download_queue.takeFirst(); //从队列头取出下一项。
         const QString localName = localResourceName(task.sender, task.name);
         if (task.path.isEmpty()) {
             task.path = task.thumb ? VideoThumbPath(localName) : ResourcePath(task.type, localName);
@@ -223,7 +227,7 @@ void ChatService::pumpDownloads()
         if (UserMgr::GetInstance()->GetDownloadFile(task.key()))
             continue; //同名头像仍在下，放弃本次任务，重连/重新登录时会再排队
 
-        QDir().mkpath(QFileInfo(task.path).absolutePath());
+        QDir().mkpath(QFileInfo(task.path).absolutePath()); //先建好保存目录，之后才能创建目标文件。
         auto info = std::make_shared<DownloadFileInfo>();
         info->_name = task.name;
         info->_request_key = task.key();
@@ -233,8 +237,8 @@ void ChatService::pumpDownloads()
         info->_seq = 1;
         UserMgr::GetInstance()->AddDownloadFile(info);
 
-        _chat_downloads.insert(task.key(), task);
-        FileTcpMgr::GetInstance()->StartDownload(task.key());
+        _chat_downloads.insert(task.key(), task); //登记到下载任务。
+        FileTcpMgr::GetInstance()->StartDownload(task.key()); //开始读取处于等待状态的资源任务。
     }
 }
 
@@ -250,7 +254,7 @@ void ChatService::ensureVideoThumb(
     task.message_id = messageId;
     task.thread_id = threadId;
     task.type = ChatMsgType::Video;
-    task.thumb = true;
+    task.thumb = true; //设置缩略图资源名。
     enqueueDownload(task, false);
 }
 
@@ -273,6 +277,7 @@ void ChatService::DownloadChatImage(
 void ChatService::DownloadVideoThumb(
     const QString &thumbName, int sender, qint64 messageId, qint64 threadId)
 {
+    //发起独立的首帧资源查询，消息号用来定位对应的气泡。
     ensureVideoThumb(thumbName, sender, messageId, threadId);
 }
 
@@ -289,7 +294,7 @@ void ChatService::DownloadResource(qint64 messageId)
     if (message->_transfer_state == ResourceTransferState::Done) {
         //本地文件被移动或删除：状态退回未下载，点击下载就是重新拉取
         UserMgr::GetInstance()->MarkResourceMissing(messageId);
-        message = UserMgr::GetInstance()->FindMessage(messageId);
+        message = UserMgr::GetInstance()->FindMessage(messageId); //取出本次处理用的消息对象。
         if (!message)
             return;
     }
@@ -305,13 +310,14 @@ void ChatService::DownloadResource(qint64 messageId)
     task.type = message->_msg_type;
     task.expected_size = message->_file_size;
     enqueueDownload(task, true);
+    //更新附件卡片的传输状态。
     UserMgr::GetInstance()->SetResourceState(messageId, ResourceTransferState::Downloading, 0);
 }
 
 void ChatService::ToggleResourceTransfer(qint64 messageId, const QString &uniqueId)
 {
     auto *mgr = UserMgr::GetInstance().get();
-    qint64 threadId = 0;
+    qint64 threadId = 0; //先给会话编号一个空值或默认状态，下面根据结果填写。
     auto message = mgr->FindMessage(messageId, &threadId);
     if (!message && !uniqueId.isEmpty())
         message = mgr->FindMessageByUniqueId(uniqueId, &threadId);
@@ -338,12 +344,14 @@ void ChatService::ToggleResourceTransfer(qint64 messageId, const QString &unique
 
     if (state == ResourceTransferState::Uploading && isSelf) {
         if (FileService::GetInstance()->PauseResourceUpload(message->_msg_id))
+            //更新附件卡片的传输状态。
             mgr->SetResourceState(
                 messageId, ResourceTransferState::UploadPaused, message->_transferProgress);
         return;
     }
     if (state == ResourceTransferState::UploadPaused && isSelf) {
         if (FileService::GetInstance()->ResumeResourceUpload(message->_msg_id))
+            //更新附件卡片的传输状态。
             mgr->SetResourceState(
                 messageId, ResourceTransferState::Uploading, message->_transferProgress);
         return;
@@ -353,6 +361,7 @@ void ChatService::ToggleResourceTransfer(qint64 messageId, const QString &unique
             auto it = _chat_downloads.find(requestKey);
             if (it != _chat_downloads.end())
                 it->paused = true;
+            //更新附件卡片的传输状态。
             mgr->SetResourceState(
                 messageId, ResourceTransferState::DownloadPaused, message->_transferProgress);
             pumpDownloads(); //暂停不占并发位，让其他资源先走
@@ -364,6 +373,7 @@ void ChatService::ToggleResourceTransfer(qint64 messageId, const QString &unique
             auto it = _chat_downloads.find(requestKey);
             if (it != _chat_downloads.end())
                 it->paused = false;
+            //更新附件卡片的传输状态。
             mgr->SetResourceState(
                 messageId, ResourceTransferState::Downloading, message->_transferProgress);
         }
@@ -373,6 +383,7 @@ void ChatService::ToggleResourceTransfer(qint64 messageId, const QString &unique
         if (message->_message_id > 0) {
             //消息已经落库，只是资源没传完：重新走上传，服务端最后一片写完后仍会通知对方
             mgr->UpdateChatMessage(conv, message->_msg_id, messageId, ChatMessageStatus::Sending);
+            //更新附件卡片的传输状态。
             mgr->SetResourceState(messageId, ResourceTransferState::Uploading, 0);
             FileService::GetInstance()->UploadChatResource(name, message->_local_path,
                 message->_resource_md5, messageId, conv._peer_uid, conv._thread_id,
@@ -389,7 +400,7 @@ void ChatService::ToggleResourceTransfer(qint64 messageId, const QString &unique
             resource.file_size = message->_file_size;
             resource.thumb_name = message->_thumb_name;
             resource.unique_id = message->_msg_id;
-            _pending_resources.insert(resource.unique_id, resource);
+            _pending_resources.insert(resource.unique_id, resource); //登记到待上传任务表。
             mgr->UpdateChatMessage(conv, message->_msg_id, 0, ChatMessageStatus::Sending);
             mgr->SetUploadState(conv, message->_msg_id, ResourceTransferState::Preparing, 0);
             sendResourceRequest(resource);
@@ -481,6 +492,7 @@ std::shared_ptr<TextChatData> ChatService::BuildResourceMessage(int from, int to
 
 //按本地文件补齐显示状态：只改显示字段，不动服务端事实。
 //库里不存本地路径与传输进度，读回来时按资源名重新推导，换机器也不会读到失效路径
+//资源就绪需要同时考虑服务端状态与磁盘文件。缺文件时卡片继续提供下载入口。
 void ChatService::hydrateLocal(const std::shared_ptr<TextChatData> &message)
 {
     if (!message)
@@ -550,6 +562,7 @@ void ChatService::hydrateLocal(const std::shared_ptr<TextChatData> &message)
 //清掉本账号已下载的聊天资源。数据库里的消息不动，重新打开会话时按需重新下载
 void ChatService::ClearMediaCache()
 {
+    //这里只回收当前账号的附件缓存。消息预览仍能从本机记录恢复。
     const QString root = UserMgr::AccountRootPath();
     if (root.isEmpty())
         return;

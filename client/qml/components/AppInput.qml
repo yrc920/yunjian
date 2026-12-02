@@ -1,5 +1,7 @@
 import QtQuick
 
+// 公开 API 供表单读写文本和焦点，真正输入仍保留 Qt 的编辑、选区和输入法行为。
+
 // 认证与表单共用的输入框：标签平时就是占位词，聚焦或有内容时浮到框上沿。
 // 这样空框只显示一行提示，不占两行；密码可见开关只改 echoMode，不缓存明文。
 Rectangle {
@@ -73,8 +75,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.leftMargin: 16
         anchors.rightMargin: root.password ? 46 : 16
-        // 标签浮到框上后，输入文字重新占满整格并垂直居中
-        y: 0
+        y: 0 // 标签浮到框上后，输入文字重新占满整格并垂直居中
         height: parent.height
         verticalAlignment: TextInput.AlignVCenter
         font.pixelSize: Theme.fontBody

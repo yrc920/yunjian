@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 
+//聊天登录完成后才登记本机在线映射，退出时以连接编号和租约判断应释放哪次登录。
+
 void LogicSystem::LoginHandler(
     std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
@@ -43,8 +45,7 @@ void LogicSystem::LoginHandler(
 	if (session->IsClosed())
 		return; //连接在排队期间可能已经关闭
 
-	//从redis获取用户token是否正确
-	std::string token_key = UserTokenKey(uid);
+	std::string token_key = UserTokenKey(uid); //从redis获取用户token是否正确
 	std::string token_value = "";
 	bool success = RedisMgr::GetInstance()->Get(token_key, token_value); //从Redis中获取用户token
 	//没有令牌与令牌不匹配返回同一个错误：登出后、过期后都按"凭证失效"处理。
@@ -86,8 +87,7 @@ void LogicSystem::LoginHandler(
 		rtvalue["thread_more"] = thread_more; //还有更多会话时客户端用最后一条 thread_id 继续拉
 	}
 
-	//从数据库获取申请列表
-	std::vector<std::shared_ptr<ApplyInfo>> apply_list;
+	std::vector<std::shared_ptr<ApplyInfo>> apply_list; //从数据库获取申请列表
 	auto b_apply = GetFriendApplyInfo(uid, apply_list); //获取好友申请信息列表
 	//如果获取好友申请信息列表成功
 	if (b_apply) {
@@ -148,6 +148,7 @@ void LogicSystem::LoginHandler(
 
 	//申请期间连接可能已经关闭，必须把刚拿到的租约还回去，否则要等 TTL 到期才释放
 	if (session->IsClosed() || !_p_server->CheckValid(session->GetSessionId())) {
+		//把普通断连的租约释放交给后台队列。
 		StatusGrpcClient::GetInstance()->ReleaseAsync(uid, session->GetSessionId(), lease.epoch());
 		rtvalue["error"] = ErrorCodes::TokenInvalid;
 		return;

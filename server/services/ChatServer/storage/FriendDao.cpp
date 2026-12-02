@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+//好友申请有收发方向。接受申请时同时处理双向关系和对称的显示资料。
+
 namespace {
 //标签以 JSON 数组存一列: 标签里可能带逗号或引号, 用标准转义避免自定义分隔符的歧义
 std::string TagsToJson(const std::vector<std::string>& tags)
@@ -39,7 +41,7 @@ std::vector<std::string> JsonToTags(const std::string& text)
 			continue;
 		const auto tag = item.asString();
 		if (!tag.empty())
-			tags.push_back(tag);
+			tags.push_back(tag); //追加到联系人标签。
 	}
 	return tags;
 }
@@ -58,7 +60,7 @@ int LockFriendAccounts(MysqlSession& connection, int from, int to)
 	for (auto row = rows.fetchOne(); !row.isNull(); row = rows.fetchOne()) {
 		if (row[0].get<int>() == to) {
 			if (row[1].get<int>() != 0)
-				return ErrorCodes::AccountClosed;
+				return ErrorCodes::AccountClosed; //这个账号已经注销。
 			target_active = true;
 		} else {
 			sender_active = row[1].get<int>() == 0;
@@ -74,7 +76,7 @@ int MysqlDao::AddFriendApply(const int& from, const int& to, const std::string& 
 	auto con = pool_->Acquire(); //从连接池中获取一个可用的MySQL会话对象
 	//如果连接池返回空指针, 则说明连接池已停止, 直接返回false
 	if (!con)
-		return ErrorCodes::RPCFailed;
+		return ErrorCodes::RPCFailed; //依赖服务请求失败。
 
 	try {
 		con->startTransaction();
@@ -103,7 +105,7 @@ int MysqlDao::AddFriendApply(const int& from, const int& to, const std::string& 
 		} catch (...) {
 		}
 		Log::Error() << "mysql error: " << e.what();
-		return ErrorCodes::RPCFailed;
+		return ErrorCodes::RPCFailed; //依赖服务请求失败。
 	}
 }
 
@@ -116,8 +118,7 @@ bool MysqlDao::AddFriend(const int& from, const int& to, std::string back_name,
 		return false;
 
 	try {
-		//开始事务
-		con->startTransaction();
+		con->startTransaction(); //开始事务
 		if (LockFriendAccounts(*con, from, to) != ErrorCodes::Success) {
 			con->rollback();
 			return false;
@@ -189,8 +190,7 @@ bool MysqlDao::AddFriend(const int& from, const int& to, std::string back_name,
 		    .bind(higher_tags)
 		    .execute();
 
-		//提交事务
-		con->commit();
+		con->commit(); //提交事务
 		return true;
 	} catch (MysqlError& e) {
 		//如果发生错误, 回滚事务; 连接已断时回滚本身会抛异常, 不能让它逃出本函数
@@ -267,13 +267,13 @@ bool MysqlDao::GetApplyList(
 		auto row = res.fetchOne();
 		//遍历结果集
 		while (!row.isNull()) {
-			auto name = row[2].get<std::string>();
-			auto uid = row[0].get<int>();
-			auto status = row[1].get<int>();
-			auto nick = row[3].get<std::string>();
-			auto sex = row[4].get<int>();
-			auto icon = row[5].get<std::string>();
-			auto desc = row[6].get<std::string>();
+			auto name = row[2].get<std::string>(); //从结果行取名称。
+			auto uid = row[0].get<int>(); //从结果行取用户 UID。
+			auto status = row[1].get<int>(); //从结果行取状态码。
+			auto nick = row[3].get<std::string>(); //从结果行取昵称。
+			auto sex = row[4].get<int>(); //读取查询结果中的资料中的性别值。
+			auto icon = row[5].get<std::string>(); //从结果行取头像资源。
+			auto desc = row[6].get<std::string>(); //从结果行取个性签名。
 			//将查询结果中的好友申请信息封装成ApplyInfo对象
 			auto apply_ptr = std::make_shared<ApplyInfo>(uid, name, desc, icon, nick, sex, status);
 			apply_ptr->_id = row[7].get<int64_t>();
@@ -311,13 +311,13 @@ bool MysqlDao::GetSentApplyList(
 
 		auto row = res.fetchOne();
 		while (!row.isNull()) {
-			auto uid = row[0].get<int>();
-			auto status = row[1].get<int>();
-			auto name = row[2].get<std::string>();
-			auto nick = row[3].get<std::string>();
-			auto sex = row[4].get<int>();
-			auto icon = row[5].get<std::string>();
-			auto desc = row[6].get<std::string>();
+			auto uid = row[0].get<int>(); //从结果行取用户 UID。
+			auto status = row[1].get<int>(); //从结果行取状态码。
+			auto name = row[2].get<std::string>(); //从结果行取名称。
+			auto nick = row[3].get<std::string>(); //从结果行取昵称。
+			auto sex = row[4].get<int>(); //读取查询结果中的资料中的性别值。
+			auto icon = row[5].get<std::string>(); //从结果行取头像资源。
+			auto desc = row[6].get<std::string>(); //从结果行取个性签名。
 			//desc 存的是我填的留言, 界面据此显示自己发出去的内容
 			auto apply_ptr = std::make_shared<ApplyInfo>(uid, name, desc, icon, nick, sex, status);
 			apply_ptr->_id = row[7].get<int64_t>();
@@ -343,6 +343,7 @@ int MysqlDao::GetFriendRelation(int me, int peer)
 		return 0;
 	try {
 		auto row =
+		    //从好友关系读取这次处理需要的数据。
 		    con->sql(
 		           "SELECT "
 		           "(SELECT COUNT(*) FROM friend WHERE self_id = ? AND friend_id = ?), "
@@ -382,6 +383,7 @@ int MysqlDao::GetFriendRelation(int me, int peer)
 //两边都删了，关系才算彻底消失；会话与消息始终保留
 bool MysqlDao::DeleteFriend(int uid, int touid)
 {
+	//先确认本次操作涉及的编号有效，再访问对应记录。
 	if (uid <= 0 || touid <= 0 || uid == touid)
 		return false;
 	auto con = pool_->Acquire();
@@ -389,6 +391,7 @@ bool MysqlDao::DeleteFriend(int uid, int touid)
 		return false;
 	try {
 		con->startTransaction();
+		//按条件从好友关系删除相关记录。
 		con->sql("DELETE FROM friend WHERE self_id = ? AND friend_id = ?")
 		    .bind(uid)
 		    .bind(touid)
@@ -417,12 +420,14 @@ bool MysqlDao::DeleteFriend(int uid, int touid)
 //任何一方删了好友，另一方还能看到会话，但发送会被这里挡住
 bool MysqlDao::IsMutualFriend(int uid, int touid)
 {
+	//先确认本次操作涉及的编号有效，再访问对应记录。
 	if (uid <= 0 || touid <= 0 || uid == touid)
 		return false;
 	auto con = pool_->Acquire();
 	if (!con)
 		return false;
 	try {
+		//从好友关系读取这次处理需要的数据。
 		auto row = con->sql("SELECT COUNT(*) FROM friend WHERE (self_id = ? AND friend_id = ?) "
 		                    "OR (self_id = ? AND friend_id = ?)")
 		               .bind(uid)
@@ -431,7 +436,7 @@ bool MysqlDao::IsMutualFriend(int uid, int touid)
 		               .bind(uid)
 		               .execute()
 		               .fetchOne();
-		return !row.isNull() && row[0].get<int>() == 2;
+		return !row.isNull() && row[0].get<int>() == 2; //查询没有返回有效记录时，不再使用下面的列值。
 	} catch (MysqlError& e) {
 		Log::Error() << "mysql error checking mutual friend: " << e.what();
 		return false;
@@ -446,10 +451,11 @@ bool MysqlDao::GetFriendIds(int uid, std::vector<int>& friend_ids)
 		return false;
 
 	try {
+		//从好友关系读取这次处理需要的数据。
 		auto res = con->sql("SELECT friend_id FROM friend WHERE self_id = ?").bind(uid).execute();
 		auto row = res.fetchOne();
 		while (!row.isNull()) {
-			friend_ids.push_back(row[0].get<int>());
+			friend_ids.push_back(row[0].get<int>()); //结果第一列是好友 UID，按查询顺序加入列表。
 			row = res.fetchOne();
 		}
 		return true;
@@ -470,6 +476,7 @@ bool MysqlDao::GetFriendList(
 		//备注、标签和用户资料一次 JOIN 取回：原实现每个好友再查一次 user 表，
 		//500 个好友就是 501 次查询，登录高峰会把单逻辑线程和 5 条连接全部占满
 		auto res =
+		    //从好友关系读取这次处理需要的数据。
 		    con->sql(
 		           "SELECT f.friend_id, f.`back`, f.tags, u.name, u.nick, u.icon, u.sex, u.`desc` "
 		           "FROM friend f JOIN user u ON u.uid = f.friend_id "

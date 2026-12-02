@@ -6,6 +6,8 @@
 #include <string>
 #include <utility>
 
+//服务配置从工作目录加载成只读快照。各服务可在不同目录读取自己的配置。
+
 ConfigMgr& ConfigMgr::Inst()
 {
 	static ConfigMgr inst;
@@ -41,7 +43,7 @@ const SectionInfo& ConfigMgr::operator[](const std::string& section) const
 
 std::string ConfigMgr::GetValue(const std::string& section, const std::string& key) const
 {
-	auto iter = _config_map.find(section);
+	auto iter = _config_map.find(section); //准备iter，下面的处理使用这个值。
 	if (iter == _config_map.end())
 		return "";
 	return iter->second.GetValue(key);

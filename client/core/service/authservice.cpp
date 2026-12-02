@@ -13,6 +13,8 @@
 #include <QString>
 #include <QUrl>
 
+//把网关的 JSON 和传输结果转成可供页面处理的认证信号。密码格式由认证请求共享。
+
 namespace {
 //网关沿用长度异或后的密码做哈希，三条认证路径必须使用相同表示。
 QString encodePassword(QString password)
@@ -114,6 +116,7 @@ void AuthService::login(const QString &email, const QString &password)
     body["email"] = email;
     body["passwd"] = encodePassword(password); //与网关约定：密码做可逆变形后再发送
 
+    //正式提交网关请求，结果从对应模块的信号返回。
     HttpMgr::GetInstance()->PostHttpReq(
         QUrl(gate_url_prefix + "/user_login"), body, HttpRequest::ID_LOGIN_USER, Modules::LOGINMOD);
 }
@@ -124,6 +127,7 @@ void AuthService::sendVerifyCode(const QString &email, Modules module)
     QJsonObject body;
     body["email"] = email;
 
+    //正式提交网关请求，结果从对应模块的信号返回。
     HttpMgr::GetInstance()->PostHttpReq(
         QUrl(gate_url_prefix + "/get_verifycode"), body, HttpRequest::ID_GET_VERIFY_CODE, module);
 }
@@ -139,6 +143,7 @@ void AuthService::registerUser(const QString &user, const QString &email, const 
     body["confirm"] = encodePassword(confirm);
     body["verifycode"] = code;
 
+    //正式提交网关请求，结果从对应模块的信号返回。
     HttpMgr::GetInstance()->PostHttpReq(QUrl(gate_url_prefix + "/user_register"), body,
         HttpRequest::ID_REG_USER, Modules::REGISTERMOD);
 }
@@ -153,6 +158,7 @@ void AuthService::resetPassword(
     body["passwd"] = encodePassword(password);
     body["verifycode"] = code;
 
+    //正式提交网关请求，结果从对应模块的信号返回。
     HttpMgr::GetInstance()->PostHttpReq(
         QUrl(gate_url_prefix + "/reset_pwd"), body, HttpRequest::ID_RESET_PWD, Modules::RESETMOD);
 }
@@ -176,10 +182,10 @@ void AuthService::onLoginResponse(HttpRequest id, QString res, TransportError er
     }
 
     ServerInfo info;
-    info.Uid = obj["uid"].toInt();
-    info.Host = obj["host"].toString();
-    info.Port = obj["port"].toString();
-    info.Token = obj["token"].toString();
+    info.Uid = obj["uid"].toInt(); //把收到的用户 UID记入该对象。
+    info.Host = obj["host"].toString(); //把收到的服务地址记入该对象。
+    info.Port = obj["port"].toString(); //把收到的服务端口记入该对象。
+    info.Token = obj["token"].toString(); //把收到的登录令牌记入该对象。
     info.ResHost = obj["res_host"].toString();
     info.ResPort = obj["res_port"].toString();
 
@@ -255,6 +261,7 @@ void AuthService::onResetResponse(HttpRequest id, QString res, TransportError er
 
 void AuthService::closeAccount(int uid, const QString &token, const QString &password)
 {
+    //正式提交网关请求，结果从对应模块的信号返回。
     HttpMgr::GetInstance()->PostHttpReq(QUrl(gate_url_prefix + "/close_account"),
         QJsonObject{{"uid", uid}, {"token", token}, {"passwd", encodePassword(password)}},
         HttpRequest::ID_CLOSE_ACCOUNT, LOGINMOD);
@@ -262,6 +269,7 @@ void AuthService::closeAccount(int uid, const QString &token, const QString &pas
 
 void AuthService::resumeChat(const ServerInfo &info)
 {
+    //正式提交网关请求，结果从对应模块的信号返回。
     HttpMgr::GetInstance()->PostHttpReq(QUrl(gate_url_prefix + "/resume_chat"),
         QJsonObject{{"uid", info.Uid}, {"token", info.Token}}, HttpRequest::ID_RESUME_CHAT,
         LOGINMOD);

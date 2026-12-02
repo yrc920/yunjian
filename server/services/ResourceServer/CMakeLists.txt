@@ -1,3 +1,5 @@
+# 资源服务把接入、分片协议和磁盘任务编到一个目标。文件落盘后才通过 RPC 通知聊天服务。
+
 #  ResourceServer — 头像/文件断点续传服务（boost::asio）
 #
 #  与 ChatServer 的差异：

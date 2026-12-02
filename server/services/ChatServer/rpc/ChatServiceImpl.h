@@ -39,7 +39,7 @@ using message::GroupEventRsp;
 class ChatServiceImpl final : public ChatService::Service
 {
 public:
-	ChatServiceImpl();
+	ChatServiceImpl(); //初始化本实例的跨服务 RPC 入口。监听器在启动时另行登记。
 	Status NotifyAddFriend(ServerContext* context, const AddFriendReq* request,
 	    AddFriendRsp* reply) override; //处理添加好友请求
 	Status NotifyAuthFriend(ServerContext* context, const AuthFriendReq* request,

@@ -19,6 +19,8 @@
 #include <QtTest>
 #include <QUuid>
 
+//每个用例用独立 SQLite 账号数据，验证恢复、分页、游标与消息状态。
+
 class LocalStoreTest : public QObject
 {
     Q_OBJECT
@@ -69,6 +71,7 @@ void LocalStoreTest::initTestCase()
 
 void LocalStoreTest::init()
 {
+    //每个用例换一个 UID 开库，前一条用例里的消息不会干扰结果。
     QVERIFY(store->Open(++account));
 }
 
@@ -88,14 +91,14 @@ void LocalStoreTest::pagesAndSearchUseMessageIds()
     store->SaveMessage(2, 1, 30, message(7, 30, QStringLiteral("rate 100%_")));
 
     bool more = false;
-    const auto before = store->LoadPage(1, 5, 2, true, &more);
-    QCOMPARE(before.size(), 2);
+    const auto before = store->LoadPage(1, 5, 2, true, &more); //按锚点从本机取一页历史。
+    QCOMPARE(before.size(), 2); //检查本地记录保留的消息条数。
     QVERIFY(more);
     QCOMPARE(before.first().server_id, 3);
     QCOMPARE(before.last().server_id, 4);
 
     const auto after = store->LoadPage(1, 4, 3, false, &more);
-    QCOMPARE(after.size(), 2);
+    QCOMPARE(after.size(), 2); //检查本地记录保留的消息条数。
     QVERIFY(!more);
     QCOMPARE(after.first().server_id, 5);
     QCOMPARE(after.last().server_id, 6);
@@ -132,8 +135,9 @@ void LocalStoreTest::readReceiptSurvivesReplay()
 
     bool more = false;
     const auto loaded = store->LoadNewest(1, 10, &more);
-    QCOMPARE(loaded.size(), 3);
+    QCOMPARE(loaded.size(), 3); //检查本地记录保留的消息条数。
     QVERIFY(loaded.at(0).is_read);
+    //确认返回的是这次操作对应的业务结果。
     QCOMPARE(loaded.at(0).status, static_cast<int>(ChatMessageStatus::Read));
     QVERIFY(!loaded.at(1).is_read);
     QVERIFY(!loaded.at(2).is_read);
@@ -141,6 +145,7 @@ void LocalStoreTest::readReceiptSurvivesReplay()
 
 void LocalStoreTest::clearingHistoryKeepsAccountCursor()
 {
+    //先让会话有一条已同步消息，再验证清记录只清内容。
     store->SaveMessages(1, 1, 20, {message(1)}, 1);
     store->SaveMessage(1, 1, 20, message(2));
     store->ClearThreadMessages(1);
@@ -180,7 +185,7 @@ void LocalStoreTest::recalledAttachmentStaysHiddenDuringReplay()
     QVERIFY(store->SaveMessages(1, 1, 20, {original}, 8));
 
     auto recalled = message(8, 20);
-    recalled.recalled = true;
+    recalled.recalled = true; //设置撤回标记。
     QVERIFY(store->SaveMessages(1, 1, 20, {recalled}, 3, true));
     store->SaveMessage(1, 1, 20, original);
 
@@ -188,7 +193,7 @@ void LocalStoreTest::recalledAttachmentStaysHiddenDuringReplay()
     QCOMPARE(store->SyncCursor(1, true), 3);
     bool more = false;
     const auto loaded = store->LoadNewest(1, 10, &more);
-    QCOMPARE(loaded.size(), 1);
+    QCOMPARE(loaded.size(), 1); //检查本地记录保留的消息条数。
     QVERIFY(loaded.first().recalled);
     QVERIFY(loaded.first().content.isEmpty());
     QVERIFY(loaded.first().resource_name.isEmpty());
@@ -207,7 +212,7 @@ void LocalStoreTest::sendingAndAcknowledgedRowsMerge()
     thread.AppendMsgs({pending, other});
     QCOMPARE(thread._chat_msgs.back().get(), pending.get());
     thread.AppendMsgs({ack});
-    QCOMPARE(thread._chat_msgs.size(), std::size_t{2});
+    QCOMPARE(thread._chat_msgs.size(), std::size_t{2}); //检查本地记录保留的消息条数。
     QCOMPARE(thread._chat_msgs.front().get(), pending.get());
     QCOMPARE(pending->_message_id, 8);
 }
@@ -234,7 +239,7 @@ void LocalStoreTest::groupSystemMessageMergesWithHistory()
     ChatThreadData historyFirst;
     historyFirst.AppendMsgs({history});
     historyFirst.AppendMsgs({live});
-    QCOMPARE(historyFirst._chat_msgs.size(), std::size_t{1});
+    QCOMPARE(historyFirst._chat_msgs.size(), std::size_t{1}); //检查本地记录保留的消息条数。
 }
 
 void LocalStoreTest::autoLoginKeepsTokenWithoutCachedRoutes()
@@ -269,8 +274,8 @@ void LocalStoreTest::threadSnapshotKeepsFriendWhenContactsArriveLater()
     auto mgr = UserMgr::GetInstance();
     const QJsonObject peer{{"uid", 22}, {"name", "friend"}};
     auto thread = peer;
-    thread.insert("thread_id", 451);
-    thread.insert("thread_type", 1);
+    thread.insert("thread_id", 451); //登记到会话编号。
+    thread.insert("thread_type", 1); //登记到会话编号。
     thread.insert("is_friend", true);
     mgr->AppendChatThreads(QJsonArray{thread});
     QVERIFY(mgr->CheckFriendById(22));

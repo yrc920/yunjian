@@ -15,6 +15,8 @@
 #include <QStringList>
 #include <QTimer>
 
+//好友搜索和申请各有独立的等待状态。超时与收到回包都从同一个出口恢复界面。
+
 FriendService::FriendService()
 {
     //搜索没有回包时也要解锁，否则下一次搜索会被 _searching 永久挡住
@@ -27,10 +29,10 @@ FriendService::FriendService()
         emit searchFailed(QStringLiteral("搜索超时，请检查网络后重试"));
     });
 
-    //申请同样要能超时退出，否则浮层会一直显示「发送中」
-    _applyTimer.setSingleShot(true);
+    _applyTimer.setSingleShot(true); //申请同样要能超时退出，否则浮层会一直显示「发送中」
     _applyTimer.setInterval(10000);
     connect(&_applyTimer, &QTimer::timeout, this, [this] {
+        //仍有任务在途，本次调用无需重复提交。
         if (_applying)
             finishApply(false, QStringLiteral("发送超时，请稍后到「新的朋友」确认"));
     });
@@ -49,6 +51,7 @@ FriendService::FriendService()
             emit userFound(info->_uid, info->_name, info->_nick, info->_desc, info->_icon,
                 info->_sex, info->_relation);
         });
+    //把断开事件交给会话层。
     connect(TcpMgr::GetInstance().get(), &TcpMgr::sig_connection_closed, this, [this] {
         if (!_searching)
             return;
@@ -73,7 +76,9 @@ FriendService::FriendService()
                 error == ErrorCodes::Success ? QString()
                                              : QStringLiteral("申请没有发出去，请稍后再试"));
         });
+    //把断开事件交给会话层。
     connect(TcpMgr::GetInstance().get(), &TcpMgr::sig_connection_closed, this, [this] {
+        //仍有任务在途，本次调用无需重复提交。
         if (_applying)
             finishApply(false, QStringLiteral("连接已断开，申请没有发出"));
     });
@@ -82,7 +87,7 @@ FriendService::FriendService()
 //统一结束一次申请：停表、放开重试，并把结果交给界面
 void FriendService::finishApply(bool ok, const QString &message)
 {
-    _applying = false;
+    _applying = false; //停止等待申请回执，清除请求标志，再通知搜索浮层。
     _applyTimer.stop();
     emit applyFinished(ok, message);
 }
@@ -103,7 +108,7 @@ bool FriendService::searchUser(const QString &query)
     QJsonObject body;
     body["uid"] = text; //服务端按内容判断：纯数字当 uid，否则当用户名
 
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_SEARCH_USER_REQ, QJsonDocument(body).toJson(QJsonDocument::Compact));
     return true;
 }
@@ -128,7 +133,7 @@ bool FriendService::applyFriend(
         tag_array.append(tag);
     body["tags"] = tag_array;
 
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_ADD_FRIEND_REQ, QJsonDocument(body).toJson(QJsonDocument::Compact));
     return true;
 }
@@ -139,7 +144,7 @@ void FriendService::deleteFriend(int touid)
     QJsonObject body;
     body["touid"] = touid;
 
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_DELETE_FRIEND_REQ, QJsonDocument(body).toJson(QJsonDocument::Compact));
 }
 
@@ -154,6 +159,6 @@ void FriendService::authFriend(int touid, const QString &backName, const QString
     body["back"] = backName;
     body["tags"] = QJsonArray::fromStringList(tags);
 
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_AUTH_FRIEND_REQ, QJsonDocument(body).toJson(QJsonDocument::Compact));
 }

@@ -11,6 +11,8 @@
 #include <string>
 #include <thread>
 
+//归档窗口和批量大小来自配置，单次处理失败后留给下一个周期重试。
+
 namespace {
 constexpr int kDefaultArchiveRetentionDays = 365;
 constexpr int kDefaultArchiveIntervalHours = 24;
@@ -42,6 +44,7 @@ ArchiveJanitor::~ArchiveJanitor()
 
 void ArchiveJanitor::Start()
 {
+	//启动归档线程，等待配置中的首次检查时间。
 	if (_thread.joinable())
 		return;
 	_thread = std::thread(&ArchiveJanitor::Loop, this);
@@ -51,6 +54,7 @@ void ArchiveJanitor::Stop()
 {
 	{
 		std::lock_guard<std::mutex> lock(_mutex);
+		//用原子交换认领这次收尾，重复路径看见已经置位。
 		if (_stop.exchange(true))
 			return;
 	}
@@ -96,7 +100,7 @@ void ArchiveJanitor::Loop()
 		} catch (std::exception& e) {
 			Log::Error() << "[archive] run failed: " << e.what();
 		}
-		lock.lock();
+		lock.lock(); //重新取得共享状态的锁。
 
 		interval = std::chrono::hours(interval_hours);
 	}

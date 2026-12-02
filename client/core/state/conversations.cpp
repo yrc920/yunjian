@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+//同一个会话有消息窗口和列表预览两个用途。浏览较早记录时，新消息仍可更新预览。
+
 namespace {
 //内存消息转成库行：只存事实。本地路径、缩略图地址、传输进度都能从资源名推导，
 //存进库反而会在换机器或移动目录后变成脏数据
@@ -34,7 +36,7 @@ StoredMessage storedFromMessage(const std::shared_ptr<TextChatData> &message, qi
     stored.recv_id = message->_to_uid;
     stored.msg_type = static_cast<int>(message->_msg_type);
     stored.content = message->_msg_content;
-    stored.mentions = message->_mentions.join(QLatin1Char(','));
+    stored.mentions = message->_mentions.join(QLatin1Char(',')); //提及名单按协议使用逗号分隔的 UID。
     stored.created_at = message->_time;
     stored.status = static_cast<int>(message->_status);
     stored.is_read = message->_status == ChatMessageStatus::Read;
@@ -93,7 +95,7 @@ bool UserMgr::MarkMessageRecalled(qint64 message_id)
         for (const auto &msg : thread->_chat_msgs) {
             if (!msg || msg->_message_id != message_id || msg->_recalled)
                 continue;
-            msg->_recalled = true;
+            msg->_recalled = true; //设置撤回标记。
             //自己撤回时留一份原文，供「重新编辑」；别人撤回时本地本来就没有原文
             if (msg->_from_uid == self_uid) {
                 msg->_recalled_text = msg->_msg_content;
@@ -102,10 +104,10 @@ bool UserMgr::MarkMessageRecalled(qint64 message_id)
             msg->_msg_content.clear();
             msg->_msg_type = ChatMsgType::Text;
             msg->_imageSource.clear();
-            msg->_imageWidth = 0;
+            msg->_imageWidth = 0; //重置消息标识。
             msg->_imageHeight = 0;
             msg->_file_name.clear();
-            msg->_file_size = 0;
+            msg->_file_size = 0; //设置文件大小。
             msg->_thumb_name.clear();
             msg->_transferProgress = -1;
             msg->_transfer_state = ResourceTransferState::None;
@@ -163,11 +165,12 @@ bool UserMgr::RemoveChatMessage(const ConversationRef &conv, const QString &msg_
         return false;
 
     auto &msgs = thread->_chat_msgs;
+    //在中查找对应项，查不到时保留末尾位置。
     auto iter = std::find_if(msgs.begin(), msgs.end(),
         [&msg_id](const auto &msg) { return msg && msg->_msg_id == msg_id; });
     if (iter == msgs.end())
         return false;
-    msgs.erase(iter);
+    msgs.erase(iter); //移除这批消息。
     if (thread->_thread_id > 0)
         LocalStore::GetInstance()->DeleteMessage(thread->_thread_id, msg_id);
     emit ConversationChanged(thread->_thread_id, conv._peer_uid);
@@ -186,7 +189,7 @@ void UserMgr::IncThreadUnread(qint64 thread_id, qint64 message_id)
         data->_first_unread_id = message_id;
     //被本地删除的会话收到新消息时自动回到列表，不能因为隐藏而漏掉消息
     if (auto data = findThreadData(thread_id); data && data->_hidden) {
-        data->_hidden = false;
+        data->_hidden = false; //设置本地隐藏标记。
         LocalStore::GetInstance()->SaveThreadFlags(thread_id, data->_pinned, data->_muted, false);
         emit ConversationChanged(thread_id, FriendIdByThread(thread_id));
     }
@@ -270,7 +273,7 @@ void UserMgr::SetActiveThread(qint64 thread_id)
     if (thread_id > 0) {
         std::lock_guard<std::recursive_mutex> lock(_mtx);
         if (auto data = findThreadData(thread_id); data && data->_hidden) {
-            data->_hidden = false;
+            data->_hidden = false; //设置本地隐藏标记。
             LocalStore::GetInstance()->SaveThreadFlags(
                 thread_id, data->_pinned, data->_muted, false);
             emit ConversationChanged(thread_id, FriendIdByThread(thread_id));
@@ -322,14 +325,14 @@ void UserMgr::SetThreadHidden(qint64 thread_id, bool hidden)
     data->_hidden = hidden;
     LocalStore::GetInstance()->SaveThreadFlags(thread_id, data->_pinned, data->_muted, hidden);
     if (hidden) {
-        _unread.remove(thread_id);
+        _unread.remove(thread_id); //按键移除未读计数。
         _at_me_threads.remove(thread_id);
         LocalStore::GetInstance()->SaveThreadUnread(thread_id, 0, false);
         if (_active_thread == thread_id)
             _active_thread = 0;
         //会话被删掉后不再需要为它保留消息窗口
         if (_window_thread == thread_id)
-            _window_thread = 0;
+            _window_thread = 0; //重置消息窗口所属会话。
         emit UnreadChanged();
     }
     emit ConversationChanged(thread_id, FriendIdByThread(thread_id));
@@ -343,7 +346,7 @@ void UserMgr::MarkThreadUnread(qint64 thread_id, int count)
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     auto data = findThreadData(thread_id);
     if (data && data->_hidden) {
-        data->_hidden = false;
+        data->_hidden = false; //设置本地隐藏标记。
         LocalStore::GetInstance()->SaveThreadFlags(thread_id, data->_pinned, data->_muted, false);
         emit ConversationChanged(thread_id, FriendIdByThread(thread_id));
     }
@@ -374,6 +377,7 @@ bool UserMgr::AppendChatMsgs(const ConversationRef &conv,
     //先把整页落库：内存只是当前窗口，库才是这个会话的全量历史。
     //游标与消息同事务提交，崩溃后不会出现"游标前进了、消息缺一页"
     if (thread_id > 0 && store->IsOpen()) {
+        //移除这批消息。
         msgs.erase(std::remove_if(msgs.begin(), msgs.end(),
                        [&](const auto &message) {
                            return message && store->IsMessageHidden(thread_id, message->_msg_id);
@@ -429,7 +433,7 @@ bool UserMgr::AppendChatMsgs(const ConversationRef &conv,
             if (!message)
                 continue;
             if (window_min <= 0 || message->_message_id <= 0 || message->_message_id >= window_min)
-                newer.push_back(message);
+                newer.push_back(message); //追加到是否还有一页消息。
         }
         if (!newer.empty())
             thread->AppendMsgs(newer);
@@ -450,6 +454,7 @@ bool UserMgr::AppendChatMsgs(const ConversationRef &conv,
             (newest->_time == head->_time && newest->_message_id >= head->_message_id);
         if (replace) {
             auto &rows = thread->_chat_msgs;
+            //移除查询结果。
             rows.erase(std::remove_if(rows.begin(), rows.end(),
                            [](const auto &message) {
                                return !message || message->_status != ChatMessageStatus::Sending;
@@ -462,6 +467,7 @@ bool UserMgr::AppendChatMsgs(const ConversationRef &conv,
     //预览字段跟最后一条一起更新：重启后不必为每个会话再查一次消息
     if (thread_id > 0) {
         const auto last = thread->LatestMessage();
+        //到达最后一片时，按这里的分支完成收尾。
         if (last) {
             store->SaveThreadPreview(thread_id, last->_time, last->_msg_content,
                 static_cast<int>(last->_msg_type), last->_from_uid, last->_file_name,
@@ -484,6 +490,7 @@ void UserMgr::RemoveChatMsgs(
 
     auto &msgs = data->_chat_msgs;
     const size_t before = msgs.size();
+    //移除这批消息。
     msgs.erase(std::remove_if(msgs.begin(), msgs.end(),
                    [&](const std::shared_ptr<TextChatData> &msg) {
                        if (!msg)
@@ -500,17 +507,18 @@ void UserMgr::RemoveChatMsgs(
         if (peer > 0) {
             if (auto friend_info = _friend_map.value(peer)) {
                 friend_info->_last_msg.clear();
-                friend_info->_last_time = 0;
+                friend_info->_last_time = 0; //设置最近活动时间。
             }
         }
         if (auto group = _group_map.value(thread_id))
-            group->_last_time = 0;
+            group->_last_time = 0; //设置最近活动时间。
     }
     emit ConversationChanged(thread_id, peer);
 }
 
 //打开会话：用库里最近一页替换内存窗口。库里才是全量，内存只保留看得见的一段，
 //会话切走再切回时重新取，长期使用内存不会随历史线性增长
+//切换到最近页或搜索锚点时重新装填窗口，只对当前会话保留完整的可见段。
 void UserMgr::SetThreadWindow(
     qint64 thread_id, std::vector<std::shared_ptr<TextChatData>> msgs, bool has_newer)
 {
@@ -520,9 +528,9 @@ void UserMgr::SetThreadWindow(
         return;
     if (thread_id != _window_thread) {
         if (auto previous = findThreadData(_window_thread)) {
-            //等待回执的消息仍需保留，供网络与资源回调更新
-            auto &rows = previous->_chat_msgs;
+            auto &rows = previous->_chat_msgs; //等待回执的消息仍需保留，供网络与资源回调更新
             const auto latest = previous->LatestMessage();
+            //移除查询结果。
             rows.erase(std::remove_if(rows.begin(), rows.end(),
                            [&](const auto &message) {
                                return message != latest &&
@@ -556,7 +564,7 @@ void UserMgr::PrependChatMsgs(
         return;
 
     auto &rows = data->_chat_msgs;
-    rows.insert(rows.begin(), msgs.begin(), msgs.end());
+    rows.insert(rows.begin(), msgs.begin(), msgs.end()); //登记到查询结果。
     emit MessagesPrepended(thread_id, static_cast<int>(msgs.size()));
 }
 
@@ -569,7 +577,7 @@ void UserMgr::AppendWindowPage(
         return;
 
     auto &rows = data->_chat_msgs;
-    rows.insert(rows.end(), msgs.begin(), msgs.end());
+    rows.insert(rows.end(), msgs.begin(), msgs.end()); //登记到查询结果。
     _window_has_newer = has_newer;
     if (!has_newer) {
         if (data->_later_preview && data->_later_preview->_message_id == 0)
@@ -589,7 +597,7 @@ void UserMgr::ClearThreadHistory(qint64 thread_id)
     data->_chat_msgs.clear();
     data->_later_preview.reset();
     if (_window_thread == thread_id)
-        _window_has_newer = false;
+        _window_has_newer = false; //重置窗口后面是否还有消息。
     LocalStore::GetInstance()->ClearThreadMessages(thread_id);
     const int peer = FriendIdByThread(thread_id);
     if (auto info = _friend_map.value(peer))
@@ -615,9 +623,9 @@ void UserMgr::ClearAllHistory()
             group->_chat_thread->_later_preview.reset();
         }
     }
-    _window_has_newer = false;
+    _window_has_newer = false; //重置窗口后面是否还有消息。
     LocalStore::GetInstance()->ClearAllMessages();
-    emit FriendListChanged();
+    emit FriendListChanged(); //通知联系人列表刷新索引。
     emit GroupListChanged();
     emit DraftsCleared(0);
     //清空全部历史时，窗口里正在显示的那条会话也要刷新；它可能不在前台
@@ -638,7 +646,7 @@ void UserMgr::SetThreadId(int friend_id, qint64 thread_id)
     info->_chat_thread->_thread_id = thread_id;
     LocalStore::GetInstance()->EnsureThread(
         thread_id, static_cast<int>(ThreadType::Private), friend_id);
-    emit FriendListChanged();
+    emit FriendListChanged(); //通知联系人列表刷新索引。
 }
 
 bool UserMgr::HasPendingPrivateChat(int friend_id) const

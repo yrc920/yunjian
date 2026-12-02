@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import YunJian
 
+// 选择目的是会话编号和类型。发出单条还是合并转发由打开面板的一侧决定。
+
 // 转发先选择收件人，确认后再发送，避免列表误点直接投递。
 // 过滤只在前端做，不触发服务端搜索。
 FocusScope {
@@ -58,7 +60,7 @@ FocusScope {
         if (open) {
             recipient = null
             filter = ""
-            input.setText("")
+            input.setText("") // 更新组件或剪贴板中的文本。
             list.currentIndex = -1
             Qt.callLater(input.forceInputFocus)
         }
@@ -143,13 +145,13 @@ FocusScope {
             Keys.onDownPressed: root.focusRow(0)
             onAccepted: root.focusRow(0)
             onTextEdited: (value) => {
-                root.filter = value
+                root.filter = value // 把用户手动编辑后的文字同步到页面的表单状态。
                 root.recipient = null
                 list.currentIndex = -1
             }
             onEscapePressed: root.closeRequested()
             onClearRequested: {
-                input.setText("")
+                input.setText("") // 更新组件或剪贴板中的文本。
                 root.filter = ""
                 input.forceInputFocus()
             }
@@ -286,6 +288,7 @@ FocusScope {
                     id: sendButton
                     text: "发送"; enabled: root.recipient !== null
                     onClicked: {
+                        // 把已经确认的目标会话交回聊天页，弹层本身不发送。
                         root.targetChosen(root.recipient.threadId, root.recipient.kind, root.recipient.uid)
                     }
                 }

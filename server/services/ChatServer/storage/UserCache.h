@@ -7,6 +7,8 @@
 
 #include <string>
 
+//公开资料从缓存读取，缺失时回源数据库。写完资料要同步维护两种查找键。
+
 struct UserInfo;
 
 namespace usercache {

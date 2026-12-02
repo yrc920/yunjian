@@ -2,6 +2,8 @@ import QtQuick
 import QtQuick.Layouts
 import YunJian
 
+// 发码按钮只跟发送请求和倒计时走，表单提交另有忙碌状态。
+
 // 注册信息和请求状态归 bridge，表单负责焦点顺序与密码显示。
 // 表单单列排列，输入框上沿显示浮动标签。
 Item {
@@ -45,7 +47,7 @@ Item {
             labeled: true
             label: "用户名"
             onTextEdited: {
-                bridge.user = text
+                bridge.user = text // 把用户手动编辑后的文字同步到页面的表单状态。
                 AuthDraft.user = text
                 AuthDraft.clearNotice()
             }
@@ -60,7 +62,7 @@ Item {
             labeled: true
             label: "邮箱"
             onTextEdited: {
-                bridge.email = text
+                bridge.email = text // 把用户手动编辑后的文字同步到页面的表单状态。
                 AuthDraft.email = text
                 AuthDraft.clearNotice()
             }
@@ -146,6 +148,7 @@ Item {
 
     // 从登录页带过来的邮箱与用户名：只填空字段，不覆盖用户已经输入的内容
     function restoreDraft() {
+        // 从认证草稿恢复跨页字段，密码控件仍由当前表单管理。
         if (bridge.user.length === 0 && AuthDraft.user.length > 0) {
             bridge.user = AuthDraft.user
             userInput.text = AuthDraft.user
@@ -169,7 +172,7 @@ Item {
     }
 
     Component.onCompleted: {
-        restoreDraft()
+        restoreDraft() // 组件创建完成后，从当前页面或本机偏好恢复初始状态。
         userInput.forceInputFocus()
     }
 }

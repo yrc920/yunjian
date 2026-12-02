@@ -12,10 +12,13 @@
 #include <thread>
 #include <utility>
 
+//可移动句柄持有借出的连接，离开作用域时归还；中断过的连接由后台补建。
+
 namespace {
 
 long long NowSeconds()
 {
+	//用秒表示当前时刻，和连接池记录的巡检时间保持同一单位。
 	return std::chrono::duration_cast<std::chrono::seconds>(
 	    std::chrono::system_clock::now().time_since_epoch())
 	    .count();
@@ -33,8 +36,7 @@ MysqlPoolOptions MysqlPoolOptionsFromConfig(int default_pool_size, const std::st
 	options.user = cfg["Mysql"]["User"];
 	options.service_name = service_name;
 
-	//经典协议端口，缺省 3306
-	const std::string port_text = cfg["Mysql"]["Port"];
+	const std::string port_text = cfg["Mysql"]["Port"]; //经典协议端口，缺省 3306
 	const int port = port_text.empty() ? 3306 : std::atoi(port_text.c_str());
 	options.port = port > 0 ? static_cast<unsigned>(port) : 3306;
 
@@ -68,7 +70,7 @@ MysqlConnection::~MysqlConnection()
 MysqlConnection::MysqlConnection(MysqlConnection&& other) noexcept
     : _pool(other._pool), _session(std::move(other._session))
 {
-	other._pool = nullptr;
+	other._pool = nullptr; //接管会话后清掉来源对象的池指针，确保连接只归还一次。
 }
 
 MysqlConnection& MysqlConnection::operator=(MysqlConnection&& other) noexcept
@@ -84,6 +86,7 @@ MysqlConnection& MysqlConnection::operator=(MysqlConnection&& other) noexcept
 
 void MysqlConnection::Reset()
 {
+	//先清空自己保留的池指针，再将拥有的连接移交给池。
 	if (_session && _pool)
 		_pool->Return(std::move(_session));
 	_session.reset();
@@ -129,11 +132,12 @@ MysqlPool::MysqlPool(MysqlPoolOptions options) : _options(std::move(options))
 
 MysqlPool::~MysqlPool()
 {
-	Close();
+	Close(); //停巡检、释放空闲连接，并结束池的生命周期。
 }
 
 std::unique_ptr<MysqlPool::Slot> MysqlPool::CreateSlot()
 {
+	//建成后才把数据库会话包装成可被借出的空闲项。
 	auto session = std::make_unique<MysqlSession>(_options);
 	if (!session->Connect())
 		return nullptr;
@@ -157,7 +161,7 @@ MysqlConnection MysqlPool::Acquire()
 	if (!ready) {
 		//唤醒巡检线程尽快补池；数据库恢复后不必再等完整的 60 秒周期
 		_check_requested = true;
-		lock.unlock();
+		lock.unlock(); //先释放共享状态的锁，再做后续操作。
 		_check_cond.notify_one();
 		Log::Error() << "[mysql] pool wait timeout, no connection available";
 		return MysqlConnection();
@@ -165,7 +169,7 @@ MysqlConnection MysqlPool::Acquire()
 
 	auto slot = std::move(_pool.front());
 	_pool.pop();
-	lock.unlock();
+	lock.unlock(); //先释放共享状态的锁，再做后续操作。
 	return MysqlConnection(this, std::move(slot->session));
 }
 
@@ -181,7 +185,7 @@ void MysqlPool::Return(std::unique_ptr<MysqlSession> session)
 		//不可复用的连接不回队列：先按"空闲+借出"的总数销账，再请求巡检线程补建
 		--_connection_count;
 		_check_requested = true;
-		lock.unlock();
+		lock.unlock(); //先释放共享状态的锁，再做后续操作。
 		_check_cond.notify_one();
 		return;
 	}
@@ -189,7 +193,7 @@ void MysqlPool::Return(std::unique_ptr<MysqlSession> session)
 	slot->session = std::move(session);
 	slot->last_oper_time = NowSeconds();
 	_pool.push(std::move(slot));
-	lock.unlock();
+	lock.unlock(); //先释放共享状态的锁，再做后续操作。
 	_cond.notify_one();
 }
 
@@ -250,6 +254,7 @@ void MysqlPool::CheckLoop()
 	}
 }
 
+//在锁内取出空闲连接，在锁外探活，业务借还不等 Ping 返回。
 void MysqlPool::CheckConnections()
 {
 	//先按空闲连接逐条做轻量探测，空闲超过 5 秒才 ping，避免无谓往返
@@ -291,8 +296,7 @@ void MysqlPool::CheckConnections()
 		RefillOne();
 	}
 
-	//补齐容量缺口（初始建连失败或坏连接丢弃后留下的空位）
-	int missing = 0;
+	int missing = 0; //补齐容量缺口（初始建连失败或坏连接丢弃后留下的空位）
 	{
 		std::lock_guard<std::mutex> lock(_mutex);
 		missing = _options.pool_size - _connection_count;

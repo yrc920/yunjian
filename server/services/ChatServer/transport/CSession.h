@@ -49,6 +49,7 @@ public:
 	//返回持有会话锁的RAII对象，调用方保留该对象期间，登录登记与断连清理不能同时进行
 	std::unique_lock<std::mutex> LockLifecycle()
 	{
+		//在锁内核对连接状态，避免登录和断开互相覆盖。
 		return std::unique_lock<std::mutex>(_lifecycle_mutex);
 	}
 	std::shared_ptr<CSession> SharedSelf(); //返回一个指向当前对象的shared_ptr
@@ -66,8 +67,7 @@ public:
 	    int msg_type, const std::string& content, long long created_at);
 	bool IsHeartbeatExpired(std::time_t& now); //判断心跳是否过期
 	void UpdateHeartbeat(); //更新心跳
-	//每连接消息令牌桶：防止单个客户端刷屏把逻辑队列打满
-	bool AllowMessage();
+	bool AllowMessage(); //每连接消息令牌桶：防止单个客户端刷屏把逻辑队列打满
 	void DealExceptionSession(); //处理异常连接
 
 private:
@@ -95,9 +95,10 @@ private:
 	std::atomic<bool> _cleanup_started{false}; //断连清理只执行一次
 	//消息令牌桶状态：只在逻辑处理线程访问，用互斥锁把边界固定下来，
 	//将来业务线程按会话分片时也不需要再改这里
-	std::mutex _bucket_mutex;
+	std::mutex _bucket_mutex; //保护一次限流判断所需的时间点和令牌余额。
+	//上一次补充发送配额的单调时钟时间。
 	std::chrono::steady_clock::time_point _bucket_time{std::chrono::steady_clock::now()};
-	double _bucket_tokens{50.0};
+	double _bucket_tokens{50.0}; //这一连接尚可使用的发送配额。
 };
 
 class LogicNode
@@ -105,6 +106,7 @@ class LogicNode
 	friend class LogicSystem;
 
 public:
+	//完整收包后，用同一个任务持有包体和连接。
 	LogicNode(std::shared_ptr<CSession>, std::shared_ptr<RecvNode>);
 
 private:

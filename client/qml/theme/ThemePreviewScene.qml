@@ -1,9 +1,12 @@
 import QtQuick
 
+// 用轻量的聊天布局展示一套主题，颜色取自传入色板。
+
 // 外观预览的场景：固定 176×96，按书脊 13 / 索引 48 / 信纸 115 切分。
 // 只读传入的色板，不读 Theme 的当前模式：浅色卡在深色界面里也必须是浅色。
 Item {
     id: root
+    // 这里由外观卡传入要展示的色板，不跟随全局当前选项。
     property var palette: Theme.lightPalette
 
     width: 176

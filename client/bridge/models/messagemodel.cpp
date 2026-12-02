@@ -16,9 +16,12 @@
 #include <QVariant>
 #include <vector>
 
+//把窗口中的消息转成气泡需要的角色。前后两份行标识相同时，可以只更新发生变化的行。
+
 MessageModel::MessageModel(QObject *parent) : QAbstractListModel(parent)
 {
     auto *mgr = UserMgr::GetInstance().get();
+    //在收到通知后通知对应会话的窗口与预览刷新。
     connect(mgr, &UserMgr::ConversationChanged, this, &MessageModel::onConversationChanged);
     connect(mgr, &UserMgr::MessagesPrepended, this, &MessageModel::onMessagesPrepended);
     //头像/资料变化只刷新当前会话里相关的行，不重建列表
@@ -66,8 +69,8 @@ void MessageModel::setConversation(qint64 thread_id, int kind, int peer_uid)
     if (data)
         syncCache(data->_chat_msgs);
     else {
-        _cachedCount = 0;
-        _cachedIds.clear();
+        _cachedCount = 0; //重置已通知给界面的行数。
+        _cachedIds.clear(); //清空已展示的消息标识。
     }
     endResetModel();
     emit countChanged();
@@ -80,8 +83,8 @@ void MessageModel::reload()
     if (data)
         syncCache(data->_chat_msgs);
     else {
-        _cachedCount = 0;
-        _cachedIds.clear();
+        _cachedCount = 0; //重置已通知给界面的行数。
+        _cachedIds.clear(); //清空已展示的消息标识。
     }
     endResetModel();
     emit countChanged();
@@ -104,7 +107,7 @@ int MessageModel::rowForMessage(qint64 message_id) const
 
 std::shared_ptr<ChatThreadData> MessageModel::threadData() const
 {
-    auto *mgr = UserMgr::GetInstance().get();
+    auto *mgr = UserMgr::GetInstance().get(); //根据当前窗口所属会话取得消息容器。
     if (_kind == static_cast<int>(ThreadType::Group))
         return mgr->ThreadData(_threadId);
     if (auto info = mgr->GetFriendById(_peerUid))
@@ -116,7 +119,7 @@ std::shared_ptr<ChatThreadData> MessageModel::threadData() const
 void MessageModel::syncCache(const std::vector<std::shared_ptr<TextChatData>> &msgs)
 {
     _cachedCount = static_cast<int>(msgs.size());
-    _cachedIds.resize(_cachedCount);
+    _cachedIds.resize(_cachedCount); //调整缓冲或结果的大小。
     _lastOwnRow = -1;
     const int self = UserMgr::GetInstance()->GetUid();
     for (int i = 0; i < _cachedCount; ++i) {
@@ -273,6 +276,7 @@ QVariant MessageModel::data(const QModelIndex &index, int role) const
 //暴露给 QML 的角色名
 QHash<int, QByteArray> MessageModel::roleNames() const
 {
+    //这里定义 QML 委托可以读取的字段名称。
     return {
         {TextRole, "text"},
         {SelfRole, "isSelf"},
@@ -330,8 +334,8 @@ void MessageModel::onConversationChanged(qint64 thread_id, int peer_uid)
     if (!thread) {
         if (_cachedCount > 0) {
             beginResetModel();
-            _cachedCount = 0;
-            _cachedIds.clear();
+            _cachedCount = 0; //重置已通知给界面的行数。
+            _cachedIds.clear(); //清空已展示的消息标识。
             endResetModel();
             emit countChanged();
         }
@@ -384,8 +388,7 @@ void MessageModel::onConversationChanged(qint64 thread_id, int peer_uid)
         }
     }
 
-    //数量减少，或待确认消息拿到 message_id 后改变了位置
-    beginResetModel();
+    beginResetModel(); //数量减少，或待确认消息拿到 message_id 后改变了位置
     syncCache(msgs);
     endResetModel();
     emit countChanged();

@@ -1,8 +1,11 @@
 import QtQuick
 import YunJian
 
+// 搜索输入和结果各有一个挂载位置。索引栏收起时仍用原来的输入和结果实例。
+
 PopoverFrame {
     id: root
+    // 外层把原搜索框挂到这里，浮层不创建第二份输入状态。
     property alias inputSlot: searchSlot
     property alias resultsSlot: results
 

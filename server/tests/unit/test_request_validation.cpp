@@ -15,6 +15,8 @@
 #include <stdexcept>
 #include <string>
 
+//从协议入口验证身份字段、会话游标和请求参数，避免无效输入进入业务层。
+
 namespace {
 
 constexpr int kUid = 1004; //用例里的登录用户
@@ -52,6 +54,7 @@ static void rejectsDuplicateLogin()
 
 static void validatesLoginFields()
 {
+	//覆盖登录帧身份字段的合法组合，缺号或缺令牌时应失败。
 	CHECK_EQ(ValidateChatRequest(ID_CHAT_LOGIN, Parse(R"({"uid":1004,"token":"utoken_1004"})"), 0),
 	    Success);
 	CHECK_EQ(ValidateChatRequest(ID_CHAT_LOGIN, Parse(R"({"uid":0,"token":"x"})"), 0), Error_Json);
@@ -70,6 +73,7 @@ static void validatesHeartbeatActor()
 
 static void rejectsPrivateSelfMessage()
 {
+	//准备to_self，下面的处理使用这个值。
 	const auto to_self = Parse(R"({"fromuid":1004,"touid":1004,)"
 	                           R"("text_array":[{"msgid":"m1","content":"hi"}]})");
 	CHECK_EQ(ValidateChatRequest(ID_TEXT_CHAT_MSG_REQ, to_self, kUid), UidInvalid);
@@ -179,7 +183,7 @@ static void validatesFriendTags()
 
 	//长度按字符数算：13 个汉字是 39 字节，但只算 13 个字符，仍超过 kMaxTagLen
 	std::string long_tag = "一二三四五六七八九十甲乙丙"; //13 个字
-	CHECK_EQ(long_tag.size(), static_cast<std::size_t>(3 * 13));
+	CHECK_EQ(long_tag.size(), static_cast<std::size_t>(3 * 13)); //检查本地记录保留的消息条数。
 	CHECK_EQ(ValidateChatRequest(ID_ADD_FRIEND_REQ,
 	             Parse(R"({"uid":1004,"touid":1001,"applyname":"","bakname":"","tags":[")" +
 	                   long_tag + R"("]})"),
@@ -272,6 +276,7 @@ static void rejectsUnknownRequest()
 
 int main()
 {
+	//注册并运行这个测试目标中的用例，由测试进程返回通过或失败。
 	return test::Run({
 	    {"rejectsNonObject", rejectsNonObject},
 	    {"requiresLogin", requiresLogin},

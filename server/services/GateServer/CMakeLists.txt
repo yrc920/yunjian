@@ -1,3 +1,5 @@
+# 网关目标连接 HTTP、账号存储和下游 RPC，密码哈希只在本服务引入。
+
 #  GateServer — HTTP 网关（boost::beast）
 #  对外暴露 HTTP 接口，转发 gRPC 请求到后端服务
 #

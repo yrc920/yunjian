@@ -1,3 +1,5 @@
+# 公共库提供配置、存储连接、日志与传输，业务处理器保留在各服务目标里。
+
 add_library(yunjian_common STATIC
     cache/CacheKeys.h
     cache/RedisMgr.cpp

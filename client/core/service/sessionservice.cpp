@@ -32,6 +32,8 @@
 #include <utility>
 #include <vector>
 
+//这一层维护聊天登录、重连、心跳和补拉。页面收到就绪信号时，本机历史已经可以打开。
+
 namespace {
 constexpr int kSessionTimeoutMs = 12000; //连接 + 登录帧回包的整体上限
 constexpr int kMaxReconnectAttempts = 6; //约一分钟仍连不上就交给用户重新登录
@@ -41,7 +43,7 @@ constexpr int kReconnectMaxMs = 15000;
 
 SessionService::SessionService() : _ready(false)
 {
-    _timeout.setSingleShot(true);
+    _timeout.setSingleShot(true); //这个定时器只触发一次。
     _timeout.setInterval(kSessionTimeoutMs);
     connect(&_timeout, &QTimer::timeout, this, &SessionService::onSessionTimeout);
 
@@ -60,8 +62,8 @@ SessionService::SessionService() : _ready(false)
                 return;
             }
             _pending = _current;
-            _pending.Host = route.value("host").toString();
-            _pending.Port = route.value("port").toString();
+            _pending.Host = route.value("host").toString(); //取出本次处理用的服务地址。
+            _pending.Port = route.value("port").toString(); //取出本次处理用的服务端口。
             _pending.ResHost = route.value("res_host").toString();
             _pending.ResPort = route.value("res_port").toString();
             connectPendingRoute();
@@ -75,7 +77,7 @@ SessionService::SessionService() : _ready(false)
         if (!_ready)
             return;
         qCWarning(lcApp) << "[session] heartbeat timeout, reconnect";
-        _ready = false;
+        _ready = false; //重置会话就绪标志。
         _heartbeat.stop();
         UserMgr::GetInstance()->FailPendingMessages();
         FileService::GetInstance()->CloseResource();
@@ -90,14 +92,13 @@ SessionService::SessionService() : _ready(false)
     connect(&_heartbeat, &QTimer::timeout, this, [this] {
         if (!_ready)
             return;
-        //服务端按 fromuid 记录会话活跃时间，空包会被记成 uid 0
-        QJsonObject frame;
+        QJsonObject frame; //服务端按 fromuid 记录会话活跃时间，空包会被记成 uid 0
         frame["fromuid"] = _current.Uid;
         if (_sync_after > 0 || ++_sync_ticks >= 6) {
             frame["sync_after"] = _sync_after;
             _sync_ticks = 0;
         }
-        emit TcpMgr::GetInstance() -> sig_send_data(
+        emit TcpMgr::GetInstance()->sig_send_data(
             ReqId::ID_HEART_BEAT_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
         ChatService::GetInstance()->MarkSessionRead(UserMgr::GetInstance()->ActiveThread());
     });
@@ -140,7 +141,7 @@ SessionService::SessionService() : _ready(false)
         if (_thread_refresh_pending && (_sync_after == 0 || next == 0)) {
             _thread_refresh_pending = false;
             _threads_complete = false;
-            _seen_threads.clear();
+            _seen_threads.clear(); //清空本轮同步见到的会话。
             loadMoreThreads(0, 0);
         }
         _sync_after = next;
@@ -166,7 +167,7 @@ SessionService::SessionService() : _ready(false)
         } else {
             conv._peer_uid = msg->_from_uid == self ? msg->_to_uid : msg->_from_uid;
             if (msg->_thread_id > 0)
-                mgr->SetThreadId(conv._peer_uid, msg->_thread_id);
+                mgr->SetThreadId(conv._peer_uid, msg->_thread_id); //补上已确认的会话编号。
             else
                 conv._thread_id = mgr->ThreadId(conv._peer_uid);
         }
@@ -218,6 +219,7 @@ SessionService::SessionService() : _ready(false)
     connect(tcp, &TcpMgr::sig_chat_msg_failed, this, [](const QJsonObject &data) {
         ConversationRef conv;
         conv._thread_id = data.value("thread_id").toVariant().toLongLong();
+        //把收到的会话类型记入该对象。
         conv._kind = static_cast<ThreadType>(data.value("thread_type").toInt(1));
         conv._peer_uid = conv._kind == ThreadType::Private ? data.value("touid").toInt() : 0;
         for (const auto &value : data.value("text_array").toArray())
@@ -249,6 +251,7 @@ SessionService::SessionService() : _ready(false)
 
         ConversationRef conv;
         conv._thread_id = data.value("thread_id").toVariant().toLongLong();
+        //把收到的会话类型记入该对象。
         conv._kind = static_cast<ThreadType>(data.value("thread_type").toInt(1));
         conv._peer_uid = conv._kind == ThreadType::Private ? data.value("touid").toInt() : 0;
 
@@ -259,7 +262,7 @@ SessionService::SessionService() : _ready(false)
         }
 
         if (conv._kind == ThreadType::Private && conv._thread_id > 0)
-            mgr->SetThreadId(conv._peer_uid, conv._thread_id);
+            mgr->SetThreadId(conv._peer_uid, conv._thread_id); //补上已确认的会话编号。
         //消息已落库但资源还没上传；状态保持发送中，由资源上传进度推进到已发送
         const qint64 messageId = data.value("message_id").toVariant().toLongLong();
         mgr->UpdateChatMessage(conv, uniqueId, messageId, ChatMessageStatus::Sending);
@@ -344,7 +347,7 @@ SessionService::SessionService() : _ready(false)
         for (const auto &value : threads) {
             const qint64 id = value.toObject().value("thread_id").toVariant().toLongLong();
             if (id > 0)
-                _seen_threads.insert(id);
+                _seen_threads.insert(id); //登记到本轮同步见到的会话。
         }
         mgr->AppendChatThreads(threads);
         mgr->RefreshFriendList();
@@ -360,7 +363,7 @@ SessionService::SessionService() : _ready(false)
         } else
             finishThreadList();
     });
-    _history_timeout.setSingleShot(true);
+    _history_timeout.setSingleShot(true); //这个定时器只触发一次。
     connect(&_history_timeout, &QTimer::timeout, this, [this] {
         auto page = _history_active;
         _history_active = {};
@@ -402,6 +405,7 @@ SessionService::SessionService() : _ready(false)
             return;
         ConversationRef conv;
         conv._thread_id = threadId;
+        //把收到的会话类型记入该对象。
         conv._kind = static_cast<ThreadType>(data.value("thread_type").toInt(1));
         if (conv._kind == ThreadType::Group) {
             if (!mgr->GetGroup(threadId)) {
@@ -422,10 +426,11 @@ SessionService::SessionService() : _ready(false)
             //图片/视频的本地文件、缩略图与传输状态都在那一处补齐
             StoredMessage row;
             row.client_msg_id = item.value("msgid").toString();
+            //把收到的服务端消息号记入该对象。
             row.server_id = item.value("message_id").toVariant().toLongLong();
             row.thread_id = threadId;
-            row.sender_id = item.value("fromuid").toInt();
-            row.recv_id = item.value("touid").toInt();
+            row.sender_id = item.value("fromuid").toInt(); //把收到的发送者记入该对象。
+            row.recv_id = item.value("touid").toInt(); //把收到的接收者记入该对象。
             row.msg_type = item.value("msg_type").toInt(0);
             row.content = item.value("content").toString();
             row.mentions = item.value("mentions").toString();
@@ -433,9 +438,11 @@ SessionService::SessionService() : _ready(false)
             row.status = item.value("status").toInt(
                 row.sender_id == mgr->GetUid() ? static_cast<int>(ChatMessageStatus::Sent)
                                                : static_cast<int>(ChatMessageStatus::Unread));
-            row.is_read = item.value("read").toBool();
-            row.recalled = item.value("recalled").toBool();
+            row.is_read = item.value("read").toBool(); //把收到的已读状态记入该对象。
+            row.recalled = item.value("recalled").toBool(); //把收到的撤回标记记入该对象。
+            //把收到的资源是否就绪记入该对象。
             row.resource_ready = item.value("resource_ready").toBool(true);
+            //追加到这批消息。
             messages.push_back(ChatService::GetInstance()->MessageFromStored(row, mgr->GetUid()));
         }
         const qint64 cursor = items.isEmpty()
@@ -468,6 +475,7 @@ SessionService::SessionService() : _ready(false)
             UserMgr::GetInstance()->MarkPrivateChatPending(data.value("uid").toInt(), false);
             return;
         }
+        //补上已确认的会话编号。
         UserMgr::GetInstance()->SetThreadId(
             data.value("uid").toInt(), data.value("thread_id").toVariant().toLongLong());
     });
@@ -489,7 +497,7 @@ SessionService::SessionService() : _ready(false)
         mgr->SetApplyStatus(rsp->_uid, 1, 1);
         if (!mgr->CheckFriendById(rsp->_uid))
             mgr->AddFriend(rsp);
-        mgr->SetThreadId(rsp->_uid, rsp->_thread_id);
+        mgr->SetThreadId(rsp->_uid, rsp->_thread_id); //补上已确认的会话编号。
         ConversationRef conv;
         conv._thread_id = rsp->_thread_id;
         conv._peer_uid = rsp->_uid;
@@ -507,21 +515,20 @@ SessionService::SessionService() : _ready(false)
         tcp, &TcpMgr::sig_auth_rsp, this, [this, applyFriendAdded](std::shared_ptr<AuthRsp> rsp) {
             if (!rsp)
                 return;
-            //3008 别人通过我的申请：列表与红点更新，不强行切页
-            applyFriendAdded(rsp, true);
+            applyFriendAdded(rsp, true); //3008 别人通过我的申请：列表与红点更新，不强行切页
             emit friendApproved(rsp->_uid);
         });
     connect(tcp, &TcpMgr::sig_auth_friend_rsp, this,
         [this, applyFriendAdded](std::shared_ptr<AuthRsp> rsp) {
             if (!rsp)
                 return;
-            //3007 我自己同意别人：不计未读，界面直接进会话
-            applyFriendAdded(rsp, false);
+            applyFriendAdded(rsp, false); //3007 我自己同意别人：不计未读，界面直接进会话
             emit friendAdded(rsp->_uid);
         });
     connect(tcp, &TcpMgr::sig_con_success, this, &SessionService::onTcpConnected);
     connect(tcp, &TcpMgr::sig_login_failed, this, &SessionService::onChatLoginFailed);
     connect(tcp, &TcpMgr::sig_login_success, this, &SessionService::onChatLoggedIn);
+    //把套接字错误交给上层处理。
     connect(tcp, &TcpMgr::sig_con_failed, this, [this](const QString &message) {
         const QString text = QStringLiteral("无法连接聊天服务器：%1").arg(message);
         if (_reconnecting) {
@@ -537,16 +544,17 @@ SessionService::SessionService() : _ready(false)
             return;
         failAndReset(text);
     });
+    //把断开事件交给会话层。
     connect(tcp, &TcpMgr::sig_connection_closed, this, [this] {
         _history_timeout.stop();
         _history_active = {};
         _history_queue.clear();
         emit historySyncChanged();
         if (!_want_connection) {
-            //主动退出/被顶号：连接关闭是预期结果，不能触发重连
-            _connecting = false;
+            _connecting = false; //主动退出/被顶号：连接关闭是预期结果，不能触发重连
             return;
         }
+        //仍有任务在途，本次调用无需重复提交。
         if (_connecting) {
             //登录帧还没回来就断了：首次登录交给登录页，重连则进入下一次退避
             _connecting = false;
@@ -558,28 +566,28 @@ SessionService::SessionService() : _ready(false)
         }
         if (!_ready)
             return;
-        _ready = false;
+        _ready = false; //重置会话就绪标志。
         _heartbeat.stop();
         _heartbeat_watchdog.stop();
         UserMgr::GetInstance()->FailPendingMessages();
         FileService::GetInstance()->CloseResource(); //聊天断开后资源连接也不保留
-        //一次新的断线从第 1 次重试重新计数
-        _reconnect_attempt = 0;
+        _reconnect_attempt = 0; //一次新的断线从第 1 次重试重新计数
         scheduleReconnect(QStringLiteral("与服务器的连接已断开"));
     });
     connect(tcp, &TcpMgr::sig_notify_offline, this, [this] {
         //被顶号/登录过期：旧 token 再登录会把新会话顶回去，绝不能自动重连
         _want_connection = false;
-        _reconnecting = false;
+        _reconnecting = false; //重置是否处于重连流程。
         _reconnect_attempt = 0;
         _reconnect_timer.stop();
         _timeout.stop();
+        //仍有任务在途，本次调用无需重复提交。
         if (_connecting) {
             _connecting = false;
             failAndReset(QStringLiteral("登录期间会话被其他终端替换，请重试"));
             return;
         }
-        _ready = false;
+        _ready = false; //重置会话就绪标志。
         _heartbeat.stop();
         _heartbeat_watchdog.stop();
         FileService::GetInstance()->CloseResource(); //被顶下线后token已失效，资源服务也不能用
@@ -589,6 +597,7 @@ SessionService::SessionService() : _ready(false)
     _logout_timer.setSingleShot(true);
     _logout_timer.setInterval(1000);
     connect(&_logout_timer, &QTimer::timeout, this, &SessionService::finishLogout);
+    //在收到通知后通知会话层主动登出已得到回包。
     connect(tcp, &TcpMgr::sig_logout_rsp, this, &SessionService::finishLogout);
 }
 
@@ -601,19 +610,19 @@ void SessionService::connectToChat(const ServerInfo &info)
 {
     //不复用closeSession：它会把旧连接的关闭信号当成新登录过程中的断线
     _want_connection = true;
-    _reconnecting = false;
+    _reconnecting = false; //重置是否处于重连流程。
     _reconnect_attempt = 0;
     _reconnect_timer.stop();
     _timeout.stop();
     _heartbeat.stop();
     _heartbeat_watchdog.stop();
-    _ready = false;
-    _current = {};
+    _ready = false; //重置会话就绪标志。
+    _current = {}; //重置本轮已经认证的路由。
     _history_timeout.stop();
     _history_active = {};
     _history_queue.clear();
     emit historySyncChanged();
-    _seen_threads.clear();
+    _seen_threads.clear(); //清空本轮同步见到的会话。
     _threads_complete = false;
     UserMgr::GetInstance()->ClearSession(); //内部会关闭上一个账号的本地库
 
@@ -638,11 +647,12 @@ void SessionService::connectToChat(const ServerInfo &info)
 //只有用户明确退出才走这里；被踢、断网、登录超时都不吊销令牌
 void SessionService::logout()
 {
-    _want_connection = false;
-    _reconnecting = false;
+    _want_connection = false; //重置是否需要保持聊天连接。
+    _reconnecting = false; //重置是否处于重连流程。
     _reconnect_attempt = 0;
     _reconnect_timer.stop();
     _heartbeat_watchdog.stop();
+    //仍有任务在途，本次调用无需重复提交。
     if (_logging_out)
         return;
     if (!_ready) {
@@ -652,12 +662,13 @@ void SessionService::logout()
 
     _logging_out = true;
     const QByteArray payload = QJsonDocument(QJsonObject{}).toJson(QJsonDocument::Compact);
-    emit TcpMgr::GetInstance() -> sig_send_data(ReqId::ID_LOGOUT_REQ, payload);
+    emit TcpMgr::GetInstance()->sig_send_data(ReqId::ID_LOGOUT_REQ, payload);
     _logout_timer.start();
 }
 
 void SessionService::finishLogout()
 {
+    //只有正在等登出回包时才执行退出；超时与正常回包都经过这里。
     if (!_logging_out)
         return;
     _logging_out = false;
@@ -672,8 +683,8 @@ void SessionService::closeSession()
     _history_active = {};
     _history_queue.clear();
     emit historySyncChanged();
-    _want_connection = false;
-    _reconnecting = false;
+    _want_connection = false; //重置是否需要保持聊天连接。
+    _reconnecting = false; //重置是否处于重连流程。
     _reconnect_attempt = 0;
     _reconnect_timer.stop();
     _logout_timer.stop();
@@ -681,12 +692,12 @@ void SessionService::closeSession()
     _timeout.stop();
     _heartbeat.stop();
     _heartbeat_watchdog.stop();
-    _ready = false;
+    _ready = false; //重置会话就绪标志。
     _connecting = false;
-    _current = {};
-    _pending = {};
+    _current = {}; //重置本轮已经认证的路由。
+    _pending = {}; //重置在途状态。
     Log::SetUser(0);
-    TcpMgr::GetInstance()->CloseConnectionAsync();
+    TcpMgr::GetInstance()->CloseConnectionAsync(); //让连接在自己的线程上关闭。
     FileService::GetInstance()->CloseResource();
 }
 
@@ -700,14 +711,13 @@ void SessionService::onTcpConnected(bool ok)
         return;
     }
 
-    //长连接已建立，发送聊天服务器登录帧
-    QJsonObject frame;
+    QJsonObject frame; //长连接已建立，发送聊天服务器登录帧
     frame["uid"] = _pending.Uid;
     frame["token"] = _pending.Token;
 
     const QByteArray payload = QJsonDocument(frame).toJson(QJsonDocument::Compact);
 
-    emit TcpMgr::GetInstance() -> sig_send_data(ReqId::ID_CHAT_LOGIN, payload);
+    emit TcpMgr::GetInstance()->sig_send_data(ReqId::ID_CHAT_LOGIN, payload);
 }
 
 //聊天服务器拒绝登录（token 过期 / 重复登录等）
@@ -759,8 +769,7 @@ void SessionService::onChatLoggedIn(const QJsonObject &data)
     }
     const bool was_reconnecting = _reconnecting;
     auto *mgr = UserMgr::GetInstance().get();
-    //之后每行日志都带 uid，支持同学不必再按登录时间对账
-    Log::SetUser(_pending.Uid);
+    Log::SetUser(_pending.Uid); //之后每行日志都带 uid，支持同学不必再按登录时间对账
     _history_timeout.stop();
     _history_active = {};
     _history_queue.clear();
@@ -787,7 +796,7 @@ void SessionService::onChatLoggedIn(const QJsonObject &data)
         const auto item = value.toObject();
         const qint64 threadId = item.value("thread_id").toVariant().toLongLong();
         if (threadId > 0)
-            _seen_threads.insert(threadId);
+            _seen_threads.insert(threadId); //登记到本轮同步见到的会话。
         syncThreadSnapshot(item);
     }
     if (data.value("thread_more").toBool() && !threads.isEmpty()) {
@@ -798,13 +807,13 @@ void SessionService::onChatLoggedIn(const QJsonObject &data)
         finishThreadList();
     _connecting = false;
     _timeout.stop();
-    _ready = true;
+    _ready = true; //更新会话就绪标志，后续入口会据此判断能否继续。
     _current = _pending;
     _sync_ticks = QRandomGenerator::global()->bounded(6);
-    _sync_after = 0;
+    _sync_after = 0; //重置同步起点。
     _thread_refresh_pending = !data.value("threads_ok").toBool(data.contains("thread_list"));
     _reconnect_attempt = 0;
-    _reconnecting = false;
+    _reconnecting = false; //重置是否处于重连流程。
     _reconnect_timer.stop();
     _heartbeat.start();
     _heartbeat_watchdog.start();
@@ -813,7 +822,7 @@ void SessionService::onChatLoggedIn(const QJsonObject &data)
         emit reconnected();
     ChatService::GetInstance()->MarkSessionRead(mgr->ActiveThread());
     sendNextHistoryPage();
-    emit sessionReady();
+    emit sessionReady(); //认证和本机恢复已就绪，页面可以进入聊天。
 }
 
 void SessionService::syncThreadSnapshot(const QJsonObject &item)
@@ -875,7 +884,7 @@ void SessionService::sendNextHistoryPage()
         {"thread_id", _history_active.thread}, {"message_id", _history_active.cursor},
         {"changes", _history_active.changes}, {"request_id", ++_history_request}};
     _history_timeout.start(12000);
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_LOAD_CHAT_MSG_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }
 
@@ -884,14 +893,16 @@ void SessionService::loadMoreThreads(qint64 lastThreadId, qint64 lastTime)
 {
     QJsonObject request{{"fromuid", UserMgr::GetInstance()->GetUid()}, {"thread_id", lastThreadId},
         {"last_time", lastTime}};
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_LOAD_CHAT_THREAD_REQ, QJsonDocument(request).toJson(QJsonDocument::Compact));
 }
 
 //会话列表到齐：本地有、这次没下发的群说明已经被移出或解散。
 //只标状态不删历史，用户还能翻记录，清不清由他自己决定
+//只在列表最后一页确认之后做差集，分页中的遗漏不能判成退群。
 void SessionService::finishThreadList()
 {
+    //完整的会话列表到齐后才核对哪些群已离开。
     if (_threads_complete)
         return;
     _threads_complete = true;
@@ -901,6 +912,7 @@ void SessionService::finishThreadList()
 //连接 + 登录帧的整体超时：首次登录交给登录页，重连时进入下一次退避
 void SessionService::onSessionTimeout()
 {
+    //初次接入超时交给登录页；自动重连超时则继续走退避流程。
     if (_reconnecting) {
         _connecting = false;
         scheduleReconnect(QStringLiteral("连接聊天服务超时"));
@@ -914,26 +926,26 @@ void SessionService::onSessionTimeout()
 void SessionService::scheduleReconnect(const QString &reason, bool permanent)
 {
     if (permanent) {
-        _reconnecting = false;
+        _reconnecting = false; //重置是否处于重连流程。
         _reconnect_attempt = 0;
         _reconnect_timer.stop();
         _timeout.stop();
         _connecting = false;
-        _want_connection = false;
+        _want_connection = false; //重置是否需要保持聊天连接。
         _heartbeat_watchdog.stop();
-        TcpMgr::GetInstance()->CloseConnectionAsync();
+        TcpMgr::GetInstance()->CloseConnectionAsync(); //让连接在自己的线程上关闭。
         FileService::GetInstance()->CloseResource();
         emit reconnectFailed(reason);
         return;
     }
     if (!_want_connection || _current.Uid <= 0 || _current.Token.isEmpty()) {
-        _reconnecting = false;
+        _reconnecting = false; //重置是否处于重连流程。
         _reconnect_attempt = 0;
         _reconnect_timer.stop();
         _timeout.stop();
         _connecting = false;
         _heartbeat_watchdog.stop();
-        TcpMgr::GetInstance()->CloseConnectionAsync();
+        TcpMgr::GetInstance()->CloseConnectionAsync(); //让连接在自己的线程上关闭。
         FileService::GetInstance()->CloseResource();
         emit reconnectFailed(reason.isEmpty() ? QStringLiteral("登录状态已失效") : reason);
         return;
@@ -942,22 +954,22 @@ void SessionService::scheduleReconnect(const QString &reason, bool permanent)
     if (_reconnect_timer.isActive())
         return;
     if (_reconnect_attempt >= kMaxReconnectAttempts) {
-        _reconnecting = false;
-        _want_connection = false;
+        _reconnecting = false; //重置是否处于重连流程。
+        _want_connection = false; //重置是否需要保持聊天连接。
         _connecting = false;
         _timeout.stop();
         _heartbeat.stop();
         _heartbeat_watchdog.stop();
-        TcpMgr::GetInstance()->CloseConnectionAsync();
+        TcpMgr::GetInstance()->CloseConnectionAsync(); //让连接在自己的线程上关闭。
         FileService::GetInstance()->CloseResource();
         emit reconnectFailed(QStringLiteral("自动重连失败，请检查网络后重新登录"));
         return;
     }
 
     _reconnect_attempt++;
-    _reconnecting = true;
+    _reconnecting = true; //更新是否处于重连流程，后续入口会据此判断能否继续。
     _connecting = false;
-    _ready = false;
+    _ready = false; //重置会话就绪标志。
     _timeout.stop();
     _heartbeat.stop();
     _heartbeat_watchdog.stop();
@@ -970,6 +982,7 @@ void SessionService::scheduleReconnect(const QString &reason, bool permanent)
 //真正发起一次重连：复用当前 token，不清 UserMgr/本地库
 void SessionService::startReconnectAttempt()
 {
+    //检查当前还要不要连，再携带已有账号凭据向网关取新路由。
     if (!_reconnecting || !_want_connection)
         return;
     if (_current.Uid <= 0 || _current.Token.isEmpty()) {
@@ -980,6 +993,7 @@ void SessionService::startReconnectAttempt()
     AuthService::GetInstance()->resumeChat(_current);
 }
 
+//文件和聊天连接可以一同发起。进入聊天页仍由聊天通道的认证结果决定。
 void SessionService::connectPendingRoute()
 {
     _connecting = true;
@@ -991,7 +1005,7 @@ void SessionService::connectPendingRoute()
 //统一失败出口：停表、复位状态，把原因与错误码一起抛给界面
 void SessionService::failAndReset(const QString &msg, int code)
 {
-    closeSession();
+    closeSession(); //先清理这条未成功建立的连接，再把失败原因交给应用外壳。
     emit connectFailed(msg, code);
 }
 
@@ -999,6 +1013,6 @@ void SessionService::loadFriendPage(int after)
 {
     _friend_cursor = after;
     const QJsonObject frame{{"after_uid", after}};
-    emit TcpMgr::GetInstance() -> sig_send_data(
+    emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_LIST_FRIENDS_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
 }

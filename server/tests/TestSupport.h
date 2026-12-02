@@ -7,6 +7,8 @@
 #include <sstream>
 #include <stdexcept>
 
+//断言保留原表达式和源文件位置，便于从 CTest 日志定位失败。
+
 namespace test {
 
 inline void Check(bool passed, const char* expression, const char* file, int line)

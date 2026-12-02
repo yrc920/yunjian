@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <string>
 
+//读包时头和正文分开保存。发送节点则持有已经拼好头和包体的完整帧。
+
 using boost::asio::ip::tcp;
 class LogicSystem;
 
@@ -37,11 +39,7 @@ private:
 //发送消息节点类
 class SendNode : public MsgNode
 {
-	friend class LogicSystem;
-
 public:
+	//构造时把消息号写入包头。发送队列只需要保存完整的帧缓冲。
 	SendNode(const char* msg, std::size_t max_len, std::uint16_t msg_id);
-
-private:
-	std::uint16_t _msg_id;
 };

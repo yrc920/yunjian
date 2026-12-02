@@ -1,6 +1,8 @@
 import QtQuick
 import QtQuick.Effects
 
+// 没有可用的图片就显示名字首字，列表和资料都使用同一套回退方式。
+
 // 有头像时显示图片；没有头像时用名字回退：
 // 单聊取首字，群聊取前两字并按名字/thread 派生一个稳定的底色，
 // 这样折叠成头像条、或好几个群名字都以"群"开头时仍然分得开。
@@ -18,6 +20,7 @@ Rectangle {
 
     // 名字/种子派生色相：只动色相，饱和度与明度固定；深色抬到 .42，避免群头像变成脏色块
     function hueOf(text) {
+        // 同样的名称使用同一组颜色，避免列表重建时随机换色。
         let hash = 0
         for (let i = 0; i < text.length; ++i)
             hash = (hash * 31 + text.charCodeAt(i)) % 360
