@@ -2,6 +2,9 @@
 
 #include <boost/property_tree/ini_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
+#include <map>
+#include <string>
+#include <utility>
 
 ConfigMgr& ConfigMgr::Inst()
 {

@@ -1,13 +1,21 @@
 #include "storage/FileSystem.h"
-#include "protocol/const.h"
+
 #include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+
+namespace {
+constexpr int kFileWorkerCount = 4; //按文件名分派的落盘线程数
+constexpr int kDownloadWorkerCount = 2; //按文件名分派的下载线程数
+}
 
 FileSystem::FileSystem()
 {
 	//上传与下载分开建池：下载只读，和落盘互不阻塞
-	for (int i = 0; i < FILE_WORKER_COUNT; ++i)
+	for (int i = 0; i < kFileWorkerCount; ++i)
 		_file_workers.push_back(std::make_shared<FileWorker>()); //落盘线程
-	for (int i = 0; i < DOWNLOAD_WORKER_COUNT; ++i)
+	for (int i = 0; i < kDownloadWorkerCount; ++i)
 		_download_workers.push_back(std::make_shared<DownloadWorker>()); //只读下载线程
 }
 

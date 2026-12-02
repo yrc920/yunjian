@@ -1,27 +1,34 @@
 #include "chatbridge.h"
-#include "authservice.h"
-#include "chatservice.h"
-#include "fileservice.h"
-#include "friendservice.h"
-#include "groupservice.h"
-#include "profileservice.h"
-#include "sessionservice.h"
-#include "shellbridge.h"
-#include "tcpmgr.h"
-#include "usermgr.h"
+
+#include "bridge/app/shellbridge.h"
+#include "core/service/authservice.h"
+#include "core/service/fileservice.h"
+#include "core/service/friendservice.h"
+#include "core/service/groupservice.h"
+#include "core/service/profileservice.h"
+#include "core/service/sessionservice.h"
+#include "core/state/usermgr.h"
+#include "network/tcpmgr.h"
+#include "protocol/Protocol.h"
+
 #include <QJsonObject>
+#include <QObject>
+#include <QString>
+#include <QStringList>
 #include <QTimer>
+#include <QUrl>
+#include <QVariant>
 
 ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
 {
     _messageSearchPool.setMaxThreadCount(1);
-    connect(SessionService::GetInstance().get(), &SessionService::historySyncChanged,
-            this, &ChatBridge::historySyncingChanged);
-    connect(AuthService::GetInstance().get(), &AuthService::accountClosureFinished,
-            this, [this](int, int error, const QVariantList &groups) {
-        if (error != 0)
-            emit accountClosureFailed(error, groups);
-    });
+    connect(SessionService::GetInstance().get(), &SessionService::historySyncChanged, this,
+        &ChatBridge::historySyncingChanged);
+    connect(AuthService::GetInstance().get(), &AuthService::accountClosureFinished, this,
+        [this](int, int error, const QVariantList &groups) {
+            if (error != 0)
+                emit accountClosureFailed(error, groups);
+        });
     _conversations = new ConversationModel(this);
     _filteredConversations = new ConversationFilterModel(this);
     _filteredConversations->setSource(_conversations);
@@ -29,54 +36,58 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
     _groups = new GroupListModel(this);
     _applies = new ApplyListModel(this);
     _messages = new MessageModel(this);
-    connect(UserMgr::GetInstance().get(), &UserMgr::UserIconChanged,
-            this, &ChatBridge::myProfileChanged);
-    connect(UserMgr::GetInstance().get(), &UserMgr::GroupIconChanged,
-            this, &ChatBridge::groupChanged);
-    connect(UserMgr::GetInstance().get(), &UserMgr::FriendIconChanged, this,
-            [this](int uid) { if (!isGroup() && uid == _currentUid) emit currentChanged(); });
-    connect(UserMgr::GetInstance().get(), &UserMgr::GroupIconChanged, this,
-            [this](qint64 id) { if (isGroup() && id == _currentThreadId) emit currentChanged(); });
+    connect(UserMgr::GetInstance().get(), &UserMgr::UserIconChanged, this,
+        &ChatBridge::myProfileChanged);
+    connect(
+        UserMgr::GetInstance().get(), &UserMgr::GroupIconChanged, this, &ChatBridge::groupChanged);
+    connect(UserMgr::GetInstance().get(), &UserMgr::FriendIconChanged, this, [this](int uid) {
+        if (!isGroup() && uid == _currentUid)
+            emit currentChanged();
+    });
+    connect(UserMgr::GetInstance().get(), &UserMgr::GroupIconChanged, this, [this](qint64 id) {
+        if (isGroup() && id == _currentThreadId)
+            emit currentChanged();
+    });
     //群头像上传完成后再写回群资料：先本地生效，推送负责同步其他成员
     connect(FileService::GetInstance().get(), &FileService::chatResourceFinished, this,
-            [this](const QString &name, const QString &) {
-                if (name.isEmpty() || name != _pendingGroupIcon)
-                    return;
-                const qint64 thread = _pendingGroupThread;
-                const QString path = _pendingGroupIconPath;
-                _pendingGroupIcon.clear();
-                _pendingGroupIconPath.clear();
-                _pendingGroupThread = 0;
-                UserMgr::GetInstance()->SetGroupIcon(thread,
-                    QUrl::fromLocalFile(path).toString());
-                GroupService::GetInstance()->UpdateGroup(thread, QStringLiteral("icon"), name);
-            });
+        [this](const QString &name, const QString &) {
+            if (name.isEmpty() || name != _pendingGroupIcon)
+                return;
+            const qint64 thread = _pendingGroupThread;
+            const QString path = _pendingGroupIconPath;
+            _pendingGroupIcon.clear();
+            _pendingGroupIconPath.clear();
+            _pendingGroupThread = 0;
+            UserMgr::GetInstance()->SetGroupIcon(thread, QUrl::fromLocalFile(path).toString());
+            GroupService::GetInstance()->UpdateGroup(thread, QStringLiteral("icon"), name);
+        });
     connect(FileService::GetInstance().get(), &FileService::chatResourceFailed, this,
-            [this](const QString &name, const QString &uniqueId, int error) {
-                qint64 thread = 0;
-                if (!uniqueId.isEmpty() && UserMgr::GetInstance()->FindMessageByUniqueId(uniqueId, &thread)
-                    && thread == _currentThreadId) {
-                    if (error == server_error::FileTooLarge)
-                        emit resourceNotice(tr("附件大小超过服务器限制"));
-                    else if (error == server_error::FileQuotaExceeded)
-                        emit resourceNotice(tr("服务器上的个人附件空间不足"));
-                }
-                if (name != _pendingGroupIcon)
-                    return;
-                _pendingGroupIcon.clear();
-                _pendingGroupIconPath.clear();
-                _pendingGroupThread = 0;
-                emit groupIconFailed(tr("群头像上传失败，请重试"));
-            });
+        [this](const QString &name, const QString &uniqueId, int error) {
+            qint64 thread = 0;
+            if (!uniqueId.isEmpty() &&
+                UserMgr::GetInstance()->FindMessageByUniqueId(uniqueId, &thread) &&
+                thread == _currentThreadId) {
+                if (error == ResourceError::FileTooLarge)
+                    emit resourceNotice(tr("附件大小超过服务器限制"));
+                else if (error == ResourceError::FileQuotaExceeded)
+                    emit resourceNotice(tr("服务器上的个人附件空间不足"));
+            }
+            if (name != _pendingGroupIcon)
+                return;
+            _pendingGroupIcon.clear();
+            _pendingGroupIconPath.clear();
+            _pendingGroupThread = 0;
+            emit groupIconFailed(tr("群头像上传失败，请重试"));
+        });
     //昵称/性别/签名改完后个人资料页与侧栏显示名一起刷新
-    connect(UserMgr::GetInstance().get(), &UserMgr::UserProfileChanged,
-            this, &ChatBridge::myProfileChanged);
+    connect(UserMgr::GetInstance().get(), &UserMgr::UserProfileChanged, this,
+        &ChatBridge::myProfileChanged);
     //备注与标签只影响自己这一侧：会话列表刷新对应行，打开中的资料页与聊天标题同步跟随
     connect(UserMgr::GetInstance().get(), &UserMgr::FriendRelationChanged, this,
-            [this](int uid) { refreshFriendSnapshot(uid); });
+        [this](int uid) { refreshFriendSnapshot(uid); });
     //好友改了昵称或签名：标题、副标题与资料页一起刷新
     connect(UserMgr::GetInstance().get(), &UserMgr::FriendProfileChanged, this,
-            [this](int uid) { refreshFriendSnapshot(uid); });
+        [this](int uid) { refreshFriendSnapshot(uid); });
     //标签并集变化后筛选条重算；当前选中的标签被删空时退回"全部"
     connect(UserMgr::GetInstance().get(), &UserMgr::FriendTagsChanged, this, [this] {
         if (!_tagFilter.isEmpty() && !tagOptions().contains(_tagFilter))
@@ -84,17 +95,17 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
         emit tagFilterChanged();
     });
     //未读总数变化：左侧栏徽标跟着刷新
-    connect(UserMgr::GetInstance().get(), &UserMgr::UnreadChanged,
-            this, &ChatBridge::unreadChanged);
+    connect(
+        UserMgr::GetInstance().get(), &UserMgr::UnreadChanged, this, &ChatBridge::unreadChanged);
     //群资料或成员变化：当前会话的标题、副标题与群资料页一起刷新
-    connect(UserMgr::GetInstance().get(), &UserMgr::GroupInfoChanged, this,
-            [this](qint64 threadId) {
-                if (isGroup() && threadId == _currentThreadId)
-                    refreshConversationSnapshot();
-            });
+    connect(
+        UserMgr::GetInstance().get(), &UserMgr::GroupInfoChanged, this, [this](qint64 threadId) {
+            if (isGroup() && threadId == _currentThreadId)
+                refreshConversation();
+        });
     connect(UserMgr::GetInstance().get(), &UserMgr::GroupListChanged, this, [this] {
         if (isGroup())
-            refreshConversationSnapshot();
+            refreshConversation();
     });
     //删好友回包：成功后从联系人列表移除，会话与历史保留；
     //删除后不能停在对方资料页上，会话页或空态二选一
@@ -118,7 +129,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
                 emit chatNoticeChanged();
                 return;
             }
-            if (data.value("error").toInt() != server_error::NotFriend)
+            if (data.value("error").toInt() != ErrorCodes::NotFriend)
                 return;
             //顶部横条已经常驻说明原因，这里不再弹一次性提示，避免同一句话出现两次
             _notFriendUid = data.value("touid").toInt();
@@ -130,104 +141,100 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
 
     auto *profileService = ProfileService::GetInstance().get();
     connect(profileService, &ProfileService::profileUpdated, this,
-            [this](bool ok, const QString &message) {
-                _profileSaving = false;
-                _profileMessage = message;
-                emit profileStateChanged();
-                emit profileSaved(ok);
-            });
+        [this](bool ok, const QString &message) {
+            _profileSaving = false;
+            _profileMessage = message;
+            emit profileStateChanged();
+            emit profileSaved(ok);
+        });
     //备注刷新由 UserMgr::FriendRelationChanged 统一处理，这里只结束等待状态
     connect(profileService, &ProfileService::remarkUpdated, this,
-            [this](bool ok, int uid, const QString &, const QStringList &, const QString &message) {
-                _remarkSaving = false;
-                _remarkMessage = message;
-                emit remarkStateChanged();
-                emit remarkSaved(ok, uid);
-            });
+        [this](bool ok, int uid, const QString &, const QStringList &, const QString &message) {
+            _remarkSaving = false;
+            _remarkMessage = message;
+            emit remarkStateChanged();
+            emit remarkSaved(ok, uid);
+        });
     //3014 的资料可能比本地缓存新，界面快照与标题按它重建一次
     connect(profileService, &ProfileService::profileLoaded, this,
-            [this](int uid) { refreshFriendSnapshot(uid); });
+        [this](int uid) { refreshFriendSnapshot(uid); });
     //头像同步只影响个人资料页的一小块状态，不复用聊天列表的刷新信号
-    connect(FileService::GetInstance().get(), &FileService::uploadStateChanged,
-            this, &ChatBridge::avatarSyncChanged);
+    connect(FileService::GetInstance().get(), &FileService::uploadStateChanged, this,
+        &ChatBridge::avatarSyncChanged);
 
     auto *friendService = FriendService::GetInstance().get();
     connect(friendService, &FriendService::userFound, this,
-            [this](int uid, const QString &name, const QString &nick,
-                   const QString &desc, const QString &icon, int, int relation) {
-                if (_searchState != SearchSearching)
-                    return;
-                // 用户在等待期间改了关键词：这次结果已经过期，回到空闲让界面重新搜
-                if (_searchText.trimmed() != _pendingQuery) {
-                    _searchState = SearchIdle;
-                    _searchResult.clear();
-                    emit searchResultChanged();
-                    emit searchStateChanged();
-                    return;
-                }
-
-                // 结果统一留在浮层里展示，自己、已是好友都不再自动跳转
-                _searchResult = {{QStringLiteral("uid"), uid},
-                                 {QStringLiteral("name"), name},
-                                 {QStringLiteral("nick"), nick},
-                                 {QStringLiteral("icon"), icon},
-                                 {QStringLiteral("desc"), desc}};
-                _searchMessage.clear();
-                //关系以服务端为准：自己的本地缓存可能还留着"好友"对象（会话要保留），
-                //但对方早已单方面删除，这时必须允许重新申请
-                if (uid == UserMgr::GetInstance()->GetUid()) {
-                    _searchState = SearchSelf;
-                    _searchMessage = tr("这是你自己的账号");
-                } else if (relation == 1) {
-                    _searchState = SearchAlreadyFriend;
-                } else if (relation == 2) {
-                    _searchState = SearchAlreadyApplied;
-                } else if (relation == 3) {
-                    _searchState = SearchStranger;
-                    _searchMessage = tr("对方已向你发送好友申请，可在「新的朋友」里处理");
-                } else if (relation == 4) {
-                    _searchState = SearchStranger;
-                    _searchMessage = tr("你们曾是好友，可以重新添加");
-                } else if (relation == 0) {
-                    _searchState = SearchStranger;
-                } else if (UserMgr::GetInstance()->CheckFriendById(uid)) {
-                    //服务端未返回关系（旧版本）时退回本地判断
-                    _searchState = SearchAlreadyFriend;
-                } else if (UserMgr::GetInstance()->AlreadySentApply(uid)) {
-                    _searchState = SearchAlreadyApplied;
-                } else {
-                    _searchState = SearchStranger;
-                }
-                emit searchResultChanged();
-                emit searchStateChanged();
-            });
-    connect(friendService, &FriendService::searchFailed, this,
-            [this](const QString &message) {
-                if (_searchState != SearchSearching)
-                    return;
-                if (_searchText.trimmed() != _pendingQuery) {
-                    _searchState = SearchIdle;
-                    _searchResult.clear();
-                    emit searchResultChanged();
-                    emit searchStateChanged();
-                    return;
-                }
+        [this](int uid, const QString &name, const QString &nick, const QString &desc,
+            const QString &icon, int, int relation) {
+            if (_searchState != SearchSearching)
+                return;
+            //用户在等待期间改了关键词：这次结果已经过期，回到空闲让界面重新搜
+            if (_searchText.trimmed() != _pendingQuery) {
+                _searchState = SearchIdle;
                 _searchResult.clear();
-                _searchState = SearchNotFound;
-                _searchMessage = message;
                 emit searchResultChanged();
                 emit searchStateChanged();
-            });
+                return;
+            }
 
-    // 好友列表变化时，聊天页的过滤结果要跟着更新；没有查询词就不用算
+            //结果统一留在浮层里展示，自己、已是好友都不再自动跳转
+            _searchResult = {{QStringLiteral("uid"), uid}, {QStringLiteral("name"), name},
+                {QStringLiteral("nick"), nick}, {QStringLiteral("icon"), icon},
+                {QStringLiteral("desc"), desc}};
+            _searchMessage.clear();
+            //关系以服务端为准：自己的本地缓存可能还留着"好友"对象（会话要保留），
+            //但对方早已单方面删除，这时必须允许重新申请
+            if (uid == UserMgr::GetInstance()->GetUid()) {
+                _searchState = SearchSelf;
+                _searchMessage = tr("这是你自己的账号");
+            } else if (relation == 1) {
+                _searchState = SearchAlreadyFriend;
+            } else if (relation == 2) {
+                _searchState = SearchAlreadyApplied;
+            } else if (relation == 3) {
+                _searchState = SearchStranger;
+                _searchMessage = tr("对方已向你发送好友申请，可在「新的朋友」里处理");
+            } else if (relation == 4) {
+                _searchState = SearchStranger;
+                _searchMessage = tr("你们曾是好友，可以重新添加");
+            } else if (relation == 0) {
+                _searchState = SearchStranger;
+            } else if (UserMgr::GetInstance()->CheckFriendById(uid)) {
+                //回包缺少关系字段时，使用本地好友与申请状态。
+                _searchState = SearchAlreadyFriend;
+            } else if (UserMgr::GetInstance()->AlreadySentApply(uid)) {
+                _searchState = SearchAlreadyApplied;
+            } else {
+                _searchState = SearchStranger;
+            }
+            emit searchResultChanged();
+            emit searchStateChanged();
+        });
+    connect(friendService, &FriendService::searchFailed, this, [this](const QString &message) {
+        if (_searchState != SearchSearching)
+            return;
+        if (_searchText.trimmed() != _pendingQuery) {
+            _searchState = SearchIdle;
+            _searchResult.clear();
+            emit searchResultChanged();
+            emit searchStateChanged();
+            return;
+        }
+        _searchResult.clear();
+        _searchState = SearchNotFound;
+        _searchMessage = message;
+        emit searchResultChanged();
+        emit searchStateChanged();
+    });
+
+    //好友列表变化时，聊天页的过滤结果要跟着更新；没有查询词就不用算
     auto *userMgr = UserMgr::GetInstance().get();
     connect(userMgr, &UserMgr::FriendListChanged, this, [this] {
         //关系恢复（重新通过验证）后顶部的关系提示要立刻收起来
         emit chatBlockedChanged();
         //新好友第一次建会话：4001 之后 4002 才带回 thread_id。这里接住它，
         //否则会一直停在 thread_id=0 上，新消息只能留下最新一条预览
-        if (!isGroup()
-            && _currentUid > 0 && _currentThreadId <= 0) {
+        if (!isGroup() && _currentUid > 0 && _currentThreadId <= 0) {
             auto info = UserMgr::GetInstance()->GetFriendById(_currentUid);
             if (info && info->_chat_thread && info->_chat_thread->_thread_id > 0) {
                 _currentThreadId = info->_chat_thread->_thread_id;
@@ -250,129 +257,125 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
         _saved_paths.clear();
     });
 
-    // 申请回执：成功后把这条记录补进「新的朋友」，失败留在浮层里提示
+    //申请回执：成功后把这条记录补进「新的朋友」，失败留在浮层里提示
     connect(friendService, &FriendService::applyFinished, this,
-            [this](bool ok, const QString &message) {
-                if (_applyUid <= 0)
-                    return;
-                // 用户在等待期间换了搜索对象：记录照加，但不再改别人浮层的状态
-                const bool sameTarget = _searchResult.value(QStringLiteral("uid")).toInt() == _applyUid;
-                if (!ok) {
-                    if (sameTarget)
-                        setApplyState(ApplyFailed, message);
-                    return;
-                }
-                auto *mgr = UserMgr::GetInstance().get();
-                mgr->AddSentApply(_applyUid, _applyName, _applyNick, _applyIcon, _applyVerify);
+        [this](bool ok, const QString &message) {
+            if (_applyUid <= 0)
+                return;
+            //用户在等待期间换了搜索对象：记录照加，但不再改别人浮层的状态
+            const bool sameTarget = _searchResult.value(QStringLiteral("uid")).toInt() == _applyUid;
+            if (!ok) {
                 if (sameTarget)
-                    setApplyState(ApplySent, tr("申请已发送，等待对方通过"));
-                //从聊天页补的验证：顶部横条改成"等待对方通过"，不用再点一次
-                if (_applyUid == _currentUid) {
-                    _reAddSentUid = _applyUid;
-                    emit chatBlockedChanged();
-                }
-            });
+                    setApplyState(ApplyFailed, message);
+                return;
+            }
+            auto *mgr = UserMgr::GetInstance().get();
+            mgr->AddSentApply(_applyUid, _applyName, _applyNick, _applyIcon, _applyVerify);
+            if (sameTarget)
+                setApplyState(ApplySent, tr("申请已发送，等待对方通过"));
+            //从聊天页补的验证：顶部横条改成"等待对方通过"，不用再点一次
+            if (_applyUid == _currentUid) {
+                _reAddSentUid = _applyUid;
+                emit chatBlockedChanged();
+            }
+        });
 
-    // 群服务：建群、群资料、群设置与成员操作的回包都在这里落到界面状态
+    //群服务：建群、群资料、群设置与成员操作的回包都在这里落到界面状态
     auto *groupService = GroupService::GetInstance().get();
     connect(groupService, &GroupService::createFinished, this,
-            [this](bool ok, qint64 threadId, const QString &message) {
-                _createGroupBusy = false;
-                _createGroupMessage = message;
-                emit createGroupChanged();
-                if (!ok)
-                    return;
-                _createGroupOpen = false;
-                _createGroupMessage.clear();
-                emit createGroupChanged();
-                openGroup(threadId);
-            });
+        [this](bool ok, qint64 threadId, const QString &message) {
+            _createGroupBusy = false;
+            _createGroupMessage = message;
+            emit createGroupChanged();
+            if (!ok)
+                return;
+            _createGroupOpen = false;
+            _createGroupMessage.clear();
+            emit createGroupChanged();
+            openGroup(threadId);
+        });
     connect(groupService, &GroupService::infoLoaded, this,
-            [this](bool ok, qint64 threadId, const QString &message) {
-                if (ok && _pendingOpenGroup == threadId) {
-                    _pendingOpenGroup = 0;
-                    openGroup(threadId);
-                }
-                if (threadId != _currentThreadId || _pane != GroupInfoPage)
-                    return;
-                if (ok)
-                    _groupMessage.clear();
-                setGroupState(false, ok ? QString() : message);
-                emit groupChanged();
-            });
+        [this](bool ok, qint64 threadId, const QString &message) {
+            if (ok && _pendingOpenGroup == threadId) {
+                _pendingOpenGroup = 0;
+                openGroup(threadId);
+            }
+            if (threadId != _currentThreadId || _pane != GroupInfoPage)
+                return;
+            if (ok)
+                _groupMessage.clear();
+            setGroupState(false, ok ? QString() : message);
+            emit groupChanged();
+        });
     connect(groupService, &GroupService::updateFinished, this,
-            [this](bool ok, qint64 threadId, const QString &action, const QString &message) {
-                if (threadId != _currentThreadId)
-                    return;
-                setGroupState(false, ok ? QString() : message);
-                emit groupFieldSaved(ok, action, message);
-            });
+        [this](bool ok, qint64 threadId, const QString &action, const QString &message) {
+            if (threadId != _currentThreadId)
+                return;
+            setGroupState(false, ok ? QString() : message);
+            emit groupFieldSaved(ok, action, message);
+        });
     connect(groupService, &GroupService::memberOpFinished, this,
-            [this](bool ok, qint64 threadId, const QString &action, const QString &message) {
-                if (threadId != _currentThreadId)
-                    return;
-                setGroupState(false, message);
-                if (!ok)
-                    return;
-                if (action == "dismiss" || action == "leave") {
-                    //退群与解散都保留本地历史：只把群标记为已离开，不再发消息。
-                    //以前这里会把会话整个清掉，用户翻不回之前的聊天记录
-                    UserMgr::GetInstance()->MarkGroupLeft(
-                        threadId, action == "dismiss" ? 2 : 1);
-                    if (threadId == _currentThreadId) {
-                        _currentSubtitle = action == "dismiss" ? tr("群聊已解散")
-                                                               : tr("已被移出群聊");
-                        if (_mode == ChatMode && _pane == GroupInfoPage)
-                            setPane(ChatPage);
-                        emit currentChanged();
-                        emit chatBlockedChanged();
-                        emit groupChanged();
-                    }
-                }
-            });
-    connect(groupService, &GroupService::groupActivated, this,
-            [this](qint64 threadId) {
-                //被邀请后第一次拿到群：如果正停在这个群的资料页，补一次成员列表
-                if (threadId == _currentThreadId)
-                    emit groupChanged();
-            });
-    connect(groupService, &GroupService::groupRemoved, this,
-            [this](qint64 threadId, bool dismissed) {
-                _chatNotice = dismissed ? tr("群聊已解散") : tr("你已被移出群聊");
-                emit chatNoticeChanged();
-                //保留会话与历史，只标记状态；停在这个群里时直接留在聊天页看提示
-                UserMgr::GetInstance()->MarkGroupLeft(threadId, dismissed ? 2 : 1);
-                if (threadId != _currentThreadId)
-                    return;
-                _currentSubtitle = dismissed ? tr("群聊已解散") : tr("你已被移出群聊");
-                if (_pane == GroupInfoPage)
-                    setPane(ChatPage);
-                emit currentChanged();
-                emit chatBlockedChanged();
-                emit groupChanged();
-            });
-
-    // 我自己同意了别人的申请：直接进入会话，欢迎消息就是开场白。
-    //通过之后关系已恢复，"不是好友"的失败标记要一起清掉
-    connect(SessionService::GetInstance().get(), &SessionService::friendAdded, this,
-            [this](int uid) {
-                if (_notFriendUid == uid || _reAddSentUid == uid) {
-                    _notFriendUid = 0;
-                    _reAddSentUid = 0;
+        [this](bool ok, qint64 threadId, const QString &action, const QString &message) {
+            if (threadId != _currentThreadId)
+                return;
+            setGroupState(false, message);
+            if (!ok)
+                return;
+            if (action == "dismiss" || action == "leave") {
+                //退群或解散后将会话设为只读，并保留本地消息。
+                UserMgr::GetInstance()->MarkGroupLeft(threadId, action == "dismiss" ? 2 : 1);
+                if (threadId == _currentThreadId) {
+                    _currentSubtitle = action == "dismiss" ? tr("群聊已解散") : tr("已被移出群聊");
+                    if (_mode == ChatMode && _pane == GroupInfoPage)
+                        setPane(ChatPage);
+                    emit currentChanged();
                     emit chatBlockedChanged();
+                    emit groupChanged();
                 }
-                openChat(uid);
-            });
-    // 别人通过我的申请：只更新列表与红点，不切页，避免打断当前操作。
-    //关系恢复后要把"发送失败"的标记清掉，否则顶部横条会一直挂着
-    connect(SessionService::GetInstance().get(), &SessionService::friendApproved, this,
-            [this](int uid) {
-                if (_notFriendUid != uid && _reAddSentUid != uid)
-                    return;
+            }
+        });
+    connect(groupService, &GroupService::groupActivated, this, [this](qint64 threadId) {
+        //被邀请后第一次拿到群：如果正停在这个群的资料页，补一次成员列表
+        if (threadId == _currentThreadId)
+            emit groupChanged();
+    });
+    connect(
+        groupService, &GroupService::groupRemoved, this, [this](qint64 threadId, bool dismissed) {
+            _chatNotice = dismissed ? tr("群聊已解散") : tr("你已被移出群聊");
+            emit chatNoticeChanged();
+            //保留会话与历史，只标记状态；停在这个群里时直接留在聊天页看提示
+            UserMgr::GetInstance()->MarkGroupLeft(threadId, dismissed ? 2 : 1);
+            if (threadId != _currentThreadId)
+                return;
+            _currentSubtitle = dismissed ? tr("群聊已解散") : tr("你已被移出群聊");
+            if (_pane == GroupInfoPage)
+                setPane(ChatPage);
+            emit currentChanged();
+            emit chatBlockedChanged();
+            emit groupChanged();
+        });
+
+    //我自己同意了别人的申请：直接进入会话，欢迎消息就是开场白。
+    //通过之后关系已恢复，"不是好友"的失败标记要一起清掉
+    connect(
+        SessionService::GetInstance().get(), &SessionService::friendAdded, this, [this](int uid) {
+            if (_notFriendUid == uid || _reAddSentUid == uid) {
                 _notFriendUid = 0;
                 _reAddSentUid = 0;
                 emit chatBlockedChanged();
-            });
+            }
+            openChat(uid);
+        });
+    //别人通过我的申请：只更新列表与红点，不切页，避免打断当前操作。
+    //关系恢复后要把"发送失败"的标记清掉，否则顶部横条会一直挂着
+    connect(SessionService::GetInstance().get(), &SessionService::friendApproved, this,
+        [this](int uid) {
+            if (_notFriendUid != uid && _reAddSentUid != uid)
+                return;
+            _notFriendUid = 0;
+            _reAddSentUid = 0;
+            emit chatBlockedChanged();
+        });
 }
 
 void ChatBridge::clearChatNotice()
@@ -420,7 +423,7 @@ void ChatBridge::openGeneralSettings()
     navigate(SettingsMode, GeneralPage);
 }
 
-// 退出登录交给外壳处理：它负责切页与关闭会话，ChatBridge 只做转发
+//退出登录交给外壳处理：它负责切页与关闭会话，ChatBridge 只做转发
 void ChatBridge::logout()
 {
     if (auto *shell = ShellBridge::instance())

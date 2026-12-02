@@ -120,7 +120,10 @@ PopoverFrame {
                                     font.pixelSize: Theme.fontCaption
                                     elide: Text.ElideRight
                                     HoverHandler { id: usernameHover }
-                                    AppToolTip { text: username.text; hovered: username.truncated && usernameHover.hovered }
+                                    AppToolTip {
+                                        text: username.text
+                                        hovered: username.truncated && usernameHover.hovered
+                                    }
                                 }
                                 Text {
                                     id: userId

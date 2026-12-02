@@ -1,22 +1,22 @@
 set(CORE_SOURCES
-    core/global.cpp
     core/log.cpp
+    core/state/chatdata.cpp
     core/state/userdata.cpp
     core/state/usermgr.cpp
-    core/state/usermgrcontacts.cpp
-    core/state/usermgrconversation.cpp
-    core/state/usermgrgroup.cpp
-    core/state/usermgrresources.cpp
+    core/state/contacts.cpp
+    core/state/conversations.cpp
+    core/state/groups.cpp
+    core/state/resources.cpp
     core/store/localstore.cpp
     core/store/localstorecontacts.cpp
     core/store/localstoremessages.cpp
     core/service/authservice.cpp
-    core/service/autologinstore.cpp
+    core/store/autologinstore.cpp
     core/service/sessionservice.cpp
-    core/service/chat/chatservice.cpp
-    core/service/chat/chatservicehistory.cpp
-    core/service/chat/chatservicesend.cpp
-    core/service/chat/chatservicetransfers.cpp
+    core/service/chatservice.cpp
+    core/service/chathistory.cpp
+    core/service/chatsend.cpp
+    core/service/chattransfer.cpp
     core/service/groupservice.cpp
     core/service/friendservice.cpp
     core/service/profileservice.cpp
@@ -26,16 +26,17 @@ set(CORE_SOURCES
 )
 
 set(CORE_HEADERS
-    core/global.h
     core/log.h
     core/singleton.h
+    core/state/chatdata.h
+    core/state/groupdata.h
     core/state/userdata.h
     core/state/usermgr.h
     core/store/localstore.h
-    core/service/autologinstore.h
+    core/store/autologinstore.h
     core/service/authservice.h
     core/service/sessionservice.h
-    core/service/chat/chatservice.h
+    core/service/chatservice.h
     core/service/groupservice.h
     core/service/friendservice.h
     core/service/profileservice.h
@@ -52,6 +53,8 @@ set(NETWORK_SOURCES
     network/filetcpthread.cpp
 )
 set(NETWORK_HEADERS
+    network/transferdata.h
+    network/types.h
     network/httpmgr.h
     network/tcpmgr.h
     network/tcpthread.h
@@ -71,13 +74,8 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}"
 
 # 链接 yunjian_core 的目标可包含业务状态、服务和网络头文件。
 target_include_directories(yunjian_core PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/core
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/state
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/store
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/service
-    ${CMAKE_CURRENT_SOURCE_DIR}/core/service/chat
-    ${CMAKE_CURRENT_SOURCE_DIR}/network
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../server/common
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../server/common
 )
 
 # 图片缩略图在 core/service 里用 QImage 生成，视频首帧由 QMediaPlayer 解码；

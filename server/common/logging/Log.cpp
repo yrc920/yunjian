@@ -5,15 +5,17 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <iostream>
 #include <memory>
-#include <vector>
-
 #include <spdlog/async.h>
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -29,15 +31,22 @@ spdlog::level::level_enum ParseLevel(const std::string& text)
 {
 	std::string lowered = text;
 	std::transform(lowered.begin(), lowered.end(), lowered.begin(),
-		[](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+	    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
 
-	if (lowered == "trace") return spdlog::level::trace;
-	if (lowered == "debug") return spdlog::level::debug;
-	if (lowered == "info" || lowered.empty()) return spdlog::level::info;
-	if (lowered == "warn" || lowered == "warning") return spdlog::level::warn;
-	if (lowered == "error" || lowered == "err") return spdlog::level::err;
-	if (lowered == "critical") return spdlog::level::critical;
-	if (lowered == "off") return spdlog::level::off;
+	if (lowered == "trace")
+		return spdlog::level::trace;
+	if (lowered == "debug")
+		return spdlog::level::debug;
+	if (lowered == "info" || lowered.empty())
+		return spdlog::level::info;
+	if (lowered == "warn" || lowered == "warning")
+		return spdlog::level::warn;
+	if (lowered == "error" || lowered == "err")
+		return spdlog::level::err;
+	if (lowered == "critical")
+		return spdlog::level::critical;
+	if (lowered == "off")
+		return spdlog::level::off;
 	return spdlog::level::info; //写错级别按 info 处理，不因为配置笔误把日志关掉
 }
 
@@ -71,8 +80,7 @@ void Log::Init(const std::string& service)
 		file_max_mb = ReadPositive(cfg.GetValue("Log", "FileMaxMB"), kDefaultFileMaxMB);
 		file_count = ReadPositive(cfg.GetValue("Log", "FileCount"), kDefaultFileCount);
 		console = cfg.GetValue("Log", "Console") != "0";
-	}
-	catch (std::exception& e) {
+	} catch (std::exception& e) {
 		std::cerr << "log config unavailable, fallback to console: " << e.what() << std::endl;
 	}
 
@@ -85,12 +93,11 @@ void Log::Init(const std::string& service)
 	try {
 		std::filesystem::create_directories(dir);
 		const std::string file = dir + "/" + service + ".log";
-		auto file_sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-			file, static_cast<std::size_t>(file_max_mb) * 1024 * 1024,
-			static_cast<std::size_t>(file_count));
+		auto file_sink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(file,
+		    static_cast<std::size_t>(file_max_mb) * 1024 * 1024,
+		    static_cast<std::size_t>(file_count));
 		sinks.push_back(file_sink);
-	}
-	catch (std::exception& e) {
+	} catch (std::exception& e) {
 		//目录不可写时只留控制台，服务照常运行
 		std::cerr << "log file sink disabled: " << e.what() << std::endl;
 	}
@@ -99,9 +106,8 @@ void Log::Init(const std::string& service)
 		sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
 
 	spdlog::init_thread_pool(kQueueSize, 1);
-	auto logger = std::make_shared<spdlog::async_logger>(
-		service, sinks.begin(), sinks.end(), spdlog::thread_pool(),
-		spdlog::async_overflow_policy::overrun_oldest);
+	auto logger = std::make_shared<spdlog::async_logger>(service, sinks.begin(), sinks.end(),
+	    spdlog::thread_pool(), spdlog::async_overflow_policy::overrun_oldest);
 	logger->set_level(ParseLevel(level_text));
 	logger->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] [%t] %v");
 	logger->flush_on(spdlog::level::warn); //警告及以上立刻落盘，崩溃前的现场不会丢
@@ -112,8 +118,8 @@ void Log::Init(const std::string& service)
 	g_ready.store(true);
 
 	//把生效的日志配置写一行，排障时先确认"看到的是不是这套设置"
-	logger->info("log ready service={} level={} dir={} rotate={}MB x{} console={}",
-		service, level_text, dir, file_max_mb, file_count, console);
+	logger->info("log ready service={} level={} dir={} rotate={}MB x{} console={}", service,
+	    level_text, dir, file_max_mb, file_count, console);
 }
 
 void Log::Shutdown()
@@ -135,8 +141,7 @@ Log::Line::~Line()
 		auto logger = spdlog::default_logger();
 		if (logger)
 			logger->log(_level, "{}", text);
-	}
-	catch (...) {
+	} catch (...) {
 		//日志系统已关闭，丢弃这一条，不能让它影响正常的退出流程
 	}
 }

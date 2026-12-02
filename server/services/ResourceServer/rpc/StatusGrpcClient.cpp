@@ -1,8 +1,10 @@
 #include "rpc/StatusGrpcClient.h"
+
 #include "config/ConfigMgr.h"
-#include <chrono>
-#include <iostream>
 #include "logging/Log.h"
+
+#include <chrono>
+#include <string>
 
 StatusGrpcClient::StatusGrpcClient()
 {
@@ -10,7 +12,7 @@ StatusGrpcClient::StatusGrpcClient()
 	const std::string host = cfg["StatusServer"]["Host"];
 	const std::string port = cfg["StatusServer"]["Port"];
 	if (host.empty() || port.empty()) {
-		LOG_WARN << "[ResourceServer] 未配置 [StatusServer]，在线位置查询将不可用";
+		Log::Warn() << "[ResourceServer] 未配置 [StatusServer]，在线位置查询将不可用";
 		return;
 	}
 	auto channel = grpc::CreateChannel(host + ":" + port, grpc::InsecureChannelCredentials());

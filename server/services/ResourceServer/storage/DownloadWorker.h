@@ -1,14 +1,15 @@
 #pragma once
-// 下载线程：读取指定分片，原始字节交给逻辑线程组帧
+//下载线程：读取指定分片，原始字节交给逻辑线程组帧
 //
 
-#include <thread>
-#include <deque>
-#include <atomic>
-#include <mutex>
-#include <condition_variable>
-#include <memory>
 #include "storage/FileTask.h"
+
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <thread>
 
 class DownloadWorker
 {

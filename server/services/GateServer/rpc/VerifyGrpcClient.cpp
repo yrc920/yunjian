@@ -1,6 +1,13 @@
-#include <chrono>
 #include "rpc/VerifyGrpcClient.h"
+
 #include "config/ConfigMgr.h"
+#include "protocol/Protocol.h"
+
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
 
 VerifyGrpcClient::VerifyGrpcClient()
 {
@@ -11,7 +18,8 @@ VerifyGrpcClient::VerifyGrpcClient()
 	pool_.reset(new RPConPool(5, host, port)); //初始化连接池对象
 }
 
-GetVerifyRsp VerifyGrpcClient::GetVerifyCode(std::string email) {
+GetVerifyRsp VerifyGrpcClient::GetVerifyCode(std::string email)
+{
 	ClientContext context; //创建RPC调用的上下文对象
 	//验证码RPC包含SMTP投递，为邮件处理预留8秒；超时通过RPC失败返回，不在这里自动重发邮件
 	context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds(8));
@@ -25,8 +33,7 @@ GetVerifyRsp VerifyGrpcClient::GetVerifyCode(std::string email) {
 	if (status.ok()) {
 		pool_->returnConnection(std::move(stub)); //将使用完的Stub对象归还给连接池
 		return reply;
-	}
-	else {
+	} else {
 		pool_->returnConnection(std::move(stub)); //将使用完的Stub对象归还给连接池
 		//如果RPC调用失败，设置响应对象的error字段为RPCFailed错误码
 		reply.set_error(ErrorCodes::RPCFailed);
@@ -34,13 +41,13 @@ GetVerifyRsp VerifyGrpcClient::GetVerifyCode(std::string email) {
 	}
 }
 
-
 RPConPool::RPConPool(size_t poolSize, std::string host, std::string port)
-	: poolSize_(poolSize), host_(host), port_(port), b_stop_(false) {
+    : poolSize_(poolSize), host_(host), port_(port), b_stop_(false)
+{
 	for (size_t i = 0; i < poolSize_; ++i) {
 		//创建一个gRPC通道，使用不安全的凭据
-		std::shared_ptr<Channel> channel = grpc::CreateChannel(host + ":" + port,
-			grpc::InsecureChannelCredentials());
+		std::shared_ptr<Channel> channel =
+		    grpc::CreateChannel(host + ":" + port, grpc::InsecureChannelCredentials());
 		//使用通道创建一个VerifyService的stub对象, 并将其放入连接池中
 		connections_.push(VerifyService::NewStub(channel));
 	}
@@ -58,16 +65,16 @@ std::unique_ptr<VerifyService::Stub> RPConPool::getConnection()
 		//如果没有可用的连接, 返回false, 解锁并进入等待状态;
 		//如果有可用的连接, 返回true, 保持锁定状态并继续执行
 		return !connections_.empty();
-		});
+	});
 
 	//如果停止则直接返回空指针
 	if (b_stop_) {
-		return  nullptr;
+		return nullptr;
 	}
-	
+
 	//从连接池中获取一个可用的VerifyService::Stub对象
 	auto context = std::move(connections_.front());
-	connections_.pop(); //从连接池中移除获取的Stub对象
+	connections_.pop();
 	return context;
 }
 

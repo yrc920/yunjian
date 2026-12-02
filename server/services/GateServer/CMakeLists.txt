@@ -1,4 +1,3 @@
-# ============================================================
 #  GateServer — HTTP 网关（boost::beast）
 #  对外暴露 HTTP 接口，转发 gRPC 请求到后端服务
 #
@@ -6,16 +5,15 @@
 #        + hiredis + jsoncpp + Boost.MySQL
 #  产物: 单配置为 bin/GateServer/，多配置为 bin/GateServer/<配置名>/
 #        macOS/Linux 预设使用单配置 Ninja，Windows 预设使用多配置 Visual Studio
-# ============================================================
 
 # 可执行文件名（同时用于输出目录与部署）
 set(SERVER_NAME GateServer)
 
-# ---------- 源文件清单 ----------
+# 源文件清单
 # 每个服务自持源码：GateServer 同时消费 Status 与 Verify
 # 两个 gRPC 服务，因此链接对应的客户端封装
 set(SERVER_SOURCES
-    app/main.cpp        # 主入口：初始化配置、Redis、MySQL、服务
+    main.cpp        # 主入口：初始化配置、Redis、MySQL、服务
     http/CServer.cpp           # HTTP 服务骨架（boost::beast 监听）
     http/HttpConnection.cpp    # 单个 HTTP 连接的处理（明文与 HTTPS 共用）
     http/LogicSystem.cpp       # 业务分发：URL 路由 -> 具体处理函数
@@ -26,7 +24,7 @@ set(SERVER_SOURCES
     auth/PasswordPool.cpp      # 口令哈希线程池（不占用 HTTP IO 线程）
 )
 
-# ---------- 头文件清单 ----------
+# 头文件清单
 # 列出头文件便于 IDE 展示，实际的 #include 依赖由编译器在构建时追踪
 # 因此被包含的头文件发生改动时，相关源文件会重新编译
 set(SERVER_HEADERS
@@ -38,17 +36,16 @@ set(SERVER_HEADERS
     rpc/VerifyGrpcClient.h
     auth/PasswordHash.h
     auth/PasswordPool.h
-    http/const.h
 )
 
-# ---------- 可执行目标 ----------
+# 可执行目标
 add_executable(${SERVER_NAME} ${SERVER_SOURCES} ${SERVER_HEADERS})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${SERVER_SOURCES} ${SERVER_HEADERS})
 
 # 源码内 #include "xxx.h" 可直接引用本服务头文件
 target_include_directories(${SERVER_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
-# ---------- 链接库 ----------
+# 链接库
 # yunjian_proto:            共享 proto 生成代码（静态库）
 # gRPC::grpc++:          gRPC C++ 运行时
 # protobuf::libprotobuf: protobuf 运行时

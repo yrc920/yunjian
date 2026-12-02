@@ -1,16 +1,35 @@
 #pragma once
-// 用于管理每个连接, 处理请求, 发送响应
+//用于管理每个连接, 处理请求, 发送响应
 //
-// 明文与 HTTPS 共用同一套 HTTP 逻辑，只在传输层分叉：构造时给了 TlsContext
-// 就先做 TLS 握手，没给就直接读请求。
+//明文与 HTTPS 共用同一套 HTTP 逻辑，只在传输层分叉：构造时给了 TlsContext
+//就先做 TLS 握手，没给就直接读请求。
 
-#include "http/const.h"
-#include "network/TlsContext.h"
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/ssl/stream.hpp>
+#include <boost/asio/steady_timer.hpp>
+#include <boost/beast/core/buffers_to_string.hpp>
+#include <boost/beast/core/flat_buffer.hpp>
+#include <boost/beast/core/ostream.hpp>
+#include <boost/beast/http/dynamic_body.hpp>
+#include <boost/beast/http/message.hpp>
+#include <chrono>
+#include <memory>
+#include <string>
+#include <unordered_map>
+
+namespace net = boost::asio;
+namespace beast = boost::beast;
+namespace http = beast::http;
+namespace ssl = net::ssl;
+using tcp = net::ip::tcp;
+
+class TlsContext;
 
 class HttpConnection : public std::enable_shared_from_this<HttpConnection>
 {
 	//使LogicSystem可以访问HttpConnection的私有成员, 以便在处理请求时设置响应内容
 	friend class LogicSystem;
+
 public:
 	//tls 为空表示明文 HTTP；非空表示这条连接先握手再读请求
 	HttpConnection(boost::asio::io_context& ioc, std::shared_ptr<TlsContext> tls);
@@ -30,10 +49,7 @@ public:
 
 	//请求体与 JSON 回包：入口处理器只依赖这两个方法，
 	//不必为了拼响应而成为 HttpConnection 的友元
-	std::string RequestBody() const
-	{
-		return beast::buffers_to_string(_request.body().data());
-	}
+	std::string RequestBody() const { return beast::buffers_to_string(_request.body().data()); }
 	void SetJsonResponse(const std::string& body)
 	{
 		_response.set(http::field::content_type, "application/json");
@@ -53,15 +69,14 @@ private:
 	tcp::socket _socket; //裸 socket：负责 accept，TLS 模式下随后被移入 _tls_stream
 	std::unique_ptr<ssl::stream<tcp::socket>> _tls_stream; //非空即 HTTPS
 	std::shared_ptr<ssl::context> _tls_context; //连接生命周期内不变，证书热加载不影响本连接
-	beast::flat_buffer _buffer{ 8192 }; //用于执行读操作的缓冲区
+	beast::flat_buffer _buffer{8192}; //用于执行读操作的缓冲区
 	http::request<http::dynamic_body> _request; //请求消息
 	http::response<http::dynamic_body> _response; //响应消息
 	//用于在连接处理上设置截止时间的定时器
-	net::steady_timer deadline_{
-		_socket.get_executor(), std::chrono::seconds(60)
-	};
+	net::steady_timer deadline_{_socket.get_executor(), std::chrono::seconds(60)};
 	std::string _get_url; //GET请求的URL路径, 不包含查询字符串
-	std::unordered_map<std::string, std::string> _get_params; //GET请求的参数映射, 键为参数名, 值为参数值
+	std::unordered_map<std::string, std::string>
+	    _get_params; //GET请求的参数映射, 键为参数名, 值为参数值
 	bool _deferred = false; //回包由处理函数自己发（口令哈希在线程池里完成）
 	bool _result_set = false; //状态码由处理函数设定
 };

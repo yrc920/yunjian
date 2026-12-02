@@ -5,10 +5,11 @@
 #include <QImage>
 #include <QQuickPaintedItem>
 #include <QRectF>
-#include <QUrl>
+#include <QString>
 #include <QtQml/qqmlregistration.h>
+#include <QUrl>
 
-// 头像编辑视图：图片解码、正方形选区与 PNG 输出留在 Gui/Quick 边界。
+//头像编辑视图：图片解码、正方形选区与 PNG 输出留在 Gui/Quick 边界。
 class ImageCropper : public QQuickPaintedItem
 {
     Q_OBJECT
@@ -16,7 +17,8 @@ class ImageCropper : public QQuickPaintedItem
     Q_PROPERTY(bool ready READ ready NOTIFY imageChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(QString previewSource READ previewSource NOTIFY cropChanged)
-    Q_PROPERTY(QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY colorsChanged)
+    Q_PROPERTY(
+        QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor maskColor READ maskColor WRITE setMaskColor NOTIFY colorsChanged)
     Q_PROPERTY(QColor frameColor READ frameColor WRITE setFrameColor NOTIFY colorsChanged)
 
@@ -59,7 +61,18 @@ protected:
     void keyPressEvent(QKeyEvent *event) override;
 
 private:
-    enum Handle { Outside, Inside, Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight };
+    enum Handle {
+        Outside,
+        Inside,
+        Left,
+        Right,
+        Top,
+        Bottom,
+        TopLeft,
+        TopRight,
+        BottomLeft,
+        BottomRight
+    };
     QRectF imageRect() const;
     QRectF displayCrop() const;
     qreal displayScale() const;

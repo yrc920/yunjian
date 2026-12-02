@@ -1,16 +1,14 @@
 #ifndef RESETBRIDGE_H
 #define RESETBRIDGE_H
 
+#include "bridge/app/pagebridge.h"
+
 #include <QObject>
 #include <QString>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
-#include "pagebridge.h"
-
-/**
- * @brief 重置密码页桥接对象
- */
+//重置密码页桥接对象
 class ResetBridge : public PageBridge
 {
     Q_OBJECT

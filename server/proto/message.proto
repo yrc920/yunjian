@@ -4,19 +4,24 @@ package message;
 
 // 邮箱验证码服务，由 GateServer 在客户端注册/找回密码时调用，客户端不直接访问。
 // 通用约定：gRPC 调用本身始终返回 OK，业务结果放在响应报文的 error 字段里。
-service VerifyService {
+service VerifyService
+{
   // 为指定邮箱生成验证码并发送邮件；验证码在有效期内重复申请会复用同一个，不会重复生成
-  rpc GetVerifyCode (GetVerifyReq) returns (GetVerifyRsp) {}
+  rpc GetVerifyCode(GetVerifyReq) returns (GetVerifyRsp)
+  {
+  }
 }
 
 // 获取邮箱验证码的请求
-message GetVerifyReq {
+message GetVerifyReq
+{
   // 接收验证码的邮箱，同时作为 Redis 缓存键 code_<email> 的组成部分
   string email = 1;
 }
 
 // 获取邮箱验证码的响应
-message GetVerifyRsp {
+message GetVerifyRsp
+{
   // 业务错误码，0 表示成功；Redis 不可用、发信失败等取值见 VerifyServer 的 VerifyCodes
   int32 error = 1;
   // 回显请求中的邮箱，便于调用方把异步结果和请求对上
@@ -27,43 +32,69 @@ message GetVerifyRsp {
 
 // 状态服务：登录选路、会话租约、在线位置查询与实例注册。
 // 租约是"某个 uid 当前由哪条连接占用"的唯一权威，ChatServer 不再直接读写在线状态键。
-service StatusService {
+service StatusService
+{
   // 网关登录时调用：按实例负载挑选一台 ChatServer，签发本次会话的 token
-  rpc GetChatServer (GetChatServerReq) returns (GetChatServerRsp) {}
+  rpc GetChatServer(GetChatServerReq) returns (GetChatServerRsp)
+  {
+  }
   // 登录成功后申请租约：校验 token、分配单调递增的 epoch、顶掉同账号旧会话
-  rpc AllocateSession (AllocateSessionReq) returns (AllocateSessionRsp) {}
+  rpc AllocateSession(AllocateSessionReq) returns (AllocateSessionRsp)
+  {
+  }
   // 批量续租，同时上报本实例连接数与在线会话数
-  rpc RenewSessions (RenewSessionsReq) returns (RenewSessionsRsp) {}
+  rpc RenewSessions(RenewSessionsReq) returns (RenewSessionsRsp)
+  {
+  }
   // 断开连接时释放租约；epoch 不匹配表示已被新会话顶替，只记录不删除
-  rpc ReleaseSession (ReleaseSessionReq) returns (ReleaseSessionRsp) {}
-  rpc DisconnectRevokedSession (DisconnectRevokedSessionReq) returns (LogoutSessionRsp) {}
-  rpc LogoutSession (LogoutSessionReq) returns (LogoutSessionRsp) {}
+  rpc ReleaseSession(ReleaseSessionReq) returns (ReleaseSessionRsp)
+  {
+  }
+  rpc DisconnectRevokedSession(DisconnectRevokedSessionReq) returns (LogoutSessionRsp)
+  {
+  }
+  rpc LogoutSession(LogoutSessionReq) returns (LogoutSessionRsp)
+  {
+  }
   // 查询单个用户的在线位置
-  rpc LookupRoute (LookupRouteReq) returns (LookupRouteRsp) {}
+  rpc LookupRoute(LookupRouteReq) returns (LookupRouteRsp)
+  {
+  }
   // 批量查询在线位置，群广播与资料推送使用
-  rpc BatchLookupRoute (BatchLookupRouteReq) returns (BatchLookupRouteRsp) {}
+  rpc BatchLookupRoute(BatchLookupRouteReq) returns (BatchLookupRouteRsp)
+  {
+  }
   // ChatServer 启动时注册自身地址与容量，之后用心跳续期
-  rpc RegisterInstance (RegisterInstanceReq) returns (RegisterInstanceRsp) {}
+  rpc RegisterInstance(RegisterInstanceReq) returns (RegisterInstanceRsp)
+  {
+  }
   // 实例主动下线，立即从可选列表中移除
-  rpc UnregisterInstance (UnregisterInstanceReq) returns (UnregisterInstanceRsp) {}
+  rpc UnregisterInstance(UnregisterInstanceReq) returns (UnregisterInstanceRsp)
+  {
+  }
   // 运维下线：停止向该实例分配新登录，已有会话在宽限期后自然迁走
-  rpc DrainInstance (DrainInstanceReq) returns (DrainInstanceRsp) {}
+  rpc DrainInstance(DrainInstanceReq) returns (DrainInstanceRsp)
+  {
+  }
 }
 
-message DisconnectRevokedSessionReq {
+message DisconnectRevokedSessionReq
+{
   int32 uid = 1;
   int32 reason = 2;
 }
 
 // 申请分配 ChatServer 的请求
-message GetChatServerReq {
+message GetChatServerReq
+{
   // 已通过密码校验的用户 ID，分配结果与它无关，仅用于日志和令牌绑定
   int32 uid = 1;
   string resume_token = 2;
 }
 
 // 分配 ChatServer 的响应
-message GetChatServerRsp {
+message GetChatServerRsp
+{
   // 业务错误码，0 表示成功
   int32 error = 1;
   // 分配到的 ChatServer 地址，客户端据此建立 TCP 长连接
@@ -79,7 +110,8 @@ message GetChatServerRsp {
 }
 
 // 申请会话租约的请求
-message AllocateSessionReq {
+message AllocateSessionReq
+{
   // 已通过密码校验的用户 ID
   int32 uid = 1;
   // 网关签发、客户端带回的会话令牌，StatusServer 负责校验
@@ -93,7 +125,8 @@ message AllocateSessionReq {
 }
 
 // 申请会话租约的响应
-message AllocateSessionRsp {
+message AllocateSessionRsp
+{
   // 0 成功；TokenInvalid / UidInvalid / ServiceUnavailable 见错误码定义
   int32 error = 1;
   // 本次会话的围栏令牌，按 uid 单调递增，永不重复
@@ -107,14 +140,16 @@ message AllocateSessionRsp {
 }
 
 // 单个会话的租约引用
-message SessionLeaseRef {
+message SessionLeaseRef
+{
   int32 uid = 1;
   string session_id = 2;
   int64 epoch = 3;
 }
 
 // 批量续租请求
-message RenewSessionsReq {
+message RenewSessionsReq
+{
   // 发起续租的实例名，必须已注册
   string instance = 1;
   repeated SessionLeaseRef items = 2;
@@ -125,7 +160,8 @@ message RenewSessionsReq {
 }
 
 // 单条续租结果
-message SessionLeaseResult {
+message SessionLeaseResult
+{
   // 0 正常续期 / 1 租约已过期并重新授予 / 2 已被更高 epoch 顶替 / 3 参数或内部错误
   int32 status = 1;
   int32 uid = 2;
@@ -136,7 +172,8 @@ message SessionLeaseResult {
 }
 
 // 批量续租响应
-message RenewSessionsRsp {
+message RenewSessionsRsp
+{
   int32 error = 1;
   repeated SessionLeaseResult items = 2;
   // 实例正在被运维下线，ChatServer 据此拒绝新登录并准备迁移
@@ -144,39 +181,45 @@ message RenewSessionsRsp {
 }
 
 // 释放租约的请求
-message ReleaseSessionReq {
+message ReleaseSessionReq
+{
   int32 uid = 1;
   string session_id = 2;
   int64 epoch = 3;
 }
 
 // 释放租约的响应
-message ReleaseSessionRsp {
+message ReleaseSessionRsp
+{
   int32 error = 1;
   // true 表示确实删除了租约；false 表示已被顶替或本就过期
   bool released = 2;
 }
 
 // 显式登出：释放租约并吊销令牌
-message LogoutSessionReq {
+message LogoutSessionReq
+{
   int32 uid = 1;
   string session_id = 2;
   // 只有当前租约的持有者才能吊销令牌，避免被顶掉的旧连接影响新会话
   int64 epoch = 3;
 }
 
-message LogoutSessionRsp {
+message LogoutSessionRsp
+{
   int32 error = 1;
   // 租约与令牌都已删除时为 true；会话已被顶替或已过期时为 false
   bool revoked = 2;
 }
 
 // 单用户位置查询
-message LookupRouteReq {
+message LookupRouteReq
+{
   int32 uid = 1;
 }
 
-message LookupRouteRsp {
+message LookupRouteRsp
+{
   int32 error = 1;
   bool online = 2;
   // 在线时为用户所在实例名
@@ -185,24 +228,28 @@ message LookupRouteRsp {
 }
 
 // 批量位置查询
-message BatchLookupRouteReq {
+message BatchLookupRouteReq
+{
   repeated int32 uids = 1;
 }
 
-message RouteEntry {
+message RouteEntry
+{
   int32 uid = 1;
   bool online = 2;
   string instance = 3;
   int64 epoch = 4;
 }
 
-message BatchLookupRouteRsp {
+message BatchLookupRouteRsp
+{
   int32 error = 1;
   repeated RouteEntry entries = 2;
 }
 
 // 实例注册
-message RegisterInstanceReq {
+message RegisterInstanceReq
+{
   // 实例名，必须存在于 StatusServer 的配置白名单
   string name = 1;
   // 客户端可访问的地址，随登录路由下发给客户端
@@ -217,7 +264,8 @@ message RegisterInstanceReq {
   string rpc_host = 6;
 }
 
-message RegisterInstanceRsp {
+message RegisterInstanceRsp
+{
   int32 error = 1;
   // 建议的心跳间隔（秒）
   int32 heartbeat_seconds = 2;
@@ -225,53 +273,77 @@ message RegisterInstanceRsp {
 }
 
 // 实例注销
-message UnregisterInstanceReq {
+message UnregisterInstanceReq
+{
   string name = 1;
 }
 
-message UnregisterInstanceRsp {
+message UnregisterInstanceRsp
+{
   int32 error = 1;
 }
 
 // 实例下线
-message DrainInstanceReq {
+message DrainInstanceReq
+{
   string name = 1;
   // 宽限时间（秒），期间已有会话仍可续租
   int32 grace_seconds = 2;
 }
 
-message DrainInstanceRsp {
+message DrainInstanceRsp
+{
   int32 error = 1;
 }
 
 // 聊天服务，仅在 ChatServer 实例之间互相调用，客户端不直接访问。
 // 每个实例既是服务端也是客户端：先查本地路由缓存，未命中向 StatusServer 查询实例名，再发起调用。
 // 通用约定：RPC 调用成功不代表业务成功，具体结果看响应报文的 error 字段。
-service ChatService {
+service ChatService
+{
   // 跨实例通知：有人申请加你为好友，由申请人所在实例发给被申请人所在实例
-  rpc NotifyAddFriend (AddFriendReq) returns (AddFriendRsp) {}
+  rpc NotifyAddFriend(AddFriendReq) returns (AddFriendRsp)
+  {
+  }
   // 跨实例通知：对方已通过你的好友申请，由通过方所在实例发给申请方所在实例
-  rpc NotifyAuthFriend (AuthFriendReq) returns (AuthFriendRsp) {}
+  rpc NotifyAuthFriend(AuthFriendReq) returns (AuthFriendRsp)
+  {
+  }
   // 跨实例转发聊天消息，接收方不在本实例时使用
-  rpc NotifyTextChatMsg (TextChatMsgReq) returns (TextChatMsgRsp) {}
+  rpc NotifyTextChatMsg(TextChatMsgReq) returns (TextChatMsgRsp)
+  {
+  }
   // 租约被新登录顶替时由 StatusServer 调用，通知旧实例关闭连接。
   // 这是尽力通知：即使丢失，旧连接也会在下一次续租收到 Fenced 后自行断开
-  rpc KickSession (KickSessionReq) returns (KickSessionRsp) {}
+  rpc KickSession(KickSessionReq) returns (KickSessionRsp)
+  {
+  }
   // 资源服务器在聊天图片/视频/文件完整落盘后通知 ChatServer 把消息标记为已上传
-  rpc NotifyImageUploaded (NotifyImageUploadedReq) returns (NotifyImageUploadedRsp) {}
+  rpc NotifyImageUploaded(NotifyImageUploadedReq) returns (NotifyImageUploadedRsp)
+  {
+  }
   // 资源服务器改了头像后，让用户所在实例把新资料推给他的在线好友
-  rpc BroadcastProfile (BroadcastProfileReq) returns (BroadcastProfileRsp) {}
+  rpc BroadcastProfile(BroadcastProfileReq) returns (BroadcastProfileRsp)
+  {
+  }
   // 跨实例：把某人的资料变更推给对端实例上的若干好友（批量，一次一个实例）
-  rpc NotifyProfileChanged (ProfileChangedReq) returns (ProfileChangedRsp) {}
+  rpc NotifyProfileChanged(ProfileChangedReq) returns (ProfileChangedRsp)
+  {
+  }
   // 跨实例会话事件：已读上报或撤回，转给对方所在实例再推给客户端
-  rpc NotifyChatEvent (ChatEventReq) returns (ChatEventRsp) {}
+  rpc NotifyChatEvent(ChatEventReq) returns (ChatEventRsp)
+  {
+  }
   // 跨实例群事件：群消息、资源就绪、群资料/成员变动、群内撤回。
   // 群成员分散在多个实例上，发送方按实例聚合后用一次调用把同一份通知投递过去
-  rpc NotifyGroupEvent (GroupEventReq) returns (GroupEventRsp) {}
+  rpc NotifyGroupEvent(GroupEventReq) returns (GroupEventRsp)
+  {
+  }
 }
 
 // 跨实例群事件的请求
-message GroupEventReq {
+message GroupEventReq
+{
   // 群会话 ID，接收方只用于日志与定位
   int64 thread_id = 1;
   // 目标实例上需要收到通知的成员，接收方逐个查找本机会话
@@ -284,13 +356,15 @@ message GroupEventReq {
 }
 
 // 跨实例群事件的响应
-message GroupEventRsp {
+message GroupEventRsp
+{
   // 业务错误码，0 表示已投递；目标实例不可达时返回非 0，由发送方记录日志
   int32 error = 1;
 }
 
 // 好友申请通知
-message AddFriendReq {
+message AddFriendReq
+{
   // 发起申请的用户 ID
   int32 applyuid = 1;
   // 申请人用户名，接收方直接展示，免去再查一次用户资料
@@ -308,7 +382,8 @@ message AddFriendReq {
 }
 
 // 好友申请通知的响应
-message AddFriendRsp {
+message AddFriendRsp
+{
   // 业务错误码，0 表示成功；接收方不在线时也按成功处理
   int32 error = 1;
   // 回显申请人 ID，便于调用方匹配在途请求
@@ -318,7 +393,8 @@ message AddFriendRsp {
 }
 
 // 顶号通知：新会话拿到更高 epoch 后，旧连接必须立即退出
-message KickSessionReq {
+message KickSessionReq
+{
   int32 uid = 1;
   // StatusServer 刚授予的新 epoch，旧实例用它判断本地连接是否已经过期
   int64 epoch = 2;
@@ -329,14 +405,16 @@ message KickSessionReq {
   string session_id = 4;
 }
 
-message KickSessionRsp {
+message KickSessionRsp
+{
   int32 error = 1;
   // true 表示本实例确实找到并关闭了该连接
   bool closed = 2;
 }
 
 // 好友申请通过的请求
-message AuthFriendReq {
+message AuthFriendReq
+{
   // 通过申请的一方，即原被申请人
   int32 fromuid = 1;
   // 被添加的一方，即原申请人，需要收到"对方已通过"的通知
@@ -352,7 +430,8 @@ message AuthFriendReq {
 }
 
 // 好友申请通过的响应
-message AuthFriendRsp {
+message AuthFriendRsp
+{
   // 业务错误码，0 表示成功
   int32 error = 1;
   // 回显通过方 ID
@@ -366,7 +445,8 @@ message AuthFriendRsp {
 }
 
 // 跨实例转发文本消息的请求
-message TextChatMsgReq {
+message TextChatMsgReq
+{
   // 发送方用户 ID
   int32 fromuid = 1;
   // 接收方用户 ID
@@ -378,7 +458,8 @@ message TextChatMsgReq {
 }
 
 // 单条文本消息
-message TextChatData {
+message TextChatData
+{
   // 客户端生成的消息唯一标识，用于去重和回执关联
   string msgid = 1;
   // 消息正文
@@ -398,7 +479,8 @@ message TextChatData {
 }
 
 // 跨实例转发文本消息的响应
-message TextChatMsgRsp {
+message TextChatMsgRsp
+{
   // 业务错误码，0 表示成功
   int32 error = 1;
   // 回显发送方 ID
@@ -412,7 +494,8 @@ message TextChatMsgRsp {
 }
 
 // 资源上传完成的请求：由 ResourceServer 在聊天图片全部落盘后发给 ChatServer
-message NotifyImageUploadedReq {
+message NotifyImageUploadedReq
+{
   // chat_message 自增主键，图片消息落库时已经返回给客户端并随分片带给 ResourceServer
   int64 message_id = 1;
   // 发送者 uid，用于日志与后续推送定位
@@ -432,7 +515,8 @@ message NotifyImageUploadedReq {
 }
 
 // 资源上传完成的响应
-message NotifyImageUploadedRsp {
+message NotifyImageUploadedRsp
+{
   // 业务错误码，0 表示状态已更新；消息不存在或数据库失败返回非 0
   int32 error = 1;
   // 回显消息 ID
@@ -440,19 +524,22 @@ message NotifyImageUploadedRsp {
 }
 
 // 资料变更广播请求：资源服务器换了头像后，请该用户所在实例查好友并分发
-message BroadcastProfileReq {
+message BroadcastProfileReq
+{
   // 改了资料的 uid，实例名由资源服务器向状态服务查询
   int32 uid = 1;
 }
 
 // 资料变更广播响应
-message BroadcastProfileRsp {
+message BroadcastProfileRsp
+{
   // 业务错误码，0 表示已经进入分发流程；用户不在本实例或查询失败返回非 0
   int32 error = 1;
 }
 
 // 跨实例资料变更通知：一次携带同一实例上的多个好友，避免逐个建立 RPC
-message ProfileChangedReq {
+message ProfileChangedReq
+{
   // 改了资料的人，客户端据此定位是哪位好友
   int32 fromuid = 1;
   // 需要收到通知的好友，必须在本实例上
@@ -465,13 +552,15 @@ message ProfileChangedReq {
 }
 
 // 跨实例资料变更响应
-message ProfileChangedRsp {
+message ProfileChangedRsp
+{
   // 业务错误码，0 表示通知已投递；实例不在线或参数非法返回非 0
   int32 error = 1;
 }
 
 // 会话事件：已读或撤回，只通知对方一个人，因此不需要批量列表
-message ChatEventReq {
+message ChatEventReq
+{
   // 触发事件的人：已读时是读取者，撤回时是发送者
   int32 fromuid = 1;
   // 要收到通知的对方
@@ -483,7 +572,8 @@ message ChatEventReq {
   int32 event = 5;
 }
 
-message ChatEventRsp {
+message ChatEventRsp
+{
   // 业务错误码，0 表示已投递
   int32 error = 1;
 }

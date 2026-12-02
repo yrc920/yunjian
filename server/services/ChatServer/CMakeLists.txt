@@ -1,4 +1,3 @@
-# ============================================================
 #  ChatServer — TCP 长连接消息服务（boost::asio + gRPC）
 #
 #  一套代码、多实例部署：
@@ -8,17 +7,16 @@
 #  依赖: yunjian_proto（共享 proto 库）+ gRPC/protobuf + Boost
 #        + hiredis + jsoncpp（MySQL 走 yunjian_common 的 Boost.MySQL）
 #  产物: 单配置为 bin/<实例名>/；多配置为 bin/<实例名>/<配置名>/
-# ============================================================
 
 set(SERVER_NAME ChatServer)
 
-# ---------- 源文件清单 ----------
+# 源文件清单
 # ChatServer 同时承担两类角色：
 #   1. 对客户端：TCP 长连接服务（CServer/CSession/LogicSystem）
 #   2. 对服务间：gRPC 服务端（ChatServiceImpl）与客户端
 #      （ChatGrpcClient 调对端聊天实例、StatusGrpcClient 调 StatusServer）
 set(SERVER_SOURCES
-    app/main.cpp         # 主入口：初始化配置、启动 TCP 与 gRPC
+    main.cpp         # 主入口：初始化配置、启动 TCP 与 gRPC
     rpc/ChatServiceImpl.cpp    # gRPC 服务实现（服务间消息转发）
     transport/CServer.cpp            # TCP 监听器（boost::asio acceptor）
     transport/CSession.cpp           # 单个 TCP 会话的收发
@@ -40,7 +38,7 @@ set(SERVER_SOURCES
     session/SessionRouter.cpp      # 在线位置缓存，未命中回源 StatusServer
 )
 
-# ---------- 头文件清单 ----------
+# 头文件清单
 # 列出头文件便于 IDE 展示，实际的 #include 依赖由编译器在构建时追踪
 set(SERVER_HEADERS
     rpc/ChatServiceImpl.h
@@ -56,11 +54,11 @@ set(SERVER_HEADERS
     rpc/ChatGrpcClient.h
     rpc/StatusGrpcClient.h
     session/SessionRouter.h
-    protocol/const.h
-    protocol/data.h
+    logic/ChatLimits.h
+    protocol/ChatData.h
 )
 
-# ---------- 实例清单 ----------
+# 实例清单
 # 扫描 config/ 下的 ini，每个 ini 对应一个可独立启动的实例。
 # CONFIGURE_DEPENDS 让 CMake 在新增/删除 ini 时自动重新配置。
 file(GLOB CHAT_INSTANCE_CONFIGS CONFIGURE_DEPENDS
@@ -87,13 +85,13 @@ list(SORT CHAT_INSTANCE_CONFIGS)
 list(GET CHAT_INSTANCE_CONFIGS 0 CHAT_PRIMARY_CFG)
 get_filename_component(CHAT_PRIMARY_NAME "${CHAT_PRIMARY_CFG}" NAME_WE)
 
-# ---------- 可执行目标 ----------
+# 可执行目标
 add_executable(${SERVER_NAME} ${SERVER_SOURCES} ${SERVER_HEADERS})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${SERVER_SOURCES} ${SERVER_HEADERS})
 
 target_include_directories(${SERVER_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
-# ---------- 链接库 ----------
+# 链接库
 # yunjian_proto:            共享 proto 生成代码（静态库）
 # gRPC::grpc++:          gRPC C++ 运行时
 # protobuf::libprotobuf: protobuf 运行时
@@ -122,7 +120,7 @@ endif()
 set_target_properties(${SERVER_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/${CHAT_PRIMARY_NAME}")
 
-# ---------- 实例目录布局 ----------
+# 实例目录布局
 # 可执行文件与 config.ini 必须落在同一目录，因此实例目录要与
 # 可执行文件的实际落点严格对齐。两种生成器的落点规则不同：
 #   · 单配置生成器（Ninja / Makefile，含本项目的 macOS/Linux 预设）：
@@ -137,7 +135,7 @@ else()
     set(CHAT_INSTANCE_DIR_SUFFIX "")
 endif()
 
-# ---------- 多实例部署 ----------
+# 多实例部署
 # 服务按当前工作目录读取 config.ini，因此每个实例必须有独立目录：
 #   build/bin/ChatServer/   <- config/ChatServer.ini
 #   build/bin/ChatServer2/  <- config/ChatServer2.ini

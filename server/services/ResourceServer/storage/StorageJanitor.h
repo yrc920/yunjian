@@ -1,8 +1,8 @@
 #pragma once
-// 存储清理：定期删除上传中断留下的 .part 文件
+//存储清理：定期删除上传中断留下的 .part 文件
 //
-// 只处理带 .part 后缀的文件，已完成的资源永远不会被它碰到；
-// 首次启动 30 秒后先扫一遍，之后按 [Storage] SweepMinutes 巡检。
+//只处理带 .part 后缀的文件，已完成的资源永远不会被它碰到；
+//首次启动 30 秒后先扫一遍，之后按 [Storage] SweepMinutes 巡检。
 //
 
 #include <atomic>

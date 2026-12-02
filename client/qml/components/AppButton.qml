@@ -22,8 +22,7 @@ Rectangle {
                                       : _danger ? _dangerBg
                                       : _outline ? "transparent"
                                       : variant === "secondary" ? Theme.panelAlt : Theme.primary
-    // 悬停底色统一用 selected：和列表行、设置行的悬停是同一块颜色，
-    // 描边按钮不再单独变成 panelAlt
+    // 次要按钮和描边按钮共用列表的悬停底色。
     readonly property color _bgHover: _danger ? _dangerHover
                                      : (variant === "secondary" || _outline) ? Theme.selected
                                      : Theme.primaryHover

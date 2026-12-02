@@ -1,11 +1,17 @@
 #pragma once
-// 监听一个端口, 创建acceptor, 接受所有过来连接的socket
+//监听一个端口, 创建acceptor, 接受所有过来连接的socket
 //
-// 是否加密由构造时传入的 TlsContext 决定：为空按明文 HTTP 服务，非空则每条连接先握手。
-// 一个监听端口只有一种协议，因此明文与 HTTPS 不能共用同一个端口。
+//是否加密由构造时传入的 TlsContext 决定：为空按明文 HTTP 服务，非空则每条连接先握手。
+//一个监听端口只有一种协议，因此明文与 HTTPS 不能共用同一个端口。
 
-#include "http/const.h"
-#include "network/TlsContext.h"
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <memory>
+
+namespace net = boost::asio;
+using tcp = net::ip::tcp;
+
+class TlsContext;
 
 class CServer : public std::enable_shared_from_this<CServer>
 {

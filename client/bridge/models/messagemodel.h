@@ -1,24 +1,26 @@
 #ifndef MESSAGEMODEL_H
 #define MESSAGEMODEL_H
 
-#include <QAbstractListModel>
-#include <QString>
-#include <QVector>
-#include <QtQml/qqmlregistration.h>
-#include <memory>
-#include <vector>
+#include "core/state/chatdata.h"
+#include "protocol/Protocol.h"
 
-#include "userdata.h"
+#include <memory>
+#include <QAbstractListModel>
+#include <QByteArray>
+#include <QHash>
+#include <QObject>
+#include <QString>
+#include <QtQml/qqmlregistration.h>
+#include <QVariant>
+#include <QVector>
+#include <vector>
 
 struct TextChatData;
 
-/**
- * @brief 当前会话的消息模型
- *
- * 消息按 thread_id 绑定，单聊与群聊共用同一套模型；行数据直接读 UserMgr
- * 里对应会话的 _chat_msgs，不复制一份。切换会话时整表重置，收到/发出
- * 新消息时先做前缀比较，顺序没变就只插入或按行刷新。
- */
+//当前会话的消息模型
+//消息按 thread_id 绑定，单聊与群聊共用同一套模型；行数据直接读 UserMgr
+//里对应会话的 _chat_msgs，不复制一份。切换会话时整表重置，收到/发出
+//新消息时先做前缀比较，顺序没变就只插入或按行刷新。
 class MessageModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -66,7 +68,7 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    // 切换到某个会话；thread_id 为 0 时清空。peer_uid 只在单聊里有值
+    //切换到某个会话；thread_id 为 0 时清空。peer_uid 只在单聊里有值
     void setConversation(qint64 thread_id, int kind, int peer_uid);
     //消息窗口被按消息号重新装载（搜索结果跳转）后强制刷新整表
     void reload();
@@ -80,11 +82,11 @@ private:
     void onConversationChanged(qint64 thread_id, int peer_uid);
     //上滑翻到更早的一页：只在头部插入行，不重建整表，列表保留当前可视消息
     void onMessagesPrepended(qint64 thread_id, int count);
-    void syncCache(const std::vector<std::shared_ptr<TextChatData>>& msgs);
+    void syncCache(const std::vector<std::shared_ptr<TextChatData>> &msgs);
     std::shared_ptr<ChatThreadData> threadData() const;
 
     qint64 _threadId = 0;
-    int _kind = static_cast<int>(ChatThreadKind::Private);
+    int _kind = static_cast<int>(ThreadType::Private);
     int _peerUid = 0;
     int _cachedCount = 0;
     int _lastOwnRow = -1;

@@ -1,6 +1,10 @@
 #include "localstore.h"
+
 #include <QHash>
 #include <QSqlQuery>
+#include <QString>
+#include <QStringList>
+#include <QVector>
 
 void LocalStore::SaveFriend(const StoredFriend &item)
 {

@@ -2,11 +2,14 @@
 
 #include "conversationmodel.h"
 
-ConversationFilterModel::ConversationFilterModel(QObject *parent)
-    : QSortFilterProxyModel(parent)
+#include <QAbstractItemModel>
+#include <QObject>
+#include <QString>
+
+ConversationFilterModel::ConversationFilterModel(QObject *parent) : QSortFilterProxyModel(parent)
 {
     setDynamicSortFilter(true);
-    // 过滤后行数变化要通知 QML 的计数与“没有找到”提示
+    //过滤后行数变化要通知 QML 的计数与“没有找到”提示
     connect(this, &QAbstractItemModel::rowsInserted, this, &ConversationFilterModel::countChanged);
     connect(this, &QAbstractItemModel::rowsRemoved, this, &ConversationFilterModel::countChanged);
     connect(this, &QAbstractItemModel::modelReset, this, &ConversationFilterModel::countChanged);
@@ -41,7 +44,8 @@ void ConversationFilterModel::setFilterText(const QString &text)
     emit filterTextChanged();
 }
 
-bool ConversationFilterModel::filterAcceptsRow(int source_row, const QModelIndex &source_parent) const
+bool ConversationFilterModel::filterAcceptsRow(
+    int source_row, const QModelIndex &source_parent) const
 {
     const QString keyword = _filter.trimmed();
     if (keyword.isEmpty() || !sourceModel())
@@ -49,6 +53,6 @@ bool ConversationFilterModel::filterAcceptsRow(int source_row, const QModelIndex
     const QModelIndex idx = sourceModel()->index(source_row, 0, source_parent);
     const QString name = idx.data(_nameRole).toString();
     const QString text = idx.data(_textRole).toString();
-    return name.contains(keyword, Qt::CaseInsensitive)
-        || text.contains(keyword, Qt::CaseInsensitive);
+    return name.contains(keyword, Qt::CaseInsensitive) ||
+           text.contains(keyword, Qt::CaseInsensitive);
 }

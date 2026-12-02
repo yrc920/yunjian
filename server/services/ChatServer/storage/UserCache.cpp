@@ -1,10 +1,12 @@
 #include "storage/UserCache.h"
 
+#include "cache/CacheKeys.h"
+#include "cache/RedisMgr.h"
+#include "protocol/ChatData.h"
 #include "protocol/JsonUtil.h"
 #include "storage/MysqlDao.h"
-#include "cache/RedisMgr.h"
-#include "protocol/const.h"
-#include "protocol/data.h"
+
+#include <string>
 
 namespace {
 
@@ -49,10 +51,9 @@ void StoreProfile(const UserInfo& info)
 	root["icon"] = info.icon;
 	const std::string text = JsonToCompact(root);
 
-	RedisMgr::GetInstance()->SetEx(USER_BASE_INFO + std::to_string(info.uid),
-		text, kProfileTtlSeconds);
+	RedisMgr::GetInstance()->SetEx(UserProfileKey(info.uid), text, kProfileTtlSeconds);
 	if (!info.name.empty())
-		RedisMgr::GetInstance()->SetEx(NAME_INFO + info.name, text, kProfileTtlSeconds);
+		RedisMgr::GetInstance()->SetEx(UserNameKey(info.name), text, kProfileTtlSeconds);
 }
 
 } // namespace
@@ -63,8 +64,8 @@ bool usercache::Get(int uid, UserInfo& userinfo)
 		return false;
 
 	std::string cached;
-	if (RedisMgr::GetInstance()->Get(USER_BASE_INFO + std::to_string(uid), cached)
-		&& ParseProfile(cached, uid, userinfo)) {
+	if (RedisMgr::GetInstance()->Get(UserProfileKey(uid), cached) &&
+	    ParseProfile(cached, uid, userinfo)) {
 		return true;
 	}
 
@@ -82,8 +83,8 @@ bool usercache::GetByName(const std::string& name, UserInfo& userinfo)
 		return false;
 
 	std::string cached;
-	if (RedisMgr::GetInstance()->Get(NAME_INFO + name, cached)
-		&& ParseProfile(cached, 0, userinfo) && userinfo.name == name) {
+	if (RedisMgr::GetInstance()->Get(UserNameKey(name), cached) &&
+	    ParseProfile(cached, 0, userinfo) && userinfo.name == name) {
 		return true;
 	}
 

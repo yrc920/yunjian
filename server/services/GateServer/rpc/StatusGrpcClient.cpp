@@ -1,6 +1,14 @@
-#include <chrono>
 #include "rpc/StatusGrpcClient.h"
+
 #include "config/ConfigMgr.h"
+#include "protocol/Protocol.h"
+#include "util/Defer.h"
+
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
 
 StatusGrpcClient::StatusGrpcClient()
 {
@@ -27,18 +35,16 @@ GetChatServerRsp StatusGrpcClient::GetChatServer(int uid, const std::string& res
 
 	Defer defer([&stub, this]() {
 		pool_->returnConnection(std::move(stub)); //将使用完的Grpc连接对象归还给连接池
-		});
+	});
 
 	if (status.ok()) {
 		return reply;
-	}
-	else {
+	} else {
 		//如果RPC调用失败，设置响应对象的error字段为RPCFailed错误码
 		reply.set_error(ErrorCodes::RPCFailed);
 		return reply;
 	}
 }
-
 
 void StatusGrpcClient::DisconnectRevokedSession(int uid, int reason)
 {
@@ -56,13 +62,12 @@ void StatusGrpcClient::DisconnectRevokedSession(int uid, int reason)
 }
 
 StatusConPool::StatusConPool(size_t poolSize, std::string host, std::string port)
-	: poolSize_(poolSize), host_(host), port_(port), b_stop_(false)
+    : poolSize_(poolSize), host_(host), port_(port), b_stop_(false)
 {
-	for (size_t i = 0; i < poolSize_; ++i)
-	{
+	for (size_t i = 0; i < poolSize_; ++i) {
 		//创建一个gRPC通道，使用不安全的凭据
-		std::shared_ptr<Channel> channel = grpc::CreateChannel(host + ":" + port,
-			grpc::InsecureChannelCredentials());
+		std::shared_ptr<Channel> channel =
+		    grpc::CreateChannel(host + ":" + port, grpc::InsecureChannelCredentials());
 		//使用通道创建一个StatusService的stub对象, 并将其放入连接池中
 		connections_.push(StatusService::NewStub(channel));
 	}
@@ -80,15 +85,15 @@ std::unique_ptr<StatusService::Stub> StatusConPool::getConnection()
 		//如果没有可用的连接, 返回false, 解锁并进入等待状态;
 		//如果有可用的连接, 返回true, 保持锁定状态并继续执行
 		return !connections_.empty();
-		});
+	});
 	//如果停止则直接返回空指针
 	if (b_stop_) {
-		return  nullptr;
+		return nullptr;
 	}
 
 	//从连接池中获取一个可用的连接对象(Stub)
 	auto context = std::move(connections_.front());
-	connections_.pop(); //从连接池中移除获取的连接对象
+	connections_.pop();
 	return context;
 }
 

@@ -1,26 +1,29 @@
-#include "log.h"
 #include "filetcpmgr.h"
-#include "protocol/WireLimits.h"
+
+#include "core/log.h"
+#include "core/state/usermgr.h"
+#include "network/types.h"
+#include "protocol/Protocol.h"
 
 #include <QAbstractSocket>
+#include <QByteArray>
 #include <QDataStream>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QIODevice>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QList>
+#include <QLoggingCategory>
+#include <QObject>
 #include <QSslError>
+#include <QString>
 #include <QThread>
 
-#include "usermgr.h"
-
 namespace {
-constexpr int FileHeadLen = 6; //2字节消息ID + 4字节包体长度
-constexpr int MaxFileLen = wire::fileChunkBytes;
-constexpr int MaxFileFrame = wire::fileFrameBytes;
 constexpr int MaxCwnd = 8; //拥塞窗口：聊天图片最多8片在途，头像固定1片
-constexpr int ResourceFileNotExists = server_error::FileNotExists; //服务器没有这次上传的进度，需要从第一片重来
 
 QJsonObject parseObject(const QByteArray &data)
 {
@@ -51,12 +54,10 @@ bool splitFrame(const QByteArray &data, QJsonObject &header, QByteArray &payload
     if (data.size() < 4)
         return false;
     const auto *raw = reinterpret_cast<const unsigned char *>(data.constData());
-    const quint32 header_len = (static_cast<quint32>(raw[0]) << 24)
-        | (static_cast<quint32>(raw[1]) << 16)
-        | (static_cast<quint32>(raw[2]) << 8)
-        | static_cast<quint32>(raw[3]);
-    if (header_len == 0 || header_len > 8192
-        || 4 + static_cast<qint64>(header_len) > data.size())
+    const quint32 header_len = (static_cast<quint32>(raw[0]) << 24) |
+                               (static_cast<quint32>(raw[1]) << 16) |
+                               (static_cast<quint32>(raw[2]) << 8) | static_cast<quint32>(raw[3]);
+    if (header_len == 0 || header_len > 8192 || 4 + static_cast<qint64>(header_len) > data.size())
         return false;
     header = parseObject(data.mid(4, static_cast<int>(header_len)));
     if (header.isEmpty())
@@ -81,8 +82,8 @@ FileTcpMgr::FileTcpMgr()
         on_transport_ready();
     });
     QObject::connect(&_socket, &QSslSocket::encrypted, this, on_transport_ready);
-    QObject::connect(&_socket, &QSslSocket::sslErrors, this,
-        [this](const QList<QSslError> &errors) {
+    QObject::connect(
+        &_socket, &QSslSocket::sslErrors, this, [this](const QList<QSslError> &errors) {
             const QString reason = errors.isEmpty() ? QStringLiteral("TLS handshake failed")
                                                     : errors.first().errorString();
             qCWarning(lcNet) << "[file-tcp] tls error:" << reason;
@@ -90,8 +91,8 @@ FileTcpMgr::FileTcpMgr()
         });
 
     //RemoteHostClosedError 是对端正常断开，交给 disconnected 处理，避免重复报错
-    QObject::connect(&_socket, &QAbstractSocket::errorOccurred, this,
-        [this](QAbstractSocket::SocketError err) {
+    QObject::connect(
+        &_socket, &QAbstractSocket::errorOccurred, this, [this](QAbstractSocket::SocketError err) {
             if (err == QAbstractSocket::RemoteHostClosedError)
                 return; //正常断开不算连接失败
             qCWarning(lcNet) << "[file-tcp] connect error:" << err << _socket.errorString();
@@ -101,20 +102,21 @@ FileTcpMgr::FileTcpMgr()
     //接收循环：先读6字节头，再按4字节长度等包体；_b_recv_pending 表示头已解析、包体未齐
     QObject::connect(&_socket, &QTcpSocket::readyRead, this, [this]() {
         _buffer.append(_socket.readAll()); //TCP可能一次给半包，先全收进缓冲
-        forever {
+        forever
+        {
             if (!_b_recv_pending) {
-                if (_buffer.size() < FileHeadLen)
+                if (_buffer.size() < wire::fileHeaderBytes)
                     return; //头都没收齐，等下一次readyRead
 
                 //每帧重新创建 stream，QDataStream 的读取位置不会随 _buffer 消费而复位；
                 //复用同一个对象会让下一帧从旧偏移开始读，正是粘包场景下的典型错位
-                QDataStream stream(_buffer.left(FileHeadLen)); //只读头部，不消费缓冲
+                QDataStream stream(_buffer.left(wire::fileHeaderBytes)); //只读头部，不消费缓冲
                 stream.setByteOrder(QDataStream::BigEndian); //与服务器网络序一致
                 stream >> _message_id >> _message_len; //2字节ID + 4字节长度
-                _buffer.remove(0, FileHeadLen); //原地摘掉头部，避免 mid 重新分配整块缓冲
+                _buffer.remove(0, wire::fileHeaderBytes); //原地摘掉头部，避免 mid 重新分配整块缓冲
 
                 //资源帧允许64KB分片，长度字段是4字节；超过上限说明流已经错位，直接断开
-                if (_message_len == 0 || _message_len > MaxFileFrame) {
+                if (_message_len == 0 || _message_len > wire::fileFrameBytes) {
                     qCWarning(lcNet) << "[file-tcp] invalid frame length" << _message_len;
                     slot_close_connection();
                     return;
@@ -145,18 +147,17 @@ FileTcpMgr::FileTcpMgr()
     });
 
     //外部调用都在主线程，统一通过信号排队到本对象所在线程执行
-    QObject::connect(this, &FileTcpMgr::sig_connect_resource,
-                     this, &FileTcpMgr::slot_connect_resource); //建连
-    QObject::connect(this, &FileTcpMgr::sig_send_data,
-                     this, &FileTcpMgr::slot_send_data); //发送
-    QObject::connect(this, &FileTcpMgr::sig_close_connection,
-                     this, &FileTcpMgr::slot_close_connection); //关闭
-    QObject::connect(this, &FileTcpMgr::sig_start_upload,
-                     this, &FileTcpMgr::slot_start_upload); //开始上传
-    QObject::connect(this, &FileTcpMgr::sig_start_download,
-                     this, &FileTcpMgr::slot_start_download); //开始下载
-    QObject::connect(this, &FileTcpMgr::sig_resume_download,
-                     this, &FileTcpMgr::slot_resume_download); //暂停后继续
+    QObject::connect(
+        this, &FileTcpMgr::sig_connect_resource, this, &FileTcpMgr::slot_connect_resource); //建连
+    QObject::connect(this, &FileTcpMgr::sig_send_data, this, &FileTcpMgr::slot_send_data); //发送
+    QObject::connect(
+        this, &FileTcpMgr::sig_close_connection, this, &FileTcpMgr::slot_close_connection); //关闭
+    QObject::connect(
+        this, &FileTcpMgr::sig_start_upload, this, &FileTcpMgr::slot_start_upload); //开始上传
+    QObject::connect(
+        this, &FileTcpMgr::sig_start_download, this, &FileTcpMgr::slot_start_download); //开始下载
+    QObject::connect(this, &FileTcpMgr::sig_resume_download, this,
+        &FileTcpMgr::slot_resume_download); //暂停后继续
 
     //发送队列：一次write可能只写出一部分，必须等bytesWritten确认后再写剩余字节
     QObject::connect(&_socket, &QTcpSocket::bytesWritten, this, [this](qint64 bytes) {
@@ -259,7 +260,8 @@ void FileTcpMgr::slot_close_connection()
 void FileTcpMgr::slot_send_data(ReqId reqId, QByteArray dataBytes)
 {
     //只在本线程碰socket；未连接或包体超限时直接丢弃，不排队等重连
-    if (_socket.state() != QAbstractSocket::ConnectedState || dataBytes.size() > MaxFileFrame) {
+    if (_socket.state() != QAbstractSocket::ConnectedState ||
+        dataBytes.size() > wire::fileFrameBytes) {
         qCWarning(lcNet) << "[file-tcp] cannot send frame" << reqId;
         return;
     }
@@ -291,11 +293,12 @@ void FileTcpMgr::sendWindow(const QString &md5)
         return; //视频/文件被用户暂停，窗口里的分片回完后停住等继续
 
     if (info->_max_seq <= 0) //正常路径在开始/Sync时已算好，这里兜底
-        info->_max_seq = static_cast<int>((info->_total_size + MaxFileLen - 1) / MaxFileLen);
+        info->_max_seq =
+            static_cast<int>((info->_total_size + wire::fileChunkBytes - 1) / wire::fileChunkBytes);
 
     //头像要精确显示进度、支持暂停，保持逐片确认；聊天图片等通用资源用拥塞窗口
-    const int cwnd = info->_req_id == ID_UPLOAD_HEAD_ICON_REQ || info->_confirmed_seq == 0
-        ? 1 : MaxCwnd;
+    const int cwnd =
+        info->_req_id == ID_UPLOAD_HEAD_ICON_REQ || info->_confirmed_seq == 0 ? 1 : MaxCwnd;
 
     QFile file(info->_path);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -309,7 +312,7 @@ void FileTcpMgr::sendWindow(const QString &md5)
     //窗口里已发出的分片不重复发；只补到 cwnd 个在途，读文件和组包都在本线程完成
     while (info->_flighting.size() < cwnd && info->_seq < info->_max_seq) {
         const int seq = info->_seq + 1;
-        const qint64 offset = static_cast<qint64>(seq - 1) * MaxFileLen;
+        const qint64 offset = static_cast<qint64>(seq - 1) * wire::fileChunkBytes;
         const qint64 remain = info->_total_size - offset;
         if (remain <= 0)
             break;
@@ -318,13 +321,14 @@ void FileTcpMgr::sendWindow(const QString &md5)
             break;
         }
 
-        const QByteArray buffer = file.read(static_cast<qint64>(qMin<qint64>(MaxFileLen, remain)));
+        const QByteArray buffer =
+            file.read(static_cast<qint64>(qMin<qint64>(wire::fileChunkBytes, remain)));
         if (buffer.isEmpty()) {
             failed = true;
             break;
         }
 
-        //服务器按 (seq-1)*MaxFileLen + 本片长度 校验偏移，last 只在最后一片置 1
+        //服务器按 (seq-1)*wire::fileChunkBytes + 本片长度 校验偏移，last 只在最后一片置 1
         const qint64 trans_size = offset + buffer.size();
         const bool last = trans_size >= info->_total_size;
 
@@ -370,7 +374,8 @@ void FileTcpMgr::slot_start_upload(QString md5)
     info->_seq = 0; //从头开始，服务器seq=1会重新建进度
     info->_trans_size = 0; //本地进度归零
     info->_confirmed_seq = 0;
-    info->_max_seq = static_cast<int>((info->_total_size + MaxFileLen - 1) / MaxFileLen);
+    info->_max_seq =
+        static_cast<int>((info->_total_size + wire::fileChunkBytes - 1) / wire::fileChunkBytes);
     info->_flighting.clear();
     info->_acked.clear();
     sendWindow(md5); //先填满窗口
@@ -462,11 +467,11 @@ void FileTcpMgr::initHandlers()
 
         //进度只按连续确认的分片计算，乱序回包不会让进度条来回跳
         info->_trans_size = qMin<qint64>(
-            static_cast<qint64>(info->_confirmed_seq) * MaxFileLen, info->_total_size);
+            static_cast<qint64>(info->_confirmed_seq) * wire::fileChunkBytes, info->_total_size);
         emit sig_upload_progress(name, info->_unique_id, info->_trans_size, info->_total_size);
 
-        if ((info->_max_seq > 0 && info->_confirmed_seq >= info->_max_seq)
-            || info->_trans_size >= info->_total_size) {
+        if ((info->_max_seq > 0 && info->_confirmed_seq >= info->_max_seq) ||
+            info->_trans_size >= info->_total_size) {
             info->_trans_size = info->_total_size;
             UserMgr::GetInstance()->RemoveUploadFile(md5);
             emit sig_upload_finished(name, info->_unique_id);
@@ -497,17 +502,15 @@ void FileTcpMgr::initHandlers()
             return;
 
         const int error = object.value("error").toInt(1);
-        if (error == ResourceFileNotExists) {
+        if (error == ResourceError::FileNotExists) {
             //服务器已经丢了这次传输（例如Redis过期），只能从第一片重新开始
             info->_seq = 0;
             info->_trans_size = 0;
             info->_confirmed_seq = 0;
-        }
-        else if (error != 0) {
+        } else if (error != 0) {
             emit sig_upload_failed(info->_name, info->_unique_id, error);
             return;
-        }
-        else {
+        } else {
             //服务器的seq是已落盘的最后一片，本地从seq+1继续
             info->_seq = object.value("seq").toInt(info->_seq);
             info->_confirmed_seq = info->_seq;
@@ -516,11 +519,13 @@ void FileTcpMgr::initHandlers()
             if (total > 0)
                 info->_total_size = total;
         }
-        info->_max_seq = static_cast<int>((info->_total_size + MaxFileLen - 1) / MaxFileLen);
+        info->_max_seq =
+            static_cast<int>((info->_total_size + wire::fileChunkBytes - 1) / wire::fileChunkBytes);
         info->_flighting.clear();
         info->_acked.clear();
 
-        emit sig_upload_progress(info->_name, info->_unique_id, info->_trans_size, info->_total_size);
+        emit sig_upload_progress(
+            info->_name, info->_unique_id, info->_trans_size, info->_total_size);
 
         if (info->_trans_size >= info->_total_size) {
             UserMgr::GetInstance()->RemoveUploadFile(md5);

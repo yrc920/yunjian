@@ -1,29 +1,36 @@
 #include "transfer/ResourceHandler.h"
-#include "protocol/ResourceFrame.h"
-#include "config/ConfigMgr.h"
-#include "storage/FileSystem.h"
-#include "transfer/LogicSystem.h"
-#include "storage/MysqlDao.h"
+
+#include "cache/CacheKeys.h"
 #include "cache/RedisMgr.h"
-#include "protocol/const.h"
+#include "config/ConfigMgr.h"
+#include "logging/Log.h"
+#include "protocol/Protocol.h"
+#include "protocol/ResourceFrame.h"
+#include "storage/FileSystem.h"
+#include "storage/MysqlDao.h"
+#include "transfer/LogicSystem.h"
+#include "storage/StoragePath.h"
+
 #include <array>
 #include <boost/filesystem.hpp>
-#include <json/json.h>
-#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
-#include <iostream>
+#include <json/json.h>
+#include <memory>
 #include <mutex>
-#include <unordered_map>
-#include "logging/Log.h"
+#include <string>
+#include <utility>
 
 namespace {
+constexpr int kDefaultQuotaMb = 1024;
 
 using namespace resource_frame; //帧编码与文件名约束在 ResourceFrame.h，可被单元测试直接调用
 
 //资源通道的请求与回包共用同一种包体：4 字节头长 + JSON 头 + 数据段。
 //上传与下载带分片，续传同步只是数据段为空；两端各只有一套拆帧逻辑
-void SendResponse(const std::shared_ptr<CSession>& session, const Json::Value& header,
-	std::uint16_t msg_id)
+void SendResponse(
+    const std::shared_ptr<CSession>& session, const Json::Value& header, std::uint16_t msg_id)
 {
 	session->Send(BuildFrame(header, nullptr, 0), msg_id);
 }
@@ -35,7 +42,7 @@ int ValidateToken(int uid, const std::string& token)
 		return ErrorCodes::UidInvalid;
 
 	std::string value;
-	if (!RedisMgr::GetInstance()->Get(USERTOKENPREFIX + std::to_string(uid), value))
+	if (!RedisMgr::GetInstance()->Get(UserTokenKey(uid), value))
 		return ErrorCodes::UidInvalid; //Redis里没有这个uid的令牌，token无从比对
 	return value == token ? ErrorCodes::Success : ErrorCodes::TokenInvalid;
 }
@@ -79,8 +86,8 @@ long long StorageUsage(int uid)
 bool CheckQuota(int uid, const std::string& name, const std::string& key, long long incoming)
 {
 	const std::string configured = ConfigMgr::Inst().GetValue("Storage", "QuotaMB");
-	const long long quota_mb = configured.empty()
-		? DEFAULT_QUOTA_MB : std::atoll(configured.c_str());
+	const long long quota_mb =
+	    configured.empty() ? kDefaultQuotaMb : std::atoll(configured.c_str());
 	if (quota_mb <= 0)
 		return true;
 
@@ -91,7 +98,7 @@ bool CheckQuota(int uid, const std::string& name, const std::string& key, long l
 	//同名文件会被覆盖，重传前先把它已占的空间扣掉，否则重发同一张大图会被配额挡住
 	boost::system::error_code ec;
 	auto dir = ConfigMgr::Inst().GetStoragePath() / std::to_string(uid);
-	for (const std::string& candidate : { name, name + "." + key + UPLOAD_PART_SUFFIX }) {
+	for (const std::string& candidate : {name, name + "." + key + kUploadPartSuffix}) {
 		const auto path = dir / candidate;
 		if (boost::filesystem::is_regular_file(path, ec))
 			used -= static_cast<long long>(boost::filesystem::file_size(path, ec));
@@ -103,14 +110,14 @@ bool CheckQuota(int uid, const std::string& name, const std::string& key, long l
 	if (used + incoming <= limit)
 		return true;
 
-	LOG_WARN << "[resource] quota exceeded uid=" << uid << " used=" << used
-		<< " incoming=" << incoming << " limit=" << limit;
+	Log::Warn() << "[resource] quota exceeded uid=" << uid << " used=" << used
+	            << " incoming=" << incoming << " limit=" << limit;
 	return false;
 }
 
 void SendUploadResponse(const std::shared_ptr<CSession>& session, bool avatar, int error,
-	const std::string& md5, const std::string& name, int seq, long long total_size,
-	long long trans_size, int last, int uid)
+    const std::string& md5, const std::string& name, int seq, long long total_size,
+    long long trans_size, int last, int uid)
 {
 	Json::Value rtvalue;
 	rtvalue["error"] = error;
@@ -138,19 +145,19 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 	}
 
 	//类型必须逐项检查：JsonCpp的asInt()会把字符串转成0，不能先取值再判断
-	if (!root["md5"].isString() || !root["name"].isString() ||
-		!root["seq"].isInt() || !root["trans_size"].isInt64() || !root["total_size"].isInt64() ||
-		!root["last"].isInt() || !root["uid"].isInt() || !root["token"].isString()) {
+	if (!root["md5"].isString() || !root["name"].isString() || !root["seq"].isInt() ||
+	    !root["trans_size"].isInt64() || !root["total_size"].isInt64() || !root["last"].isInt() ||
+	    !root["uid"].isInt() || !root["token"].isString()) {
 		SendUploadResponse(session, avatar, ErrorCodes::Error_Json, "", "", 0, 0, 0, 0, 0);
 		return;
 	}
 
 	//聊天图片额外带消息信息；头像与普通文件不带，缺省为0
-	if ((root.isMember("message_id") && !root["message_id"].isInt64())
-		|| (root.isMember("touid") && !root["touid"].isInt())
-		|| (root.isMember("thread_id") && !root["thread_id"].isInt64())
-		|| (root.isMember("unique_id") && !root["unique_id"].isString())
-		|| (root.isMember("thread_type") && !root["thread_type"].isInt())) {
+	if ((root.isMember("message_id") && !root["message_id"].isInt64()) ||
+	    (root.isMember("touid") && !root["touid"].isInt()) ||
+	    (root.isMember("thread_id") && !root["thread_id"].isInt64()) ||
+	    (root.isMember("unique_id") && !root["unique_id"].isString()) ||
+	    (root.isMember("thread_type") && !root["thread_type"].isInt())) {
 		SendUploadResponse(session, avatar, ErrorCodes::Error_Json, "", "", 0, 0, 0, 0, 0);
 		return;
 	}
@@ -173,7 +180,7 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 
 	if (!IsMd5(md5) || !IsMd5(digest) || !IsSafeName(name)) {
 		SendUploadResponse(session, avatar, ResourceError::FileNameInvalid, md5, name, seq,
-			total_size, trans_size, last, uid);
+		    total_size, trans_size, last, uid);
 		return;
 	}
 
@@ -183,24 +190,24 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 		return (mib > 0 && mib <= 4096 ? mib : 100LL) * 1024 * 1024;
 	}();
 	if (total_size <= 0 || total_size > maxFileBytes) {
-		SendUploadResponse(session, avatar, ResourceError::FileTooLarge, md5, name, seq,
-			total_size, trans_size, last, uid);
+		SendUploadResponse(session, avatar, ResourceError::FileTooLarge, md5, name, seq, total_size,
+		    trans_size, last, uid);
 		return;
 	}
 
 	//trans_size必须与seq对应的偏移一致；last只能出现在最后一片
-	if (seq < 1 || trans_size <= 0 || trans_size > total_size ||
-		payload_len == 0 || payload_len > MAX_FILE_LEN || (last != 1 && payload_len != MAX_FILE_LEN) ||
-		(last == 1) != (trans_size == total_size)) {
+	if (seq < 1 || trans_size <= 0 || trans_size > total_size || payload_len == 0 ||
+	    payload_len > wire::fileChunkBytes || (last != 1 && payload_len != wire::fileChunkBytes) ||
+	    (last == 1) != (trans_size == total_size)) {
 		SendUploadResponse(session, avatar, ResourceError::FileDataInvalid, md5, name, seq,
-			total_size, trans_size, last, uid);
+		    total_size, trans_size, last, uid);
 		return;
 	}
 
 	const int auth_error = EnsureSessionUser(session, uid, token); //首片校验token，后续校验连接绑定
 	if (auth_error != ErrorCodes::Success) {
-		SendUploadResponse(session, avatar, auth_error, md5, name, seq,
-			total_size, trans_size, last, uid);
+		SendUploadResponse(
+		    session, avatar, auth_error, md5, name, seq, total_size, trans_size, last, uid);
 		return;
 	}
 
@@ -208,17 +215,18 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 	//上传期间先写 .part，最后一片落盘后由文件线程改名，中断的上传不会变成正式资源
 	auto storage = ConfigMgr::Inst().GetStoragePath();
 	boost::filesystem::path file_path =
-		storage / std::to_string(uid) / (name + "." + md5 + UPLOAD_PART_SUFFIX);
+	    storage / std::to_string(uid) / (name + "." + md5 + kUploadPartSuffix);
 
 	//第一片建立进度记录：路径、总大小、是否头像都在此时固定下来
 	std::shared_ptr<FileInfo> file_info;
 	std::unique_lock<std::mutex> progress_lock;
 	if (seq == 1) {
 		static std::array<std::mutex, 64> quota_locks;
-		std::lock_guard<std::mutex> quota_lock(quota_locks[static_cast<unsigned int>(uid) % quota_locks.size()]);
+		std::lock_guard<std::mutex> quota_lock(
+		    quota_locks[static_cast<unsigned int>(uid) % quota_locks.size()]);
 		if (!CheckQuota(uid, name, md5, total_size)) {
 			SendUploadResponse(session, avatar, ResourceError::FileQuotaExceeded, md5, name, seq,
-				total_size, trans_size, last, uid);
+			    total_size, trans_size, last, uid);
 			return;
 		}
 		auto previous = LogicSystem::GetInstance()->GetFileInfo(uid, md5);
@@ -238,27 +246,26 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 		file_info->_accepted_seq = 1; //首片已被逻辑线程接收
 		progress_lock = std::unique_lock(file_info->_mutex);
 		LogicSystem::GetInstance()->AddFileInfo(file_info); //登记到内存进度表
-	}
-	else {
+	} else {
 		//内存没有就查Redis；换连接续传依赖这份记录
 		if (!LogicSystem::GetInstance()->LoadFileInfo(uid, md5, file_info)) {
 			SendUploadResponse(session, avatar, ResourceError::FileNotExists, md5, name, seq,
-				total_size, trans_size, last, uid);
+			    total_size, trans_size, last, uid);
 			return;
 		}
 
 		progress_lock = std::unique_lock(file_info->_mutex);
 		if (LogicSystem::GetInstance()->GetFileInfo(uid, md5) != file_info) {
 			SendUploadResponse(session, avatar, ResourceError::FileSeqInvalid, md5, name, seq,
-				total_size, trans_size, last, uid);
+			    total_size, trans_size, last, uid);
 			return;
 		}
 		//续传必须沿用第一次请求确定的路径与总大小，防止同名请求覆盖别的文件
 		if (file_info->_name != name || file_info->_uid != uid ||
-			file_info->_total_size != total_size || file_info->_avatar != avatar
-			|| file_info->_message_id != chat_msg_id || file_info->_digest != digest) {
+		    file_info->_total_size != total_size || file_info->_avatar != avatar ||
+		    file_info->_message_id != chat_msg_id || file_info->_digest != digest) {
 			SendUploadResponse(session, avatar, ResourceError::FileDataInvalid, md5, name, seq,
-				total_size, trans_size, last, uid);
+			    total_size, trans_size, last, uid);
 			return;
 		}
 
@@ -266,15 +273,15 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 		//落盘由同一文件的文件线程按队列顺序完成，不会写出空洞
 		if (seq != file_info->_accepted_seq + 1) {
 			SendUploadResponse(session, avatar, ResourceError::FileSeqInvalid, md5, name, seq,
-				total_size, trans_size, last, uid);
+			    total_size, trans_size, last, uid);
 			return;
 		}
 		file_info->_accepted_seq = seq; //后续分片可以继续进入窗口
 	}
 
 	//写盘是异步的：文件线程只回结果，这里补齐请求上下文字段再回包
-	auto callback = [session, avatar, md5, name, seq, total_size, trans_size, last, uid]
-		(const Json::Value& result) {
+	auto callback = [session, avatar, md5, name, seq, total_size, trans_size, last, uid](
+	                    const Json::Value& result) {
 		Json::Value response = result; //error 与文件线程产出的字段
 		response["md5"] = md5;
 		response["name"] = name;
@@ -284,12 +291,11 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 		response["last"] = last;
 		response["uid"] = uid;
 		SendResponse(session, response, avatar ? ID_UPLOAD_HEAD_ICON_RSP : ID_UPLOAD_FILE_RSP);
-
 	};
 
-	auto task = std::make_shared<FileTask>(
-		session, uid, file_path.string(), name, md5, seq, total_size, trans_size, last,
-		std::string(payload, payload_len), avatar, std::move(callback));
+	auto task =
+	    std::make_shared<FileTask>(session, uid, file_path.string(), name, md5, seq, total_size,
+	        trans_size, last, std::string(payload, payload_len), avatar, std::move(callback));
 	task->_progress = file_info;
 	task->_digest = digest;
 	task->_chat_msg_id = chat_msg_id;
@@ -302,7 +308,7 @@ void resource::HandleUpload(std::shared_ptr<CSession> session, const std::string
 		if (seq == 1)
 			LogicSystem::GetInstance()->RemoveFileInfo(file_info);
 		SendUploadResponse(session, avatar, ErrorCodes::ServiceUnavailable, md5, name, seq,
-			total_size, trans_size, last, uid);
+		    total_size, trans_size, last, uid);
 	}
 }
 
@@ -315,9 +321,8 @@ void resource::HandleSync(std::shared_ptr<CSession> session, const std::string& 
 	//请求与回包同一种包体：续传同步没有数据段，多带字节说明客户端拼错了
 	const char* payload = nullptr;
 	std::size_t payload_len = 0;
-	if (!SplitFrame(data, root, payload, payload_len) || payload_len != 0
-		|| !root["md5"].isString() || !root["uid"].isInt()
-		|| !root["token"].isString()) {
+	if (!SplitFrame(data, root, payload, payload_len) || payload_len != 0 ||
+	    !root["md5"].isString() || !root["uid"].isInt() || !root["token"].isString()) {
 		SendResponse(session, rtvalue, ID_SYNC_FILE_RSP); //字段不全直接回错误
 		return;
 	}
@@ -362,7 +367,7 @@ namespace {
 //下载回包统一走二进制帧：错误也只有 JSON 头、没有分片。
 //name 与 seq 能确定时一并回传，客户端据此找回本次下载并显示对应错误
 void SendDownloadError(const std::shared_ptr<CSession>& session, int error,
-	const std::string& name = {}, int seq = 0, const std::string& key = {})
+    const std::string& name = {}, int seq = 0, const std::string& key = {})
 {
 	Json::Value header;
 	header["error"] = error;
@@ -383,11 +388,10 @@ void resource::HandleDownload(std::shared_ptr<CSession> session, const std::stri
 	//下载请求同样带头长，数据段必须为空
 	const char* payload = nullptr;
 	std::size_t payload_len = 0;
-	if (!SplitFrame(data, root, payload, payload_len) || payload_len != 0
-		|| !root["uid"].isInt() || !root["token"].isString()
-		|| !root["owner_uid"].isInt() || !root["name"].isString() || !root["seq"].isInt()
-		|| (root.isMember("message_id") && !root["message_id"].isInt64())
-		|| (root.isMember("download_key") && !root["download_key"].isString())) {
+	if (!SplitFrame(data, root, payload, payload_len) || payload_len != 0 || !root["uid"].isInt() ||
+	    !root["token"].isString() || !root["owner_uid"].isInt() || !root["name"].isString() ||
+	    !root["seq"].isInt() || (root.isMember("message_id") && !root["message_id"].isInt64()) ||
+	    (root.isMember("download_key") && !root["download_key"].isString())) {
 		SendDownloadError(session, ErrorCodes::Error_Json); //字段不全，连名字都没有
 		return;
 	}
@@ -405,7 +409,8 @@ void resource::HandleDownload(std::shared_ptr<CSession> session, const std::stri
 	}
 
 	if (!IsSafeName(name) || owner_uid <= 0 || seq < 1) {
-		SendDownloadError(session, ResourceError::FileNameInvalid, name, seq, key); //文件名/归属/序号非法
+		SendDownloadError(
+		    session, ResourceError::FileNameInvalid, name, seq, key); //文件名/归属/序号非法
 		return;
 	}
 
@@ -417,8 +422,8 @@ void resource::HandleDownload(std::shared_ptr<CSession> session, const std::stri
 
 	//逐片检查当前成员资格与消息状态，退群或撤回后即停止继续下载。
 	if (!MysqlDao::GetInstance()->CanAccessResource(uid, owner_uid, name, message_id)) {
-		LOG_WARN << "[resource] download denied requester=" << uid
-			<< " owner=" << owner_uid << " name=" << name;
+		Log::Warn() << "[resource] download denied requester=" << uid << " owner=" << owner_uid
+		            << " name=" << name;
 		//对外与"文件不存在"一致，不向非成员暴露该文件是否存在
 		SendDownloadError(session, ResourceError::FileNotExists, name, seq, key);
 		return;
@@ -426,21 +431,22 @@ void resource::HandleDownload(std::shared_ptr<CSession> session, const std::stri
 
 	//上传与下载统一按归属用户分目录，owner_uid就是上传时的uid
 	auto path = ConfigMgr::Inst().GetStoragePath() / std::to_string(owner_uid) / name;
-	auto callback = [session, name, seq, key](const Json::Value& result, const std::string& payload) {
+	auto callback = [session, name, seq, key](
+	                    const Json::Value& result, const std::string& payload) {
 		//错误时只有error，成功时带 is_last / current_size / total_size 与原始分片
 		Json::Value response = result;
 		response["name"] = name; //客户端按资源名找回本次下载
 		response["seq"] = seq;
 		if (!key.empty())
 			response["download_key"] = key;
-		session->Send(BuildFrame(response, payload.data(), payload.size()),
-			ID_DOWN_LOAD_FILE_RSP);
+		session->Send(BuildFrame(response, payload.data(), payload.size()), ID_DOWN_LOAD_FILE_RSP);
 	};
 
-	auto task = std::make_shared<DownloadTask>(session, path.string(), name, seq, std::move(callback));
+	auto task =
+	    std::make_shared<DownloadTask>(session, path.string(), name, seq, std::move(callback));
 	boost::system::error_code size_error;
 	const auto bytes = boost::filesystem::file_size(path, size_error);
-	task->_small = !size_error && bytes <= 2 * MAX_FILE_LEN;
+	task->_small = !size_error && bytes <= 2 * wire::fileChunkBytes;
 	if (!FileSystem::GetInstance()->PostDownloadTask(std::move(task)))
 		SendDownloadError(session, ErrorCodes::ServiceUnavailable, name, seq, key);
 }

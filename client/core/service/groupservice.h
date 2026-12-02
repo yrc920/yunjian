@@ -1,15 +1,18 @@
 #ifndef GROUPSERVICE_H
 #define GROUPSERVICE_H
 
-#include <QObject>
+#include "core/singleton.h"
+
 #include <QHash>
 #include <QJsonArray>
+#include <QJsonObject>
+#include <QList>
+#include <QObject>
 #include <QString>
 #include <QStringList>
-#include "singleton.h"
 
-// 群聊的协议入口：建群、群资料、群设置与成员管理。
-// 只负责组帧与回包归类；群数据统一落到 UserMgr，界面通过 bridge 读取。
+//群聊的协议入口：建群、群资料、群设置与成员管理。
+//只负责组帧与回包归类；群数据统一落到 UserMgr，界面通过 bridge 读取。
 class GroupService : public QObject, public Singleton<GroupService>
 {
     Q_OBJECT

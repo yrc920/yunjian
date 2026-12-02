@@ -1,23 +1,29 @@
 #include "logic/LogicSystem.h"
-#include "storage/UserCache.h"
-#include "rpc/StatusGrpcClient.h"
-#include "storage/MysqlDao.h"
-#include "protocol/const.h"
-#include "protocol/JsonUtil.h"
-#include "cache/RedisMgr.h"
-#include "session/UserMgr.h"
-#include "rpc/ChatGrpcClient.h"
-#include "session/SessionRouter.h"
-#include "config/ConfigMgr.h"
-#include "transport/CServer.h"
-#include "protocol/RequestValidation.h"
-#include <charconv>
-#include <cstdint>
-#include <ctime>
-#include <map>
-#include "logging/Log.h"
 
-LogicSystem::LogicSystem() :_b_stop(false), _p_server(nullptr), _delivery_stop(false)
+#include "logging/Log.h"
+#include "protocol/JsonUtil.h"
+#include "protocol/Protocol.h"
+#include "protocol/RequestValidation.h"
+#include "session/UserMgr.h"
+#include "storage/MysqlDao.h"
+#include "transport/CServer.h"
+
+#include <cstddef>
+#include <ctime>
+#include <exception>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+
+namespace {
+constexpr int kMaxLogicQueue = 10000; //最大逻辑队列长度
+}
+
+LogicSystem::LogicSystem() : _b_stop(false), _p_server(nullptr), _delivery_stop(false)
 {
 	RegisterCallBacks(); //注册消息处理函数
 	//每个分片一个逻辑线程：数据库慢查询只影响落到该分片的会话，
@@ -29,7 +35,7 @@ LogicSystem::LogicSystem() :_b_stop(false), _p_server(nullptr), _delivery_stop(f
 
 LogicSystem::~LogicSystem()
 {
-    Stop();
+	Stop();
 }
 
 std::pair<std::size_t, std::size_t> LogicSystem::QueueDepth()
@@ -45,13 +51,13 @@ std::pair<std::size_t, std::size_t> LogicSystem::QueueDepth()
 		std::lock_guard<std::mutex> lock(_delivery_mutex);
 		delivery_queued = _delivery_queue.size();
 	}
-	return { logic_queued, delivery_queued };
+	return {logic_queued, delivery_queued};
 }
 
 void LogicSystem::Stop()
 {
-    //停服标志是原子的：各分片在各自锁内检查，不会错过 notify
-    _b_stop.store(true);
+	//停服标志是原子的：各分片在各自锁内检查，不会错过 notify
+	_b_stop.store(true);
 	for (auto& consume : _consumes)
 		consume.notify_all(); //唤醒所有分片
 	for (auto& worker : _workers) {
@@ -68,9 +74,10 @@ void LogicSystem::Stop()
 		_delivery_queue.clear();
 	}
 	_delivery_cv.notify_one();
-	if (_delivery_thread.joinable()) _delivery_thread.join();
+	if (_delivery_thread.joinable())
+		_delivery_thread.join();
 
-    _p_server.reset(); //业务线程退出后释放服务器引用，避免服务器存活时间超过它依赖的主io_context
+	_p_server.reset(); //业务线程退出后释放服务器引用，避免服务器存活时间超过它依赖的主io_context
 }
 
 void LogicSystem::PostDeliveryTask(std::function<void()> task)
@@ -81,7 +88,7 @@ void LogicSystem::PostDeliveryTask(std::function<void()> task)
 			return; //停服后不再排队
 		if (_delivery_queue.size() >= kDeliveryQueueMax) {
 			//对端长时间不可达时只丢实时投递，消息仍在库里，登录同步会补回
-			LOG_WARN << "[delivery] queue full, drop one task";
+			Log::Warn() << "[delivery] queue full, drop one task";
 			return;
 		}
 		_delivery_queue.push_back(std::move(task));
@@ -95,9 +102,7 @@ void LogicSystem::DeliveryLoop()
 		std::function<void()> task;
 		{
 			std::unique_lock<std::mutex> lock(_delivery_mutex);
-			_delivery_cv.wait(lock, [this] {
-				return _delivery_stop || !_delivery_queue.empty();
-			});
+			_delivery_cv.wait(lock, [this] { return _delivery_stop || !_delivery_queue.empty(); });
 			if (_delivery_queue.empty())
 				return; //只有停服且队列已空才退出
 			task = std::move(_delivery_queue.front());
@@ -105,18 +110,18 @@ void LogicSystem::DeliveryLoop()
 		}
 		try {
 			task(); //单条投递失败只记日志，不影响后续任务
-		}
-		catch (const std::exception& error) {
-			LOG_ERROR << "[delivery] task failed: " << error.what();
+		} catch (const std::exception& error) {
+			Log::Error() << "[delivery] task failed: " << error.what();
 		}
 	}
 }
 
-void LogicSystem::PostMsgToQue(std::shared_ptr<LogicNode> msg)
+void LogicSystem::PostMessage(std::shared_ptr<LogicNode> msg)
 {
 	//按会话哈希选分片：同一连接的消息固定落到同一线程，顺序不变；
 	//不同连接可以并行，慢查询不会让所有用户一起排队
-	const std::size_t shard = std::hash<std::string>{}(msg->_session->GetSessionId()) % kLogicShards;
+	const std::size_t shard =
+	    std::hash<std::string>{}(msg->_session->GetSessionId()) % kLogicShards;
 	std::unique_lock<std::mutex> unique_lk(_mutexes[shard]);
 
 	if (_b_stop.load())
@@ -124,11 +129,11 @@ void LogicSystem::PostMsgToQue(std::shared_ptr<LogicNode> msg)
 
 	//队列满说明业务线程已经跟不上。不能静默丢弃：客户端会一直停在"发送中"，
 	//这里按请求 ID + 1 回一个明确错误，让用户知道这条没被处理
-	if (_msg_ques[shard].size() >= MAX_LOGICQUE) {
+	if (_msg_ques[shard].size() >= kMaxLogicQueue) {
 		const auto id = msg->_recvnode->_msg_id;
 		auto session = msg->_session;
 		unique_lk.unlock(); //回包不占队列锁
-		LOG_WARN << "[logic] queue full, reject msg id=" << id << " shard=" << shard;
+		Log::Warn() << "[logic] queue full, reject msg id=" << id << " shard=" << shard;
 		Json::Value response;
 		response["error"] = ErrorCodes::ServiceUnavailable;
 		session->Send(JsonToCompact(response), ResponseId(id));
@@ -142,74 +147,79 @@ void LogicSystem::PostMsgToQue(std::shared_ptr<LogicNode> msg)
 	}
 }
 
-void LogicSystem::SetServer(std::shared_ptr<CServer> pserver) {
-    //主线程在开始处理accept事件前登记服务器，业务线程之后才能检查连接是否仍然有效
-    _p_server = pserver;
+void LogicSystem::SetServer(std::shared_ptr<CServer> pserver)
+{
+	//主线程在开始处理accept事件前登记服务器，业务线程之后才能检查连接是否仍然有效
+	_p_server = pserver;
 }
 
-void LogicSystem::DealMsg(std::size_t shard) {
-    for (;;) {
-        std::shared_ptr<LogicNode> node;
-        {
-            std::unique_lock<std::mutex> lock(_mutexes[shard]);
-            //条件变量等待时释放队列锁，收到通知后重新检查条件，也能处理没有实际消息的虚假唤醒
-            _consumes[shard].wait(lock, [this, shard] {
-                return _b_stop.load() || !_msg_ques[shard].empty();
-            });
-            if (_msg_ques[shard].empty()) return; //停服且本分片已空
-            node = _msg_ques[shard].front();
-            _msg_ques[shard].pop();
-        }
-        //离开作用域后释放队列锁，再执行可能阻塞的数据库或RPC调用，避免IO线程也跟着等待
-        auto session = node->_session;
-        const auto id = node->_recvnode->_msg_id;
-        auto handler = _fun_callbacks.find(id);
-        //消息排队期间连接可能断开或被踢下线，不能只依赖接收消息时的连接状态
-        if (handler == _fun_callbacks.end() || session->IsClosed() ||
-            !_p_server || !_p_server->CheckValid(session->GetSessionId())) continue;
+void LogicSystem::DealMsg(std::size_t shard)
+{
+	for (;;) {
+		std::shared_ptr<LogicNode> node;
+		{
+			std::unique_lock<std::mutex> lock(_mutexes[shard]);
+			//条件变量等待时释放队列锁，收到通知后重新检查条件，也能处理没有实际消息的虚假唤醒
+			_consumes[shard].wait(
+			    lock, [this, shard] { return _b_stop.load() || !_msg_ques[shard].empty(); });
+			if (_msg_ques[shard].empty())
+				return; //停服且本分片已空
+			node = _msg_ques[shard].front();
+			_msg_ques[shard].pop();
+		}
+		//离开作用域后释放队列锁，再执行可能阻塞的数据库或RPC调用，避免IO线程也跟着等待
+		auto session = node->_session;
+		const auto id = node->_recvnode->_msg_id;
+		auto handler = _fun_callbacks.find(id);
+		//消息排队期间连接可能断开或被踢下线，不能只依赖接收消息时的连接状态
+		if (handler == _fun_callbacks.end() || session->IsClosed() || !_p_server ||
+		    !_p_server->CheckValid(session->GetSessionId()))
+			continue;
 
-        //刷屏保护只针对三类消息写入请求；心跳、已读、拉取不受限，
-        //超限回 1105 而不是断开连接，客户端可以降速重试
-        if ((id == ID_TEXT_CHAT_MSG_REQ || id == ID_IMG_CHAT_MSG_REQ
-            || id == ID_RESOURCE_CHAT_MSG_REQ) && !session->AllowMessage()) {
-            Json::Value busy;
-            busy["error"] = ErrorCodes::TooManyRequests;
-            session->Send(JsonToCompact(busy), ResponseId(id));
-            continue;
-        }
-        try {
-            std::string data(node->_recvnode->_data, node->_recvnode->_cur_len);
-            Json::Value root;
-            //先检查JSON语法，再统一检查字段类型、登录状态和操作者uid，handler只处理通过校验的请求
-            auto error = JsonFromString(data, root)
-                ? ValidateChatRequest(id, root, session->GetUserId()) : Error_Json;
-            //会话中有uid并不代表它还是当前登录连接，还要确认UserMgr中的uid确实指向这条会话
-            //这样被新连接替代的会话即使还有排队消息，也不能继续执行好友或聊天操作
-            if (error == Success && id != MSG_CHAT_LOGIN &&
-                UserMgr::GetInstance()->GetSession(session->GetUserId()) != session) {
-                error = TokenInvalid;
-            }
-            if (error != Success) {
-                Json::Value response;
-                response["error"] = error;
-                session->Send(JsonToCompact(response), ResponseId(id));
-                continue;
-            }
-            handler->second(session, id, root);
-        } catch (const std::exception& error) {
-            //异常在单条消息的边界处理，关闭对应连接后继续消费其他消息，避免异常逃出线程导致进程终止
-            LOG_ERROR << "Chat request failed: " << error.what();
-            session->Close();
-            session->DealExceptionSession();
-        }
-    }
+		//刷屏保护只针对三类消息写入请求；心跳、已读、拉取不受限，
+		//超限回 1105 而不是断开连接，客户端可以降速重试
+		if ((id == ID_TEXT_CHAT_MSG_REQ || id == ID_IMG_CHAT_MSG_REQ ||
+		        id == ID_RESOURCE_CHAT_MSG_REQ) &&
+		    !session->AllowMessage()) {
+			Json::Value busy;
+			busy["error"] = ErrorCodes::TooManyRequests;
+			session->Send(JsonToCompact(busy), ResponseId(id));
+			continue;
+		}
+		try {
+			std::string data(node->_recvnode->_data, node->_recvnode->_cur_len);
+			Json::Value root;
+			//先检查JSON语法，再统一检查字段类型、登录状态和操作者uid，handler只处理通过校验的请求
+			auto error = JsonFromString(data, root)
+			                 ? ValidateChatRequest(id, root, session->GetUserId())
+			                 : Error_Json;
+			//会话中有uid并不代表它还是当前登录连接，还要确认UserMgr中的uid确实指向这条会话
+			//这样被新连接替代的会话即使还有排队消息，也不能继续执行好友或聊天操作
+			if (error == Success && id != ID_CHAT_LOGIN &&
+			    UserMgr::GetInstance()->GetSession(session->GetUserId()) != session) {
+				error = TokenInvalid;
+			}
+			if (error != Success) {
+				Json::Value response;
+				response["error"] = error;
+				session->Send(JsonToCompact(response), ResponseId(id));
+				continue;
+			}
+			handler->second(session, id, root);
+		} catch (const std::exception& error) {
+			//异常在单条消息的边界处理，关闭对应连接后继续消费其他消息，避免异常逃出线程导致进程终止
+			Log::Error() << "Chat request failed: " << error.what();
+			session->Close();
+			session->DealExceptionSession();
+		}
+	}
 }
 
 void LogicSystem::RegisterCallBacks()
 {
 	//注册消息处理函数
-	_fun_callbacks[MSG_CHAT_LOGIN] = std::bind(&LogicSystem::LoginHandler, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	_fun_callbacks[ID_CHAT_LOGIN] = std::bind(&LogicSystem::LoginHandler, this,
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 
 	_fun_callbacks[ID_LIST_FRIENDS_REQ] = [this](auto session, const short& id, const auto& root) {
 		ListFriends(std::move(session), id, root);
@@ -217,56 +227,56 @@ void LogicSystem::RegisterCallBacks()
 
 	//注册搜索用户信息处理函数
 	_fun_callbacks[ID_SEARCH_USER_REQ] = std::bind(&LogicSystem::SearchInfo, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 
 	//注册申请添加好友处理函数
 	_fun_callbacks[ID_ADD_FRIEND_REQ] = std::bind(&LogicSystem::AddFriendApply, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 
 	_fun_callbacks[ID_AUTH_FRIEND_REQ] = std::bind(&LogicSystem::AuthFriendApply, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 
 	_fun_callbacks[ID_TEXT_CHAT_MSG_REQ] = std::bind(&LogicSystem::DealChatTextMsg, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	_fun_callbacks[ID_IMG_CHAT_MSG_REQ] = std::bind(&LogicSystem::DealChatImgMsg, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	_fun_callbacks[ID_RESOURCE_CHAT_MSG_REQ] = std::bind(&LogicSystem::DealResourceChatMsg, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	_fun_callbacks[ID_CREATE_PRIVATE_CHAT_REQ] = std::bind(&LogicSystem::CreatePrivateChat, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	_fun_callbacks[ID_LOAD_CHAT_THREAD_REQ] = std::bind(&LogicSystem::LoadChatThreads, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	_fun_callbacks[ID_LOAD_CHAT_MSG_REQ] = std::bind(&LogicSystem::LoadChatMessages, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 
-    _fun_callbacks[ID_HEART_BEAT_REQ] = std::bind(&LogicSystem::HeartBeatHandler, this,
-        std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	_fun_callbacks[ID_HEART_BEAT_REQ] = std::bind(&LogicSystem::HeartBeatHandler, this,
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 
 	_fun_callbacks[ID_UPDATE_PROFILE_REQ] = std::bind(&LogicSystem::UpdateProfile, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	_fun_callbacks[ID_UPDATE_FRIEND_REMARK_REQ] = std::bind(&LogicSystem::UpdateFriendRemark, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	_fun_callbacks[ID_GET_PROFILE_REQ] = std::bind(&LogicSystem::GetProfile, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 
 	//已读上报与撤回：两条都会改变对方看到的状态，需要转发通知
 	_fun_callbacks[ID_MARK_READ_REQ] = std::bind(&LogicSystem::MarkMessagesRead, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	_fun_callbacks[ID_RECALL_MSG_REQ] = std::bind(&LogicSystem::RecallMessage, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	_fun_callbacks[ID_DELETE_FRIEND_REQ] = std::bind(&LogicSystem::DeleteFriend, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	//群聊：建群、群资料、群设置与成员管理
 	_fun_callbacks[ID_CREATE_GROUP_REQ] = std::bind(&LogicSystem::CreateGroup, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	_fun_callbacks[ID_GET_GROUP_INFO_REQ] = std::bind(&LogicSystem::GetGroupInfo, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	_fun_callbacks[ID_UPDATE_GROUP_REQ] = std::bind(&LogicSystem::UpdateGroup, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	_fun_callbacks[ID_GROUP_MEMBER_OP_REQ] = std::bind(&LogicSystem::GroupMemberOp, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 	_fun_callbacks[ID_LOGOUT_REQ] = std::bind(&LogicSystem::LogoutHandler, this,
-		std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
+	    std::placeholders::_1, std::placeholders::_2, std::placeholders::_3);
 }
 
 Json::Value LogicSystem::BuildThreadItem(const ChatThreadInfo& thread) const
@@ -295,8 +305,7 @@ Json::Value LogicSystem::BuildThreadItem(const ChatThreadInfo& thread) const
 		item["my_role"] = thread.my_role;
 		item["muted"] = thread.muted;
 		item["at_me"] = thread.at_me;
-	}
-	else {
+	} else {
 		item["uid"] = thread.peer_uid;
 		item["name"] = thread.peer_name;
 		item["nick"] = thread.peer_nick;

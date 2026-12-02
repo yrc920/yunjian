@@ -1,19 +1,29 @@
 #include "storage/FileWorker.h"
-#include "storage/StoragePathLock.h"
-#include "rpc/ChatGrpcClient.h"
-#include "transfer/LogicSystem.h"
-#include "storage/MysqlDao.h"
+
+#include "cache/CacheKeys.h"
 #include "cache/RedisMgr.h"
-#include "protocol/const.h"
-#include "protocol/JsonUtil.h"
-#include <boost/filesystem.hpp>
-#include <json/json.h>
-#include <fstream>
-#include <array>
-#include <ctime>
-#include <openssl/evp.h>
-#include <iostream>
 #include "logging/Log.h"
+#include "protocol/JsonUtil.h"
+#include "protocol/Protocol.h"
+#include "rpc/ChatGrpcClient.h"
+#include "storage/MysqlDao.h"
+#include "storage/StoragePath.h"
+#include "transfer/LogicSystem.h"
+
+#include <array>
+#include <boost/filesystem.hpp>
+#include <chrono>
+#include <ctime>
+#include <exception>
+#include <fstream>
+#include <iostream>
+#include <json/json.h>
+#include <memory>
+#include <mutex>
+#include <openssl/evp.h>
+#include <string>
+#include <thread>
+#include <utility>
 
 namespace {
 
@@ -34,7 +44,8 @@ void FinishTask(const std::shared_ptr<FileTask>& task, int error, bool complete 
 bool DigestMatches(const boost::filesystem::path& path, const std::string& expected)
 {
 	std::ifstream input(path.string(), std::ios::binary);
-	std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), &EVP_MD_CTX_free);
+	std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(
+	    EVP_MD_CTX_new(), &EVP_MD_CTX_free);
 	if (!input || !context || EVP_DigestInit_ex(context.get(), EVP_md5(), nullptr) != 1)
 		return false;
 	std::array<char, 65536> buffer;
@@ -109,8 +120,8 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 {
 	const auto& file_info = task->_progress;
 	std::lock_guard<std::mutex> progress_lock(file_info->_mutex);
-	if (LogicSystem::GetInstance()->GetFileInfo(task->_uid, task->_md5) != file_info
-		|| task->_seq != file_info->_seq + 1 || task->_seq > file_info->_accepted_seq) {
+	if (LogicSystem::GetInstance()->GetFileInfo(task->_uid, task->_md5) != file_info ||
+	    task->_seq != file_info->_seq + 1 || task->_seq > file_info->_accepted_seq) {
 		Json::Value result;
 		result["error"] = ResourceError::FileSeqInvalid;
 		task->_callback(result);
@@ -119,10 +130,10 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 
 	//偏移必须与seq对应：分片为空、超长或与本片声明的 trans_size 对不上都拒收
 	const std::string& data = task->_data;
-	const long long expected_trans = static_cast<long long>(task->_seq - 1) * MAX_FILE_LEN
-		+ static_cast<long long>(data.size());
-	if (task->_seq < 1 || data.empty() || data.size() > MAX_FILE_LEN
-		|| expected_trans != task->_trans_size) {
+	const long long expected_trans = static_cast<long long>(task->_seq - 1) * wire::fileChunkBytes +
+	                                 static_cast<long long>(data.size());
+	if (task->_seq < 1 || data.empty() || data.size() > wire::fileChunkBytes ||
+	    expected_trans != task->_trans_size) {
 		FinishTask(task, ResourceError::FileDataInvalid); //序号、长度、偏移任一项不符
 		return;
 	}
@@ -132,9 +143,11 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 	std::lock_guard<std::mutex> storage_lock(StoragePathLock(task->_uid, task->_name));
 	bool reused = false;
 	try {
-		const bool final_exists = (task->_seq == 1 || task->_last) && boost::filesystem::exists(final_path);
-		if (final_exists && (boost::filesystem::file_size(final_path) != static_cast<boost::uintmax_t>(task->_total_size)
-			|| !DigestMatches(final_path, task->_digest))) {
+		const bool final_exists =
+		    (task->_seq == 1 || task->_last) && boost::filesystem::exists(final_path);
+		if (final_exists && (boost::filesystem::file_size(final_path) !=
+		                            static_cast<boost::uintmax_t>(task->_total_size) ||
+		                        !DigestMatches(final_path, task->_digest))) {
 			if (task->_seq == 1)
 				LogicSystem::GetInstance()->RemoveFileInfo(file_info);
 			FinishTask(task, ResourceError::FileDataInvalid);
@@ -167,7 +180,7 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 			}
 			std::ofstream outfile(task->_path, mode); //打开目标文件
 			if (!outfile) { //目录权限或磁盘问题
-				LOG_ERROR << "无法打开文件进行写入: " << task->_path;
+				Log::Error() << "无法打开文件进行写入: " << task->_path;
 				FinishTask(task, ResourceError::FileWritePermissionFailed);
 				return;
 			}
@@ -175,7 +188,7 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 			outfile.write(data.data(), static_cast<std::streamsize>(data.size())); //写本片
 			outfile.close();
 			if (!outfile) { //写满磁盘或IO错误
-				LOG_ERROR << "写入文件失败: " << task->_path;
+				Log::Error() << "写入文件失败: " << task->_path;
 				FinishTask(task, ResourceError::FileWritePermissionFailed);
 				return;
 			}
@@ -187,9 +200,8 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 				boost::filesystem::rename(file_path, final_path);
 			}
 		}
-	}
-	catch (std::exception& e) { //文件系统异常不能逃出线程
-		LOG_ERROR << "FileWorker exception: " << e.what();
+	} catch (std::exception& e) { //文件系统异常不能逃出线程
+		Log::Error() << "FileWorker exception: " << e.what();
 		FinishTask(task, ResourceError::FileWritePermissionFailed);
 		return;
 	}
@@ -200,18 +212,17 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 			FinishTask(task, ErrorCodes::ServiceUnavailable);
 			return;
 		}
-	}
-	else if (complete && task->_chat_msg_id > 0) {
+	} else if (complete && task->_chat_msg_id > 0) {
 		//先尝试通知接收方所在的 ChatServer：它会回写消息状态并推送下载通知；
 		//接收方离线或 RPC 不可用时直接写库，保证下次登录仍能看到“已上传”
-		const bool notified = ChatGrpcClient::GetInstance()->NotifyImageReady(
-			task->_chat_msg_id, task->_uid, task->_touid, task->_thread_id, task->_name,
-			task->_unique_id, task->_total_size, task->_thread_type);
+		const bool notified = ChatGrpcClient::GetInstance()->NotifyImageReady(task->_chat_msg_id,
+		    task->_uid, task->_touid, task->_thread_id, task->_name, task->_unique_id,
+		    task->_total_size, task->_thread_type);
 		if (!notified) {
 			const bool updated = MysqlDao::GetInstance()->UpdateChatMessageStatus(
-				task->_chat_msg_id, task->_uid, task->_name);
+			    task->_chat_msg_id, task->_uid, task->_name);
 			if (!updated) {
-				LOG_ERROR << "update chat message status failed, id: " << task->_chat_msg_id;
+				Log::Error() << "update chat message status failed, id: " << task->_chat_msg_id;
 				FinishTask(task, ErrorCodes::ServiceUnavailable);
 				return;
 			}
@@ -233,7 +244,7 @@ void FileWorker::TaskCallback(std::shared_ptr<FileTask> task)
 bool FileWorker::UpdateAvatarInfo(int uid, const std::string& name)
 {
 	if (!MysqlDao::GetInstance()->UpdateUserIcon(uid, name)) { //先写user.icon
-		LOG_ERROR << "update user icon failed, uid: " << uid;
+		Log::Error() << "update user icon failed, uid: " << uid;
 		return false;
 	}
 
@@ -253,15 +264,13 @@ bool FileWorker::UpdateAvatarInfo(int uid, const std::string& name)
 	//与 ChatServer 的资料缓存共用 1 小时 TTL：头像文件名不会永久压在缓存里
 	constexpr int kProfileTtlSeconds = 3600;
 	const std::string profile_text = JsonToCompact(base_root);
-	RedisMgr::GetInstance()->SetEx(USER_BASE_INFO + std::to_string(uid),
-		profile_text, kProfileTtlSeconds);
-	RedisMgr::GetInstance()->SetEx(NAME_INFO + user_info->name,
-		profile_text, kProfileTtlSeconds);
+	RedisMgr::GetInstance()->SetEx(UserProfileKey(uid), profile_text, kProfileTtlSeconds);
+	RedisMgr::GetInstance()->SetEx(UserNameKey(user_info->name), profile_text, kProfileTtlSeconds);
 
 	//头像文件名变了, 让 ChatServer 把新资料推给在线好友; 失败只记日志,
 	//好友下次登录仍会从 2002 回包里拿到新的 icon 文件名
 	if (!ChatGrpcClient::GetInstance()->BroadcastProfileChanged(uid)) {
-		LOG_WARN << "broadcast avatar change failed, uid: " << uid;
+		Log::Warn() << "broadcast avatar change failed, uid: " << uid;
 	}
 	return true;
 }

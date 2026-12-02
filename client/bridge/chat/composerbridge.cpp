@@ -1,7 +1,12 @@
 #include "composerbridge.h"
 
+#include "core/state/usermgr.h"
+
 #include <QBuffer>
+#include <QByteArray>
 #include <QClipboard>
+#include <QColor>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -9,20 +14,27 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QImageReader>
+#include <QIODevice>
+#include <QMetaObject>
+#include <QMimeData>
+#include <QObject>
 #include <QPainter>
 #include <QPointer>
 #include <QSaveFile>
 #include <QSignalBlocker>
-#include <QMimeData>
+#include <QSize>
+#include <QString>
+#include <QStringList>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextDocumentFragment>
 #include <QTextFragment>
 #include <QTextImageFormat>
+#include <QTimer>
+#include <QUrl>
 #include <QUuid>
-
-#include "usermgr.h"
+#include <QVariant>
 
 namespace {
 constexpr int UploadMaxSide = 1600; //上传压缩图的长边上限，点开大图时不至于模糊
@@ -90,14 +102,14 @@ QImage pendingImage()
     return image;
 }
 
-bool replacePendingImage(QTextDocument &doc, const QString &marker, const QString &source,
-                         const QSize &pixels)
+bool replacePendingImage(
+    QTextDocument &doc, const QString &marker, const QString &source, const QSize &pixels)
 {
     for (auto block = doc.begin(); block.isValid(); block = block.next()) {
         for (auto it = block.begin(); !it.atEnd(); ++it) {
             const auto fragment = it.fragment();
-            if (!fragment.isValid() || !fragment.charFormat().isImageFormat()
-                || fragment.charFormat().toImageFormat().name() != marker)
+            if (!fragment.isValid() || !fragment.charFormat().isImageFormat() ||
+                fragment.charFormat().toImageFormat().name() != marker)
                 continue;
             QTextCursor cursor(&doc);
             cursor.setPosition(fragment.position());
@@ -107,7 +119,8 @@ bool replacePendingImage(QTextDocument &doc, const QString &marker, const QStrin
             } else {
                 QTextImageFormat format;
                 format.setName(source);
-                const auto display = pixels.scaled(PreviewMaxWidth, PreviewMaxHeight, Qt::KeepAspectRatio);
+                const auto display =
+                    pixels.scaled(PreviewMaxWidth, PreviewMaxHeight, Qt::KeepAspectRatio);
                 format.setWidth(display.width());
                 format.setHeight(display.height());
                 cursor.insertImage(format);
@@ -151,39 +164,38 @@ ComposerBridge::ComposerBridge(QObject *parent) : QObject(parent)
     });
 
     //设置里清空历史时草稿也一起没了：内存缓存与当前文档都要清，否则切回去又冒出来
-    connect(UserMgr::GetInstance().get(), &UserMgr::DraftsCleared, this,
-            [this](qint64 threadId) {
-                for (auto it = _imageJobs.begin(); it != _imageJobs.end();) {
-                    if (threadId == 0 || it.value() == threadId)
-                        it = _imageJobs.erase(it);
-                    else
-                        ++it;
-                }
-                emit preparingImagesChanged();
-                if (threadId == 0) {
-                    _drafts.clear();
-                    if (!_attachments.isEmpty()) {
-                        _attachments.clear();
-                        emit attachmentsChanged();
-                    }
-                    if (_document) {
-                        const QSignalBlocker blocker(_document);
-                        _document->clear();
-                    }
-                    return;
-                }
-                _drafts.remove(threadId);
-                if (threadId == _draftKey) {
-                    if (!_attachments.isEmpty()) {
-                        _attachments.clear();
-                        emit attachmentsChanged();
-                    }
-                    if (_document) {
-                        const QSignalBlocker blocker(_document);
-                        _document->clear();
-                    }
-                }
-            });
+    connect(UserMgr::GetInstance().get(), &UserMgr::DraftsCleared, this, [this](qint64 threadId) {
+        for (auto it = _imageJobs.begin(); it != _imageJobs.end();) {
+            if (threadId == 0 || it.value() == threadId)
+                it = _imageJobs.erase(it);
+            else
+                ++it;
+        }
+        emit preparingImagesChanged();
+        if (threadId == 0) {
+            _drafts.clear();
+            if (!_attachments.isEmpty()) {
+                _attachments.clear();
+                emit attachmentsChanged();
+            }
+            if (_document) {
+                const QSignalBlocker blocker(_document);
+                _document->clear();
+            }
+            return;
+        }
+        _drafts.remove(threadId);
+        if (threadId == _draftKey) {
+            if (!_attachments.isEmpty()) {
+                _attachments.clear();
+                emit attachmentsChanged();
+            }
+            if (_document) {
+                const QSignalBlocker blocker(_document);
+                _document->clear();
+            }
+        }
+    });
 }
 
 ComposerBridge::~ComposerBridge()
@@ -215,13 +227,14 @@ void ComposerBridge::saveDraft()
             const auto key = imageKey(fragment.charFormat().toImageFormat().name());
             const auto image = _images.constFind(key);
             if (image != _images.cend()) {
-                images.insert(key, QVariantMap{{"path", image->uploadPath},
-                    {"width", image->pixelSize.width()}, {"height", image->pixelSize.height()}});
+                images.insert(key,
+                    QVariantMap{{"path", image->uploadPath}, {"width", image->pixelSize.width()},
+                        {"height", image->pixelSize.height()}});
             }
         }
     }
     const QVariantMap draft{{"html", _document->isEmpty() ? QString() : _document->toHtml()},
-                            {"attachments", _attachments}, {"mentions", mentions}, {"images", images}};
+        {"attachments", _attachments}, {"mentions", mentions}, {"images", images}};
     storeDraft(_draftKey, draft);
 }
 
@@ -285,7 +298,8 @@ int ComposerBridge::insertImage(QQuickTextDocument *document, int position, cons
     return prepareImage(document, position, url.toLocalFile(), {});
 }
 
-int ComposerBridge::prepareImage(QQuickTextDocument *document, int position, const QString &file, const QImage &image)
+int ComposerBridge::prepareImage(
+    QQuickTextDocument *document, int position, const QString &file, const QImage &image)
 {
     if (!document || !document->textDocument() || _draftKey == 0)
         return position;
@@ -320,7 +334,8 @@ int ComposerBridge::prepareImage(QQuickTextDocument *document, int position, con
             reader.setAutoTransform(true);
             const auto size = reader.size();
             if (size.width() > UploadMaxSide || size.height() > UploadMaxSide)
-                reader.setScaledSize(size.scaled(UploadMaxSide, UploadMaxSide, Qt::KeepAspectRatio));
+                reader.setScaledSize(
+                    size.scaled(UploadMaxSide, UploadMaxSide, Qt::KeepAspectRatio));
             input = reader.read();
         }
 
@@ -340,32 +355,37 @@ int ComposerBridge::prepareImage(QQuickTextDocument *document, int position, con
             if (bytes.isEmpty() || thumbnail.isEmpty()) {
                 error = tr("图片压缩失败");
             } else {
-                const QString mime = thumbSuffix == "png" ? QStringLiteral("png") : QStringLiteral("jpeg");
+                const QString mime =
+                    thumbSuffix == "png" ? QStringLiteral("png") : QStringLiteral("jpeg");
                 source = QStringLiteral("data:image/%1;base64,%2")
-                    .arg(mime, QString::fromLatin1(thumbnail.toBase64()));
+                             .arg(mime, QString::fromLatin1(thumbnail.toBase64()));
                 pixels = thumb.size();
-                path = QDir(directory).filePath(id + QLatin1Char('.') + QString::fromLatin1(suffix));
+                path =
+                    QDir(directory).filePath(id + QLatin1Char('.') + QString::fromLatin1(suffix));
                 QSaveFile output(path);
-                if (!QDir().mkpath(directory) || !output.open(QIODevice::WriteOnly)
-                    || output.write(bytes) != bytes.size() || !output.commit()) {
+                if (!QDir().mkpath(directory) || !output.open(QIODevice::WriteOnly) ||
+                    output.write(bytes) != bytes.size() || !output.commit()) {
                     error = tr("无法保存待发送图片");
                     path.clear();
                     source.clear();
                 }
             }
         }
-        QMetaObject::invokeMethod(qApp, [self, marker, source, path, pixels, error] {
-            if (self)
-                self->completeImage(marker, source, path, pixels, error);
-            else if (!path.isEmpty())
-                QFile::remove(path);
-        }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, marker, source, path, pixels, error] {
+                if (self)
+                    self->completeImage(marker, source, path, pixels, error);
+                else if (!path.isEmpty())
+                    QFile::remove(path);
+            },
+            Qt::QueuedConnection);
     });
     return cursor.position();
 }
 
 void ComposerBridge::completeImage(const QString &marker, const QString &source,
-                                  const QString &uploadPath, const QSize &pixels, const QString &error)
+    const QString &uploadPath, const QSize &pixels, const QString &error)
 {
     const auto key = _imageJobs.take(marker);
     emit preparingImagesChanged();
@@ -387,8 +407,9 @@ void ComposerBridge::completeImage(const QString &marker, const QString &source,
             draft.insert("html", doc.isEmpty() ? QString() : doc.toHtml());
             if (!source.isEmpty()) {
                 auto images = draft.value("images").toMap();
-                images.insert(imageKey(source), QVariantMap{{"path", uploadPath},
-                    {"width", pixels.width()}, {"height", pixels.height()}});
+                images.insert(
+                    imageKey(source), QVariantMap{{"path", uploadPath}, {"width", pixels.width()},
+                                          {"height", pixels.height()}});
                 draft.insert("images", images);
             }
             storeDraft(key, draft);
@@ -407,14 +428,10 @@ QString ComposerBridge::fileKind(const QUrl &url) const
     if (!info.isFile() || info.size() <= 0)
         return {};
 
-    static const QStringList images = {
-        QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
-        QStringLiteral("bmp"), QStringLiteral("webp")
-    };
-    static const QStringList videos = {
-        QStringLiteral("mp4"), QStringLiteral("mov"), QStringLiteral("mkv"),
-        QStringLiteral("avi"), QStringLiteral("webm")
-    };
+    static const QStringList images = {QStringLiteral("png"), QStringLiteral("jpg"),
+        QStringLiteral("jpeg"), QStringLiteral("bmp"), QStringLiteral("webp")};
+    static const QStringList videos = {QStringLiteral("mp4"), QStringLiteral("mov"),
+        QStringLiteral("mkv"), QStringLiteral("avi"), QStringLiteral("webm")};
     const QString suffix = info.suffix().toLower();
     if (images.contains(suffix))
         return QStringLiteral("image");
@@ -433,14 +450,15 @@ QVariantList ComposerBridge::clipboardFiles() const
         const QString kind = fileKind(url);
         if (kind.isEmpty())
             continue;
-        result.append(QVariantMap{{QStringLiteral("url"), url.toString()},
-                                  {QStringLiteral("kind"), kind}});
+        result.append(
+            QVariantMap{{QStringLiteral("url"), url.toString()}, {QStringLiteral("kind"), kind}});
     }
     return result;
 }
 
 int ComposerBridge::paste(QQuickTextDocument *document, int position, int selectionEnd)
-{    if (!document || !document->textDocument())
+{
+    if (!document || !document->textDocument())
         return position;
     const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
     if (!mime)
@@ -485,10 +503,12 @@ QVariantList ComposerBridge::parts(QQuickTextDocument *document) const
             if (text.contains(QLatin1Char('@') + it.key()))
                 mentions.append(QString::number(it.value()));
         }
-        result.append(QVariantMap{{"kind", "text"}, {"text", text}, {"mentions", mentions}, {"end", end}});
+        result.append(
+            QVariantMap{{"kind", "text"}, {"text", text}, {"mentions", mentions}, {"end", end}});
         text.clear();
     };
-    for (QTextBlock block = document->textDocument()->begin(); block.isValid(); block = block.next()) {
+    for (QTextBlock block = document->textDocument()->begin(); block.isValid();
+        block = block.next()) {
         if (block != document->textDocument()->begin())
             text += QLatin1Char('\n');
         for (auto it = block.begin(); !it.atEnd(); ++it) {
@@ -510,13 +530,15 @@ QVariantList ComposerBridge::parts(QQuickTextDocument *document) const
                 flush(fragment.position());
                 const auto inserted = _images.constFind(imageKey(source));
                 const QSize pixel = inserted != _images.constEnd()
-                    ? inserted->pixelSize : QSize(qRound(format.width()), qRound(format.height()));
+                                        ? inserted->pixelSize
+                                        : QSize(qRound(format.width()), qRound(format.height()));
                 //一个 fragment 可能包含多个相同图片对象，每个都要带上自己的上传文件
                 for (int i = 0; i < fragment.length(); ++i) {
                     result.append(QVariantMap{
                         {"kind", "image"},
                         {"source", source},
-                        {"upload", inserted != _images.constEnd() ? inserted->uploadPath : QString()},
+                        {"upload",
+                            inserted != _images.constEnd() ? inserted->uploadPath : QString()},
                         {"width", pixel.width()},
                         {"height", pixel.height()},
                         {"end", fragment.position() + i + 1},
@@ -660,8 +682,9 @@ void ComposerBridge::switchConversation(QQuickTextDocument *document, qint64 thr
     const auto images = draft.value("images").toMap();
     for (auto it = images.cbegin(); it != images.cend(); ++it) {
         const auto image = it.value().toMap();
-        _images.insert(it.key(), InsertedImage{image.value("path").toString(),
-            QSize(image.value("width").toInt(), image.value("height").toInt())});
+        _images.insert(
+            it.key(), InsertedImage{image.value("path").toString(),
+                          QSize(image.value("width").toInt(), image.value("height").toInt())});
     }
     {
         const QSignalBlocker blocker(doc);
@@ -676,7 +699,8 @@ void ComposerBridge::switchConversation(QQuickTextDocument *document, qint64 thr
                 const auto marker = fragment.charFormat().toImageFormat().name();
                 if (marker.startsWith(pendingPrefix)) {
                     if (_imageJobs.contains(marker))
-                        doc->addResource(QTextDocument::ImageResource, QUrl(marker), pendingImage());
+                        doc->addResource(
+                            QTextDocument::ImageResource, QUrl(marker), pendingImage());
                     else
                         interruptions.append(marker);
                 }
@@ -704,10 +728,9 @@ void ComposerBridge::switchConversation(QQuickTextDocument *document, qint64 thr
 
 //在光标处插入 "@名字 "：只改文档，光标位置由 QML 按插入长度前移。
 //名字里不能带换行，否则会把一条消息拆成多行
-// 内置表情插成图片：输入框所见即所得，发送时 parts() 再还原成 token 文本
-int ComposerBridge::insertEmoji(QQuickTextDocument *document, int position,
-                                const QString &token, const QUrl &url,
-                                int width, int height)
+//内置表情插成图片：输入框所见即所得，发送时 parts() 再还原成 token 文本
+int ComposerBridge::insertEmoji(QQuickTextDocument *document, int position, const QString &token,
+    const QUrl &url, int width, int height)
 {
     if (!document || !document->textDocument() || token.isEmpty() || width <= 0 || height <= 0)
         return position;
@@ -721,7 +744,7 @@ int ComposerBridge::insertEmoji(QQuickTextDocument *document, int position,
     //按素材比例给宽高：富文本图片会拉伸到给定矩形，正方形会把 122×100 压扁
     format.setWidth(width);
     format.setHeight(height);
-    // alt 既给无障碍用，也是取文本时识别"这是表情而不是图片消息"的依据
+    //alt 既给无障碍用，也是取文本时识别"这是表情而不是图片消息"的依据
     format.setProperty(QTextFormat::ImageAltText, token);
     //每个表情一个唯一格式号，强制相邻同款表情留在各自的 fragment 里
     format.setProperty(EmojiSerialProperty, ++_emojiSerial);
@@ -749,23 +772,22 @@ void ComposerBridge::normalizeEmoji(QQuickTextDocument *document)
         if (!format.isImageFormat())
             continue;
         QTextImageFormat image = format.toImageFormat();
-        if (!image.name().startsWith(QStringLiteral("qrc:/res/emoji/"))
-            || image.property(QTextFormat::ImageAltText).toString().isEmpty()) {
+        if (!image.name().startsWith(QStringLiteral("qrc:/res/emoji/")) ||
+            image.property(QTextFormat::ImageAltText).toString().isEmpty()) {
             continue;
         }
         QTextCursor target(doc);
         target.setPosition(pos);
         //文档末尾的表情后面没有字符，选区终点要夹在有效范围内
-        target.setPosition(qMin(pos + 1, doc->characterCount() - 1),
-                           QTextCursor::KeepAnchor);
+        target.setPosition(qMin(pos + 1, doc->characterCount() - 1), QTextCursor::KeepAnchor);
         image.setProperty(EmojiSerialProperty, ++_emojiSerial);
         target.setCharFormat(image);
     }
     edit.endEditBlock();
 }
 
-bool ComposerBridge::insertMention(QQuickTextDocument *document, int position,
-                                   const QString &name, int uid)
+bool ComposerBridge::insertMention(
+    QQuickTextDocument *document, int position, const QString &name, int uid)
 {
     if (!document || !document->textDocument() || uid <= 0 || name.isEmpty())
         return false;

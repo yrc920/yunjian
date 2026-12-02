@@ -1,24 +1,31 @@
 #include "imagecropper.h"
 
+#include "core/service/fileservice.h"
+#include "core/state/usermgr.h"
+
+#include <cmath>
 #include <QBuffer>
+#include <QByteArray>
+#include <QColor>
 #include <QColorSpace>
 #include <QCursor>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QHoverEvent>
+#include <QImage>
 #include <QImageReader>
+#include <QIODevice>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QSaveFile>
+#include <QSize>
+#include <QString>
+#include <QUrl>
 #include <QWheelEvent>
-#include <cmath>
 #include <utility>
-
-#include "usermgr.h"
-#include "fileservice.h"
 
 namespace {
 constexpr qint64 MaximumFileBytes = 16 * 1024 * 1024;
@@ -87,8 +94,8 @@ bool ImageCropper::loadImage(const QUrl &url)
     QImageReader reader(&file);
     reader.setAutoTransform(true);
     const QByteArray format = reader.format().toLower();
-    if (format != "png" && format != "jpg" && format != "jpeg"
-        && format != "bmp" && format != "webp") {
+    if (format != "png" && format != "jpg" && format != "jpeg" && format != "bmp" &&
+        format != "webp") {
         setError(tr("图片格式不支持，请选择 PNG、JPEG、BMP 或 WebP 图片"));
         return false;
     }
@@ -176,9 +183,10 @@ void ImageCropper::setCrop(const QRectF &crop)
 {
     if (!ready())
         return;
-    const qreal side = qBound(minimumSide(), crop.width(), qreal(qMin(_image.width(), _image.height())));
+    const qreal side =
+        qBound(minimumSide(), crop.width(), qreal(qMin(_image.width(), _image.height())));
     const QRectF bounded(qBound(qreal(0), crop.x(), _image.width() - side),
-                         qBound(qreal(0), crop.y(), _image.height() - side), side, side);
+        qBound(qreal(0), crop.y(), _image.height() - side), side, side);
     if (_crop == bounded && !_preview.isEmpty())
         return;
     _crop = bounded;
@@ -210,8 +218,8 @@ void ImageCropper::zoom(qreal factor)
 {
     if (!ready() || !std::isfinite(factor) || factor <= 0)
         return;
-    const qreal side = qBound(minimumSide(), _crop.width() / factor,
-                             qreal(qMin(_image.width(), _image.height())));
+    const qreal side =
+        qBound(minimumSide(), _crop.width() / factor, qreal(qMin(_image.width(), _image.height())));
     setCrop(QRectF(_crop.center() - QPointF(side / 2, side / 2), QSizeF(side, side)));
 }
 
@@ -246,11 +254,10 @@ void ImageCropper::paint(QPainter *painter)
     painter->drawRect(crop);
     painter->setPen(Qt::NoPen);
     painter->setBrush(_frameColor);
-    const QPointF handles[] = {
-        crop.topLeft(), QPointF(crop.center().x(), crop.top()), crop.topRight(),
-        QPointF(crop.left(), crop.center().y()), QPointF(crop.right(), crop.center().y()),
-        crop.bottomLeft(), QPointF(crop.center().x(), crop.bottom()), crop.bottomRight()
-    };
+    const QPointF handles[] = {crop.topLeft(), QPointF(crop.center().x(), crop.top()),
+        crop.topRight(), QPointF(crop.left(), crop.center().y()),
+        QPointF(crop.right(), crop.center().y()), crop.bottomLeft(),
+        QPointF(crop.center().x(), crop.bottom()), crop.bottomRight()};
     for (const auto &point : handles)
         painter->drawRoundedRect(QRectF(point - QPointF(3, 3), QSizeF(6, 6)), 1, 1);
 }
@@ -261,14 +268,12 @@ ImageCropper::Handle ImageCropper::handleAt(const QPointF &position) const
     if (!ready() || imageRect().isEmpty())
         return Outside;
     const QRectF crop = displayCrop();
-    const std::pair<QPointF, Handle> handles[] = {
-        {crop.topLeft(), TopLeft}, {crop.topRight(), TopRight},
-        {crop.bottomLeft(), BottomLeft}, {crop.bottomRight(), BottomRight},
-        {QPointF(crop.left(), crop.center().y()), Left},
+    const std::pair<QPointF, Handle> handles[] = {{crop.topLeft(), TopLeft},
+        {crop.topRight(), TopRight}, {crop.bottomLeft(), BottomLeft},
+        {crop.bottomRight(), BottomRight}, {QPointF(crop.left(), crop.center().y()), Left},
         {QPointF(crop.right(), crop.center().y()), Right},
         {QPointF(crop.center().x(), crop.top()), Top},
-        {QPointF(crop.center().x(), crop.bottom()), Bottom}
-    };
+        {QPointF(crop.center().x(), crop.bottom()), Bottom}};
     for (const auto &handle : handles) {
         const QPointF offset = position - handle.first;
         if (qAbs(offset.x()) <= HandleRadius && qAbs(offset.y()) <= HandleRadius)
@@ -280,12 +285,28 @@ ImageCropper::Handle ImageCropper::handleAt(const QPointF &position) const
 void ImageCropper::updateCursor(Handle handle)
 {
     switch (handle) {
-    case Inside: setCursor(Qt::SizeAllCursor); break;
-    case Left: case Right: setCursor(Qt::SizeHorCursor); break;
-    case Top: case Bottom: setCursor(Qt::SizeVerCursor); break;
-    case TopLeft: case BottomRight: setCursor(Qt::SizeFDiagCursor); break;
-    case TopRight: case BottomLeft: setCursor(Qt::SizeBDiagCursor); break;
-    default: unsetCursor(); break;
+    case Inside:
+        setCursor(Qt::SizeAllCursor);
+        break;
+    case Left:
+    case Right:
+        setCursor(Qt::SizeHorCursor);
+        break;
+    case Top:
+    case Bottom:
+        setCursor(Qt::SizeVerCursor);
+        break;
+    case TopLeft:
+    case BottomRight:
+        setCursor(Qt::SizeFDiagCursor);
+        break;
+    case TopRight:
+    case BottomLeft:
+        setCursor(Qt::SizeBDiagCursor);
+        break;
+    default:
+        unsetCursor();
+        break;
     }
 }
 
@@ -320,18 +341,24 @@ void ImageCropper::mouseMoveEvent(QMouseEvent *event)
 
     //拖动边或角时保持正方形：以对角为锚点，边长同时受图片边界约束
     const int sx = (_dragHandle == Left || _dragHandle == TopLeft || _dragHandle == BottomLeft) ? -1
-        : (_dragHandle == Right || _dragHandle == TopRight || _dragHandle == BottomRight) ? 1 : 0;
-    const int sy = (_dragHandle == Top || _dragHandle == TopLeft || _dragHandle == TopRight) ? -1
-        : (_dragHandle == Bottom || _dragHandle == BottomLeft || _dragHandle == BottomRight) ? 1 : 0;
+                   : (_dragHandle == Right || _dragHandle == TopRight || _dragHandle == BottomRight)
+                       ? 1
+                       : 0;
+    const int sy =
+        (_dragHandle == Top || _dragHandle == TopLeft || _dragHandle == TopRight)            ? -1
+        : (_dragHandle == Bottom || _dragHandle == BottomLeft || _dragHandle == BottomRight) ? 1
+                                                                                             : 0;
     const qreal anchorX = sx < 0 ? _dragCrop.right() : _dragCrop.left();
     const qreal anchorY = sy < 0 ? _dragCrop.bottom() : _dragCrop.top();
     qreal change = sx ? sx * delta.x() : sy * delta.y();
     if (sx && sy && qAbs(delta.y()) > qAbs(delta.x()))
         change = sy * delta.y();
-    const qreal maximumX = sx ? (sx > 0 ? _image.width() - anchorX : anchorX)
-        : 2 * qMin(_dragCrop.center().x(), _image.width() - _dragCrop.center().x());
-    const qreal maximumY = sy ? (sy > 0 ? _image.height() - anchorY : anchorY)
-        : 2 * qMin(_dragCrop.center().y(), _image.height() - _dragCrop.center().y());
+    const qreal maximumX =
+        sx ? (sx > 0 ? _image.width() - anchorX : anchorX)
+           : 2 * qMin(_dragCrop.center().x(), _image.width() - _dragCrop.center().x());
+    const qreal maximumY =
+        sy ? (sy > 0 ? _image.height() - anchorY : anchorY)
+           : 2 * qMin(_dragCrop.center().y(), _image.height() - _dragCrop.center().y());
     const qreal side = qBound(minimumSide(), _dragCrop.width() + change, qMin(maximumX, maximumY));
     const qreal x = sx ? (sx > 0 ? anchorX : anchorX - side) : _dragCrop.center().x() - side / 2;
     const qreal y = sy ? (sy > 0 ? anchorY : anchorY - side) : _dragCrop.center().y() - side / 2;
@@ -372,7 +399,7 @@ void ImageCropper::wheelEvent(QWheelEvent *event)
         return;
     }
     const qreal delta = event->angleDelta().y() != 0 ? event->angleDelta().y() / 120.0
-                                                   : event->pixelDelta().y() / 40.0;
+                                                     : event->pixelDelta().y() / 40.0;
     zoom(std::pow(1.12, delta));
     event->accept();
 }
@@ -386,14 +413,31 @@ void ImageCropper::keyPressEvent(QKeyEvent *event)
     }
     const qreal step = event->modifiers().testFlag(Qt::ShiftModifier) ? 10 : 1;
     switch (event->key()) {
-    case Qt::Key_Left: moveCrop(-step, 0); break;
-    case Qt::Key_Right: moveCrop(step, 0); break;
-    case Qt::Key_Up: moveCrop(0, -step); break;
-    case Qt::Key_Down: moveCrop(0, step); break;
-    case Qt::Key_Plus: case Qt::Key_Equal: zoom(1.1); break;
-    case Qt::Key_Minus: zoom(1 / 1.1); break;
-    case Qt::Key_Home: resetCrop(); break;
-    default: QQuickPaintedItem::keyPressEvent(event); return;
+    case Qt::Key_Left:
+        moveCrop(-step, 0);
+        break;
+    case Qt::Key_Right:
+        moveCrop(step, 0);
+        break;
+    case Qt::Key_Up:
+        moveCrop(0, -step);
+        break;
+    case Qt::Key_Down:
+        moveCrop(0, step);
+        break;
+    case Qt::Key_Plus:
+    case Qt::Key_Equal:
+        zoom(1.1);
+        break;
+    case Qt::Key_Minus:
+        zoom(1 / 1.1);
+        break;
+    case Qt::Key_Home:
+        resetCrop();
+        break;
+    default:
+        QQuickPaintedItem::keyPressEvent(event);
+        return;
     }
     event->accept();
 }

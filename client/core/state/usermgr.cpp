@@ -1,14 +1,26 @@
 #include "usermgr.h"
-#include "localstore.h"
-#include "log.h"
-#include "global.h"
-#include <QDir>
+
+#include "chatdata.h"
+#include "core/store/localstore.h"
+#include "groupdata.h"
+#include "protocol/Protocol.h"
+#include "userdata.h"
+
+#include <memory>
+#include <mutex>
+#include <QByteArray>
 #include <QDateTime>
-#include <QJsonDocument>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QIODevice>
+#include <QJsonDocument>
+#include <QObject>
 #include <QStandardPaths>
+#include <QString>
 #include <QTextDocument>
+#include <QVariant>
+#include <utility>
 
 namespace {
 constexpr qint64 MaxAvatarBytes = 4 * 1024 * 1024;
@@ -17,8 +29,8 @@ constexpr qint64 MaxAvatarBytes = 4 * 1024 * 1024;
 bool isAvatarPng(const QByteArray &png)
 {
     static const QByteArray signature("\x89PNG\r\n\x1a\n", 8);
-    if (png.size() <= signature.size() + 8 || png.size() > MaxAvatarBytes
-        || !png.startsWith(signature))
+    if (png.size() <= signature.size() + 8 || png.size() > MaxAvatarBytes ||
+        !png.startsWith(signature))
         return false;
     return png.mid(png.size() - 8, 4) == QByteArrayLiteral("IEND");
 }
@@ -60,22 +72,25 @@ QString draftPreview(const QVariantMap &draft)
     if (!text.isEmpty())
         return text.left(120);
     if (has_object)
-        return html.contains(QStringLiteral("qrc:/res/emoji/")) ? QStringLiteral("[表情]") : QStringLiteral("[图片]");
+        return html.contains(QStringLiteral("qrc:/res/emoji/")) ? QStringLiteral("[表情]")
+                                                                : QStringLiteral("[图片]");
     const auto attachments = draft.value("attachments").toList();
     if (attachments.isEmpty())
         return {};
     const QString name = attachments.first().toMap().value("name").toString();
-    return attachments.size() == 1 ? name
-        : QObject::tr("%1 等 %2 个附件").arg(name).arg(attachments.size());
+    return attachments.size() == 1
+               ? name
+               : QObject::tr("%1 等 %2 个附件").arg(name).arg(attachments.size());
 }
 }
 
 UserMgr::UserMgr() : _user_info(nullptr)
 {
-
 }
 
-UserMgr::~UserMgr() {}
+UserMgr::~UserMgr()
+{
+}
 
 //登录后先恢复本机头像；服务端 icon 仍保留，换设备时作为兜底
 void UserMgr::SetUserInfo(std::shared_ptr<UserInfo> user_info)
@@ -217,8 +232,8 @@ void UserMgr::RestoreFromCache()
 
     const auto friends = store->LoadFriends();
     for (const auto &item : friends) {
-        auto info = std::make_shared<FriendInfo>(item.uid, item.name, item.nick, item.icon,
-                                                 item.sex, item.signature, item.remark);
+        auto info = std::make_shared<FriendInfo>(
+            item.uid, item.name, item.nick, item.icon, item.sex, item.signature, item.remark);
         info->_tags = item.tags;
         info->_is_friend = item.is_friend;
         info->_chat_thread->_thread_id = 0;
@@ -248,15 +263,15 @@ void UserMgr::RestoreFromCache()
         auto group = _group_map.value(item.thread_id);
         if (!group)
             continue;
-        group->_member_map.insert(item.uid,
-            GroupMember(item.uid, item.name, item.nick, item.icon, item.sex,
-                        item.role, item.group_nick, item.joined_at));
+        group->_member_map.insert(
+            item.uid, GroupMember(item.uid, item.name, item.nick, item.icon, item.sex, item.role,
+                          item.group_nick, item.joined_at));
     }
 
     const auto threads = store->LoadThreads();
     for (const auto &item : threads) {
         std::shared_ptr<ChatThreadData> data;
-        if (item.thread_type == static_cast<int>(ChatThreadKind::Group)) {
+        if (item.thread_type == static_cast<int>(ThreadType::Group)) {
             auto group = _group_map.value(item.thread_id);
             if (!group)
                 continue;
@@ -278,8 +293,7 @@ void UserMgr::RestoreFromCache()
         data->_thread_id = item.thread_id;
         data->_pinned = item.pinned;
         //群免打扰来自 grp，不覆盖；thread.muted 只服务单聊
-        data->_muted = item.thread_type == static_cast<int>(ChatThreadKind::Group)
-            ? false : item.muted;
+        data->_muted = item.thread_type == static_cast<int>(ThreadType::Group) ? false : item.muted;
         data->_hidden = item.hidden;
         const auto draft = decodeDraft(item.draft);
         data->_draft_preview = draftPreview(draft);
@@ -292,8 +306,7 @@ void UserMgr::RestoreFromCache()
         //预览只放形状，不读资源、不触发下载；真正打开会话时再按窗口取消息
         if (!item.last_text.isEmpty() || item.last_type != 0) {
             auto message = std::make_shared<TextChatData>(QString(), item.last_text,
-                item.last_sender, item.peer_uid, 0, item.thread_id,
-                ChatMessageStatus::Sent);
+                item.last_sender, item.peer_uid, 0, item.thread_id, ChatMessageStatus::Sent);
             message->_msg_type = static_cast<ChatMsgType>(item.last_type);
             message->_time = item.last_time;
             message->_file_name = item.last_name;

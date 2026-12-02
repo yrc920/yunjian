@@ -108,7 +108,7 @@ MessageListView {
         if (following)
             pendingNew = 0
 
-        //分页由滚动方向触发。头部的坐标会随变高消息和前插行变化
+        // 分页由滚动方向触发。头部的坐标会随变高消息和前插行变化
         const top = headerItem ? headerItem.y : originY
         if ((delta < 0 && hasOlder && contentY - top < 120)
                 || (delta > 0 && hasNewer && atEnd))
@@ -121,7 +121,7 @@ MessageListView {
             return
         paging = true
 
-        //记录视口中的现有消息，前插后按同一行保留像素位置
+        // 记录视口中的现有消息，前插后按同一行保留像素位置
         let anchor = null
         if (older) {
             for (let y = 0; y < height && !anchor; y += 8)

@@ -1,27 +1,28 @@
 #pragma once
-// 逻辑系统：按会话分派到多个 LogicWorker，并保存上传进度
+//逻辑系统：按会话分派到多个 LogicWorker，并保存上传进度
 //
 
-#include "util/Singleton.h"
+#include "protocol/ResourceData.h"
 #include "transport/CSession.h"
-#include "protocol/data.h"
-#include "protocol/const.h"
-#include <vector>
-#include <memory>
+#include "util/Singleton.h"
+
+#include <chrono>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
-#include <chrono>
+#include <vector>
 
 class LogicWorker;
 
 class LogicSystem : public Singleton<LogicSystem>
 {
 	friend class Singleton<LogicSystem>;
+
 public:
 	~LogicSystem();
 
-	void PostMsgToQue(std::shared_ptr<LogicNode> msg); //按会话ID分派到一个LogicWorker
+	void PostMessage(std::shared_ptr<LogicNode> msg); //按会话ID分派到一个LogicWorker
 	void Stop(); //停止并回收所有逻辑线程
 
 	void AddFileInfo(std::shared_ptr<FileInfo> info); //登记一次上传的进度

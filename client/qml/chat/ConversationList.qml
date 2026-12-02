@@ -49,7 +49,8 @@ ListView {
         height: conversationList.compactIndex ? 56 : Theme.listRowHeight
         readonly property bool chosen: (conversationList.visiblePane === ChatBridge.ChatPage
             || conversationList.visiblePane === ChatBridge.GroupInfoPage
-            || (conversationList.controller.mode === ChatBridge.ChatMode && conversationList.visiblePane === ChatBridge.FriendInfoPage))
+            || (conversationList.controller.mode === ChatBridge.ChatMode
+                && conversationList.visiblePane === ChatBridge.FriendInfoPage))
             && (group ? model.threadId > 0 && conversationList.controller.currentThreadId === model.threadId
                       : model.uid > 0 && conversationList.controller.currentUid === model.uid)
         readonly property bool group: model.kind === 2
@@ -94,8 +95,8 @@ ListView {
         // 会话菜单只做"整理"，不再重复点击行就能完成的"发消息"。
         // 删除好友属于关系操作，只留在好友资料页，避免在列表里误触
         function openMenu(px, py) {
-            //先把当前行的事实抓成常量：菜单开着时列表可能因新消息重排，
-            //闭包不能再依赖已经失效的 delegate model
+            // 先把当前行的事实抓成常量：菜单开着时列表可能因新消息重排，
+            // 闭包不能再依赖已经失效的 delegate model
             const threadId = model.threadId
             const kind = model.kind
             const title = model.displayName
@@ -106,7 +107,7 @@ ListView {
                 { text: pinned ? "取消置顶" : "置顶会话", icon: "pin",
                   action: () => conversationList.controller.setThreadPinned(threadId, !pinned) }
             ]
-            //单聊免打扰是本地设置；群免打扰仍在群资料页，避免两套状态打架
+            // 单聊免打扰是本地设置；群免打扰仍在群资料页，避免两套状态打架
             if (!isGroupRow) {
                 items.push({ text: muted ? "消息免打扰：开" : "消息免打扰",
                              icon: muted ? "bellOff" : "bell",
@@ -201,7 +202,7 @@ ListView {
             width: Math.max(0, parent.width - (convAvatar.x + convAvatar.width + 12) - 24)
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6
-            // 宽度切换时淡入淡出：展开/收起不再是一帧换一套布局
+            // 索引栏收起时先淡出文字。
             opacity: conversationList.compactIndex ? 0 : 1
             // 收起时留到动画结束再隐藏，文字才有时间淡出
             visible: !conversationList.compactIndex || conversationList.indexAnimating
@@ -214,7 +215,7 @@ ListView {
                 Text {
                     id: convName
                     anchors.left: parent.left
-                    //群标记占在名字与时间之间，名字先让位给这两个标记
+                    // 群标记占在名字与时间之间，名字先让位给这两个标记
                     anchors.right: convTime.left
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
@@ -238,7 +239,7 @@ ListView {
                     Behavior on opacity { NumberAnimation { duration: 100 } }
                 }
 
-                // 悬停时接替时间的位置：三点与名字同一条中线，不再整体居中
+                // 时间和菜单共用行尾位置。
                 Rectangle {
                     id: convMore
                     anchors.right: parent.right

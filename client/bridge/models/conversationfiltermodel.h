@@ -1,17 +1,16 @@
 #ifndef CONVERSATIONFILTERMODEL_H
 #define CONVERSATIONFILTERMODEL_H
 
+#include <QObject>
 #include <QSortFilterProxyModel>
+#include <QString>
 #include <QtQml/qqmlregistration.h>
 
 class ConversationModel;
 
-/**
- * @brief 会话列表的本地筛选：只筛会话名与最后一条消息，不触发服务端搜索。
- *
- * 聊天窗口绑这个代理；转发弹层仍读完整的 ConversationModel，
- * 因此筛选不会让“可转发的会话”变少。
- */
+//会话列表的本地筛选：只筛会话名与最后一条消息，不触发服务端搜索。
+//聊天窗口绑这个代理；转发弹层仍读完整的 ConversationModel，
+//因此筛选不会让“可转发的会话”变少。
 class ConversationFilterModel : public QSortFilterProxyModel
 {
     Q_OBJECT
@@ -27,7 +26,6 @@ public:
     int count() const;
     QString filterText() const;
     void setFilterText(const QString &text);
-
 
 signals:
     void countChanged();

@@ -1,25 +1,20 @@
 #ifndef LOCALSTORE_H
 #define LOCALSTORE_H
 
-#include <QString>
-#include <QStringList>
-#include <QVector>
+#include "core/singleton.h"
+
+#include <memory>
 #include <QSqlDatabase>
 #include <QSqlQuery>
-#include <memory>
-#include "singleton.h"
+#include <QString>
+#include <QStringList>
+#include <QVariant>
+#include <QVector>
 
-/******************************************************************************
- *
- * @file       localstore.h
- * @brief      本地缓存库：会话、消息、好友、群与成员的 SQLite 持久化
- *
- * 服务端仍是唯一权威：这里只保存"已经拿到过的数据"，用于重启后立刻可读、
- * 断线可翻历史、登录只拉增量。库文件按账号隔离，损坏时删掉重同步即可。
- *
- * 连接只允许在创建它的线程（主线程）使用，Qt 的 QSqlDatabase 不支持跨线程。
- *
- *****************************************************************************/
+//本地缓存库：会话、消息、好友、群与成员的 SQLite 持久化
+//服务端仍是唯一权威：这里只保存"已经拿到过的数据"，用于重启后立刻可读、
+//断线可翻历史、登录只拉增量。库文件按账号隔离，损坏时删掉重同步即可。
+//连接只允许在创建它的线程（主线程）使用，Qt 的 QSqlDatabase 不支持跨线程。
 
 //一条消息在库里的形态：字段与 TextChatData 一一对应，瞬态字段（传输进度、
 //本地路径）不入库，读回时由 ChatService 按资源名重新推导
@@ -124,12 +119,12 @@ public:
     int OwnerUid() const { return _uid; }
     QString DatabasePath() const { return _path; }
 
-    // ---- 会话 ----
+    //---- 会话 ----
     void EnsureThread(qint64 thread_id, int thread_type, int peer_uid);
     //服务端只给出最后活动时间时用它：只前进不后退，避免把预览时间改小
     void SaveThreadTime(qint64 thread_id, qint64 last_time);
-    void SaveThreadPreview(qint64 thread_id, qint64 last_time, const QString &text,
-                           int type, int sender, const QString &file_name, bool recalled = false);
+    void SaveThreadPreview(qint64 thread_id, qint64 last_time, const QString &text, int type,
+        int sender, const QString &file_name, bool recalled = false);
     //按库里最后一条消息重算预览：撤回、删除之后会话行不能还显示旧内容
     void RefreshThreadPreview(qint64 thread_id);
     void SaveThreadUnread(qint64 thread_id, int unread, bool at_me);
@@ -142,22 +137,20 @@ public:
     bool ContainsMessage(qint64 message_id) const;
     bool IsMessageHidden(qint64 thread_id, const QString &client_id) const;
 
-
-    // ---- 消息 ----
+    //---- 消息 ----
     //一页消息与游标在同一个事务里提交：崩溃后不会出现"游标前进了、消息缺了一页"
     bool SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
-                      const QVector<StoredMessage> &batch, qint64 cursor, bool changes = false);
-    void SaveMessage(qint64 thread_id, int thread_type, int peer_uid,
-                     const StoredMessage &message);
+        const QVector<StoredMessage> &batch, qint64 cursor, bool changes = false);
+    void SaveMessage(qint64 thread_id, int thread_type, int peer_uid, const StoredMessage &message);
     //回执：把本地占位行补上服务端消息号；冲突说明同步先落了库，删掉本地占位即可
     void UpdateMessageAck(qint64 thread_id, const QString &client_msg_id, qint64 server_id,
-                          qint64 created_at, int status);
+        qint64 created_at, int status);
     void MarkRecalled(qint64 server_id, const QString &recalled_text);
     void MarkReadTo(qint64 thread_id, int self_uid, qint64 up_to_message_id);
     void DeleteMessage(qint64 thread_id, const QString &client_msg_id);
     //批量删除本机消息：优先按服务端消息号，未回执消息按客户端 ID；删完重算会话预览
-    void DeleteMessages(qint64 thread_id, const QVector<qint64> &server_ids,
-                        const QStringList &client_ids);
+    void DeleteMessages(
+        qint64 thread_id, const QVector<qint64> &server_ids, const QStringList &client_ids);
     //清空一个会话的消息但保留游标：清完不会在下一次登录又被全量拉回来
     void ClearThreadMessages(qint64 thread_id);
     //清空所有会话的消息，保留会话、好友、群与游标
@@ -165,16 +158,16 @@ public:
     //取最近 limit 条（含未回执的本地消息），按消息号升序返回
     QVector<StoredMessage> LoadNewest(qint64 thread_id, int limit, bool *has_more) const;
     //按消息号向前或向后取一页，始终按升序返回
-    QVector<StoredMessage> LoadPage(qint64 thread_id, qint64 anchor_id, int limit,
-                                   bool older, bool *has_more) const;
+    QVector<StoredMessage> LoadPage(
+        qint64 thread_id, qint64 anchor_id, int limit, bool older, bool *has_more) const;
     //本机已缓存文本消息的模糊搜索；thread_id 为 0 表示全部会话
-    QVector<MessageSearchHit> SearchMessages(const QString &keyword, qint64 thread_id,
-                                             int limit) const;
+    QVector<MessageSearchHit> SearchMessages(
+        const QString &keyword, qint64 thread_id, int limit) const;
     QString HistoryFilePath() const { return _db.isOpen() ? _db.databaseName() : QString(); }
-    static QVector<MessageSearchHit> SearchHistoryFile(const QString &path, const QString &keyword,
-                                                       qint64 threadId, int limit);
+    static QVector<MessageSearchHit> SearchHistoryFile(
+        const QString &path, const QString &keyword, qint64 threadId, int limit);
 
-    // ---- 好友与群 ----
+    //---- 好友与群 ----
     void SaveFriend(const StoredFriend &item);
     void SaveFriends(const QVector<StoredFriend> &items);
     void SetFriendActive(int uid, bool active); //删好友只置标志，历史会话仍可读
@@ -190,12 +183,12 @@ public:
 private:
     LocalStore();
 
-    bool openAt(int uid);  //建立连接并设置 PRAGMA，不含建表
-    bool migrate();        //按 user_version 逐级建表，新库从 0 走到当前版本
+    bool openAt(int uid); //建立连接并设置 PRAGMA，不含建表
+    bool migrate(); //按 user_version 应用结构变更
     bool createSchemaV1();
-    bool upgradeSchemaV2(); //v2：会话预览补 last_recalled，撤回后列表不再显示旧正文
-    bool upgradeSchemaV3(); //v3：群补 left_state，被移出/解散后仍能保留历史
-    bool upgradeSchemaV4(); //v4：会话补置顶/免打扰/隐藏，支持本机整理会话
+    bool upgradeSchemaV2();
+    bool upgradeSchemaV3();
+    bool upgradeSchemaV4();
     void applyPragmas();
     //SQL 失败时把驱动给出的原始错误一起打出来：只打语句本身很难定位是语法还是约束
     static QVariant textValue(const QString &value);

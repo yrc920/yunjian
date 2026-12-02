@@ -1,14 +1,21 @@
 #include "http/CServer.h"
+
 #include "http/HttpConnection.h"
-#include "network/IOContextPool.h"
 #include "logging/Log.h"
+#include "network/IOContextPool.h"
+
+#include <exception>
+#include <memory>
+#include <utility>
 
 CServer::CServer(net::io_context& ioc, unsigned short& port, std::shared_ptr<TlsContext> tls)
-	: _acceptor(ioc, tcp::endpoint(tcp::v4(), port)), _tls(std::move(tls)) {
+    : _acceptor(ioc, tcp::endpoint(tcp::v4(), port)), _tls(std::move(tls))
+{
 	//acceptor:监听服务器所有地址对应端口的连接
 }
 
-void CServer::Start() {
+void CServer::Start()
+{
 	auto self = shared_from_this();
 	//从IOContextPool中获取一个io_context对象
 	auto& io_context = IOContextPool::GetInstance()->GetIOContext();
@@ -27,10 +34,9 @@ void CServer::Start() {
 			//成功接受连接后, 由HttpConnection对象来管理这个连接, 开始处理连接
 			new_con->Start();
 
-			self->Start(); //继续监听
-		}
-		catch (std::exception& exp) {
-			LOG_ERROR << "accept loop failed: " << exp.what();
+			self->Start();
+		} catch (std::exception& exp) {
+			Log::Error() << "accept loop failed: " << exp.what();
 		}
 	});
 }

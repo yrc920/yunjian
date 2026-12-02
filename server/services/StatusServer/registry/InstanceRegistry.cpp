@@ -1,14 +1,19 @@
 #include "registry/InstanceRegistry.h"
-#include "config/ConfigMgr.h"
+
 #include "cache/RedisMgr.h"
+#include "config/ConfigMgr.h"
+#include "logging/Log.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
+#include <map>
 #include <sstream>
-#include <iostream>
-#include "logging/Log.h"
+#include <string>
+#include <vector>
 
 namespace {
+constexpr int kInstanceTtlSeconds = 90;
 
 //注册：保留已有的负载与 draining 状态，只覆盖地址与容量
 //这样进程重启不会把运维设置的"下线中"抹掉，负载也不会瞬间归零后抢到大量新连接
@@ -42,7 +47,7 @@ return 1
 
 std::string InstanceKey(const std::string& name)
 {
-	return std::string(INSTANCEPREFIX) + name;
+	return "inst_" + name;
 }
 
 int ParseInt(const std::map<std::string, std::string>& fields, const std::string& key, int fallback)
@@ -70,7 +75,7 @@ InstanceRegistry::InstanceRegistry()
 			_allowed.push_back(word);
 	}
 	if (_allowed.empty())
-		LOG_ERROR << "[instance] 请在 [chatservers] Name 中配置聊天实例";
+		Log::Error() << "[instance] 请在 [chatservers] Name 中配置聊天实例";
 }
 
 InstanceRegistry& InstanceRegistry::Inst()
@@ -85,10 +90,10 @@ bool InstanceRegistry::Allowed(const std::string& name) const
 }
 
 bool InstanceRegistry::Register(const std::string& name, const std::string& host,
-	const std::string& rpc_host, int client_port, int rpc_port, int capacity,
-	int& heartbeat_seconds, bool& draining)
+    const std::string& rpc_host, int client_port, int rpc_port, int capacity,
+    int& heartbeat_seconds, bool& draining)
 {
-	heartbeat_seconds = INSTANCE_HEARTBEAT_SECONDS;
+	heartbeat_seconds = kInstanceHeartbeatSeconds;
 	draining = false;
 	if (name.empty() || host.empty() || client_port <= 0 || rpc_port <= 0)
 		return false;
@@ -96,7 +101,7 @@ bool InstanceRegistry::Register(const std::string& name, const std::string& host
 	const std::string control_host = rpc_host.empty() ? host : rpc_host;
 
 	if (!Allowed(name)) {
-		LOG_WARN << "[instance] register rejected name=" << name << " not in whitelist";
+		Log::Warn() << "[instance] register rejected name=" << name << " not in whitelist";
 		return false;
 	}
 
@@ -104,13 +109,10 @@ bool InstanceRegistry::Register(const std::string& name, const std::string& host
 	if (capacity <= 0)
 		capacity = 1000;
 
-	const std::vector<std::string> keys{ InstanceKey(name) };
-	const std::vector<std::string> args{
-		host, control_host, std::to_string(client_port), std::to_string(rpc_port),
-		std::to_string(capacity),
-		std::to_string(std::time(nullptr)),
-		std::to_string(INSTANCE_TTL_SECONDS * 1000)
-	};
+	const std::vector<std::string> keys{InstanceKey(name)};
+	const std::vector<std::string> args{host, control_host, std::to_string(client_port),
+	    std::to_string(rpc_port), std::to_string(capacity), std::to_string(std::time(nullptr)),
+	    std::to_string(kInstanceTtlSeconds * 1000)};
 
 	auto* reply = RedisMgr::GetInstance()->Eval(kRegisterScript, keys, args);
 	const bool ok = reply && reply->type == REDIS_REPLY_INTEGER && reply->integer == 1;
@@ -119,8 +121,8 @@ bool InstanceRegistry::Register(const std::string& name, const std::string& host
 		InstanceInfo info;
 		if (Get(name, info))
 			draining = info.draining;
-		LOG_INFO << "[instance] registered name=" << name << " " << host << ":"
-			<< client_port << " rpc=" << rpc_port;
+		Log::Info() << "[instance] registered name=" << name << " " << host << ":" << client_port
+		            << " rpc=" << rpc_port;
 	}
 	return ok;
 }
@@ -130,7 +132,7 @@ bool InstanceRegistry::Unregister(const std::string& name)
 	if (name.empty())
 		return false;
 	const bool removed = RedisMgr::GetInstance()->Del(InstanceKey(name));
-	LOG_INFO << "[instance] unregistered name=" << name;
+	Log::Info() << "[instance] unregistered name=" << name;
 	return removed;
 }
 
@@ -140,11 +142,9 @@ bool InstanceRegistry::Heartbeat(const std::string& name, int conns, int session
 	if (name.empty())
 		return false;
 
-	const std::vector<std::string> keys{ InstanceKey(name) };
-	const std::vector<std::string> args{
-		std::to_string(std::max(conns, 0)), std::to_string(std::max(sessions, 0)),
-		std::to_string(INSTANCE_TTL_SECONDS * 1000)
-	};
+	const std::vector<std::string> keys{InstanceKey(name)};
+	const std::vector<std::string> args{std::to_string(std::max(conns, 0)),
+	    std::to_string(std::max(sessions, 0)), std::to_string(kInstanceTtlSeconds * 1000)};
 
 	auto* reply = RedisMgr::GetInstance()->Eval(kHeartbeatScript, keys, args);
 	if (!reply || reply->type != REDIS_REPLY_ARRAY || reply->elements < 2) {
@@ -162,12 +162,12 @@ bool InstanceRegistry::Drain(const std::string& name, int grace_seconds)
 	if (name.empty())
 		return false;
 	//宽限期至少保留一个注册周期，避免实例还没收到通知就被清掉
-	const int ttl = std::max(grace_seconds, INSTANCE_TTL_SECONDS);
-	auto* reply = RedisMgr::GetInstance()->Eval(kDrainScript, { InstanceKey(name) },
-		{ std::to_string(ttl * 1000) });
+	const int ttl = std::max(grace_seconds, kInstanceTtlSeconds);
+	auto* reply = RedisMgr::GetInstance()->Eval(
+	    kDrainScript, {InstanceKey(name)}, {std::to_string(ttl * 1000)});
 	const bool ok = reply && reply->type == REDIS_REPLY_INTEGER && reply->integer == 1;
 	freeReplyObject(reply);
-	LOG_INFO << "[instance] drain name=" << name << " grace=" << ttl << "s";
+	Log::Info() << "[instance] drain name=" << name << " grace=" << ttl << "s";
 	return ok;
 }
 
@@ -184,8 +184,8 @@ bool InstanceRegistry::Get(const std::string& name, InstanceInfo& info)
 	info.name = name;
 	info.host = host->second;
 	auto rpc_host = fields.find("rpc_host");
-	info.rpc_host = (rpc_host != fields.end() && !rpc_host->second.empty())
-		? rpc_host->second : info.host;
+	info.rpc_host =
+	    (rpc_host != fields.end() && !rpc_host->second.empty()) ? rpc_host->second : info.host;
 	info.client_port = ParseInt(fields, "client_port", 0);
 	info.rpc_port = ParseInt(fields, "rpc_port", 0);
 	info.capacity = ParseInt(fields, "capacity", 1000);
@@ -212,8 +212,8 @@ bool InstanceRegistry::Pick(InstanceInfo& info)
 	const auto instances = List();
 	bool found = false;
 	for (const auto& candidate : instances) {
-		if (candidate.draining || candidate.host.empty() ||
-			candidate.client_port <= 0 || candidate.rpc_port <= 0)
+		if (candidate.draining || candidate.host.empty() || candidate.client_port <= 0 ||
+		    candidate.rpc_port <= 0)
 			continue;
 		if (!found) {
 			info = candidate;
@@ -221,8 +221,10 @@ bool InstanceRegistry::Pick(InstanceInfo& info)
 			continue;
 		}
 		//按 sessions/capacity 比较，用交叉相乘避免浮点误差
-		const long long lhs = static_cast<long long>(candidate.sessions) * std::max(info.capacity, 1);
-		const long long rhs = static_cast<long long>(info.sessions) * std::max(candidate.capacity, 1);
+		const long long lhs =
+		    static_cast<long long>(candidate.sessions) * std::max(info.capacity, 1);
+		const long long rhs =
+		    static_cast<long long>(info.sessions) * std::max(candidate.capacity, 1);
 		if (lhs < rhs || (lhs == rhs && candidate.name < info.name)) {
 			info = candidate;
 		}

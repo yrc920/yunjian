@@ -1,10 +1,20 @@
 #include "messagemodel.h"
 
-#include <ctime>
+#include "core/state/chatdata.h"
+#include "core/state/userdata.h"
+#include "core/state/usermgr.h"
+#include "core/timeformat.h"
+#include "protocol/Protocol.h"
 
-#include "usermgr.h"
-#include "userdata.h"
-#include "timeformat.h"
+#include <ctime>
+#include <memory>
+#include <QAbstractListModel>
+#include <QByteArray>
+#include <QHash>
+#include <QObject>
+#include <QString>
+#include <QVariant>
+#include <vector>
 
 MessageModel::MessageModel(QObject *parent) : QAbstractListModel(parent)
 {
@@ -28,11 +38,11 @@ MessageModel::MessageModel(QObject *parent) : QAbstractListModel(parent)
             emit dataChanged(index(row, 0), index(row, 0), {NameRole, SenderNameRole});
     };
     connect(mgr, &UserMgr::FriendRelationChanged, this, [this, refreshNames](int uid) {
-        if (_kind == static_cast<int>(ChatThreadKind::Private) && uid == _peerUid)
+        if (_kind == static_cast<int>(ThreadType::Private) && uid == _peerUid)
             refreshNames();
     });
     connect(mgr, &UserMgr::FriendProfileChanged, this, [this, refreshNames](int uid) {
-        if (_kind == static_cast<int>(ChatThreadKind::Private) && uid == _peerUid)
+        if (_kind == static_cast<int>(ThreadType::Private) && uid == _peerUid)
             refreshNames();
     });
     connect(mgr, &UserMgr::UserProfileChanged, this, refreshNames);
@@ -42,11 +52,11 @@ MessageModel::MessageModel(QObject *parent) : QAbstractListModel(parent)
     });
 }
 
-// 切换当前会话：同一个会话重复调用直接返回，否则点一次当前会话就会重置模型
+//切换当前会话：同一个会话重复调用直接返回，否则点一次当前会话就会重置模型
 void MessageModel::setConversation(qint64 thread_id, int kind, int peer_uid)
 {
-    if (thread_id == _threadId && kind == _kind && peer_uid == _peerUid
-        && (thread_id != 0 || peer_uid != 0))
+    if (thread_id == _threadId && kind == _kind && peer_uid == _peerUid &&
+        (thread_id != 0 || peer_uid != 0))
         return;
     beginResetModel();
     _threadId = thread_id;
@@ -95,15 +105,15 @@ int MessageModel::rowForMessage(qint64 message_id) const
 std::shared_ptr<ChatThreadData> MessageModel::threadData() const
 {
     auto *mgr = UserMgr::GetInstance().get();
-    if (_kind == static_cast<int>(ChatThreadKind::Group))
+    if (_kind == static_cast<int>(ThreadType::Group))
         return mgr->ThreadData(_threadId);
     if (auto info = mgr->GetFriendById(_peerUid))
         return info->_chat_thread;
     return mgr->ThreadData(_threadId);
 }
 
-// 记录当前行顺序和状态，供下一次变更做前缀比较
-void MessageModel::syncCache(const std::vector<std::shared_ptr<TextChatData>>& msgs)
+//记录当前行顺序和状态，供下一次变更做前缀比较
+void MessageModel::syncCache(const std::vector<std::shared_ptr<TextChatData>> &msgs)
 {
     _cachedCount = static_cast<int>(msgs.size());
     _cachedIds.resize(_cachedCount);
@@ -127,11 +137,11 @@ int MessageModel::rowCount(const QModelIndex &parent) const
     return _cachedCount;
 }
 
-// 按角色取字段；isSelf 决定气泡左右，群聊还要给出送者名字与头像
+//按角色取字段；isSelf 决定气泡左右，群聊还要给出送者名字与头像
 QVariant MessageModel::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid() || index.model() != this || index.column() != 0
-        || index.row() < 0 || index.row() >= rowCount())
+    if (!index.isValid() || index.model() != this || index.column() != 0 || index.row() < 0 ||
+        index.row() >= rowCount())
         return {};
     auto thread = threadData();
     if (!thread || index.row() >= static_cast<int>(thread->_chat_msgs.size()))
@@ -144,7 +154,8 @@ QVariant MessageModel::data(const QModelIndex &index, int role) const
         return {};
 
     switch (role) {
-    case TextRole: return msg->_msg_content;
+    case TextRole:
+        return msg->_msg_content;
     case TimeTextRole: {
         //返回空串而不是无效 QVariant：QML 里 model.timeText.length 不能读 undefined
         if (msg->_time <= 0)
@@ -152,8 +163,7 @@ QVariant MessageModel::data(const QModelIndex &index, int role) const
         //与上一条间隔不到 5 分钟就沿用上一条的时间条，避免每句都挂一个时间
         if (index.row() > 0) {
             const auto &prev = thread->_chat_msgs.at(index.row() - 1);
-            if (prev && prev->_time > 0
-                && msg->_time - prev->_time < TimeFormat::kSeparatorSeconds)
+            if (prev && prev->_time > 0 && msg->_time - prev->_time < TimeFormat::kSeparatorSeconds)
                 return QString();
         }
         return TimeFormat::messageTime(msg->_time);
@@ -171,7 +181,7 @@ QVariant MessageModel::data(const QModelIndex &index, int role) const
     }
     case StatusTextRole: {
         //群里不做逐条已读，只有单聊才给"已读/未读"结论
-        if (_kind != static_cast<int>(ChatThreadKind::Private))
+        if (_kind != static_cast<int>(ThreadType::Private))
             return QString();
         //只有"自己发的最后一条"值得给结论：一屏十几条都挂状态，噪声大于信息
         if (msg->_recalled || msg->_from_uid != self_uid)
@@ -180,24 +190,28 @@ QVariant MessageModel::data(const QModelIndex &index, int role) const
             return QString();
         if (index.row() != _lastOwnRow)
             return QString();
-        return msg->_status == ChatMessageStatus::Read
-            ? QStringLiteral("已读") : QStringLiteral("未读");
+        return msg->_status == ChatMessageStatus::Read ? QStringLiteral("已读")
+                                                       : QStringLiteral("未读");
     }
     case CanRetryRole:
         return msg->_status == ChatMessageStatus::Failed && !msg->_recalled;
     case RecallTextRole:
         //只有自己撤回的文本才有可编辑的原文
-        return msg->_recalled && msg->_from_uid == self_uid
-            ? msg->_recalled_text : QString();
-    case SelfRole: return msg->_from_uid == self_uid;
-    case FromUidRole: return msg->_from_uid;
-    case ImageSourceRole: return msg->_imageSource;
-    case ImageWidthRole: return msg->_imageWidth;
-    case ImageHeightRole: return msg->_imageHeight;
+        return msg->_recalled && msg->_from_uid == self_uid ? msg->_recalled_text : QString();
+    case SelfRole:
+        return msg->_from_uid == self_uid;
+    case FromUidRole:
+        return msg->_from_uid;
+    case ImageSourceRole:
+        return msg->_imageSource;
+    case ImageWidthRole:
+        return msg->_imageWidth;
+    case ImageHeightRole:
+        return msg->_imageHeight;
     case AvatarRole: {
         if (msg->_from_uid == self_uid)
             return mgr->GetIcon();
-        if (_kind == static_cast<int>(ChatThreadKind::Group))
+        if (_kind == static_cast<int>(ThreadType::Group))
             return mgr->GroupSenderIcon(_threadId, msg->_from_uid);
         auto friend_info = mgr->GetFriendById(_peerUid);
         return friend_info ? friend_info->_icon : QString();
@@ -210,11 +224,11 @@ QVariant MessageModel::data(const QModelIndex &index, int role) const
                 return QString();
             return DisplayName(QString(), self->_nick, self->_name);
         }
-        if (_kind == static_cast<int>(ChatThreadKind::Group))
+        if (_kind == static_cast<int>(ThreadType::Group))
             return mgr->GroupSenderName(_threadId, msg->_from_uid);
         auto friend_info = mgr->GetFriendById(_peerUid);
-        return friend_info ? DisplayName(friend_info->_back, friend_info->_nick,
-                                         friend_info->_name) : QString();
+        return friend_info ? DisplayName(friend_info->_back, friend_info->_nick, friend_info->_name)
+                           : QString();
     }
     case StatusRole:
         return static_cast<int>(msg->_status);
@@ -238,24 +252,25 @@ QVariant MessageModel::data(const QModelIndex &index, int role) const
         if (index.row() == 0 || msg->_time <= 0)
             return true;
         const auto &prev = thread->_chat_msgs[index.row() - 1];
-        return !prev || prev->_recalled || prev->_msg_type == ChatMsgType::System
-            || prev->_from_uid != msg->_from_uid || prev->_time <= 0 || prev->_time > msg->_time
-            || msg->_time - prev->_time >= TimeFormat::kSeparatorSeconds;
+        return !prev || prev->_recalled || prev->_msg_type == ChatMsgType::System ||
+               prev->_from_uid != msg->_from_uid || prev->_time <= 0 || prev->_time > msg->_time ||
+               msg->_time - prev->_time >= TimeFormat::kSeparatorSeconds;
     }
     case ShowSenderRole:
-        return _kind == static_cast<int>(ChatThreadKind::Group)
-            && msg->_from_uid != self_uid && msg->_msg_type != ChatMsgType::System;
+        return _kind == static_cast<int>(ThreadType::Group) && msg->_from_uid != self_uid &&
+               msg->_msg_type != ChatMsgType::System;
     case SystemRole:
         return msg->_msg_type == ChatMsgType::System;
     case MentionedRole:
         return msg->_mentions.contains(QString::number(self_uid));
     case KindRole:
         return _kind;
-    default: return {};
+    default:
+        return {};
     }
 }
 
-// 暴露给 QML 的角色名
+//暴露给 QML 的角色名
 QHash<int, QByteArray> MessageModel::roleNames() const
 {
     return {
@@ -302,13 +317,12 @@ QVariantMap MessageModel::get(int row) const
     return map;
 }
 
-// 当前会话消息变化：顺序不变时按增量插入或按行刷新，只有重排/缩表才 reset
+//当前会话消息变化：顺序不变时按增量插入或按行刷新，只有重排/缩表才 reset
 void MessageModel::onConversationChanged(qint64 thread_id, int peer_uid)
 {
-    const bool group = _kind == static_cast<int>(ChatThreadKind::Group);
+    const bool group = _kind == static_cast<int>(ThreadType::Group);
     const bool match = group ? thread_id == _threadId
-                             : (thread_id == _threadId
-                                || (peer_uid != 0 && peer_uid == _peerUid));
+                             : (thread_id == _threadId || (peer_uid != 0 && peer_uid == _peerUid));
     if (!match)
         return;
 
@@ -342,7 +356,7 @@ void MessageModel::onConversationChanged(qint64 thread_id, int peer_uid)
             emit countChanged();
             return;
         }
-        // 行数与顺序都没变，只可能是状态/内容更新；按行刷新，不重建列表
+        //行数与顺序都没变，只可能是状态/内容更新；按行刷新，不重建列表
         if (newCount > 0) {
             syncCache(msgs);
             emit dataChanged(index(0, 0), index(newCount - 1, 0));
@@ -370,7 +384,7 @@ void MessageModel::onConversationChanged(qint64 thread_id, int peer_uid)
         }
     }
 
-    // 数量减少，或待确认消息拿到 message_id 后改变了位置
+    //数量减少，或待确认消息拿到 message_id 后改变了位置
     beginResetModel();
     syncCache(msgs);
     endResetModel();

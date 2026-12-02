@@ -1,10 +1,18 @@
 #include "transport/CServer.h"
-#include "network/IOContextPool.h"
-#include <iostream>
+
 #include "logging/Log.h"
+#include "network/IOContextPool.h"
+
+#include <memory>
+#include <mutex>
+#include <spdlog/spdlog.h>
+#include <string>
+#include <utility>
+#include <vector>
 
 CServer::CServer(boost::asio::io_context& io_context, short port, std::shared_ptr<TlsContext> tls)
-	: _port(port), _acceptor(io_context, tcp::endpoint(tcp::v4(), port)), _tls(std::move(tls)) //监听所有IPv4地址
+    //监听所有IPv4地址
+    : _port(port), _acceptor(io_context, tcp::endpoint(tcp::v4(), port)), _tls(std::move(tls))
 {
 	spdlog::info("tcp listening on :{}{}", _port, _tls ? " (tls)" : "");
 	StartAccept(); //先挂第一个accept
@@ -15,7 +23,8 @@ CServer::~CServer()
 	Stop(); //析构时保证acceptor与会话都关掉
 }
 
-void CServer::HandleAccept(std::shared_ptr<CSession> session, const boost::system::error_code& error)
+void CServer::HandleAccept(
+    std::shared_ptr<CSession> session, const boost::system::error_code& error)
 {
 	if (!error) { //连接建立成功
 		//停服时acceptor可能已经交出最后一个连接，这里直接关掉，不再登记
@@ -28,9 +37,8 @@ void CServer::HandleAccept(std::shared_ptr<CSession> session, const boost::syste
 			_sessions.emplace(session->GetSessionId(), session); //先登记
 		}
 		session->Start(); //再开始读，避免首帧先于登记到达
-	}
-	else { //accept失败通常是acceptor已关闭
-		LOG_INFO << "session accept failed, error is " << error.message();
+	} else { //accept失败通常是acceptor已关闭
+		Log::Info() << "session accept failed, error is " << error.message();
 	}
 
 	//一次只挂一个accept，处理完继续挂下一个，形成接受循环
@@ -45,8 +53,8 @@ void CServer::StartAccept()
 
 	auto& io_context = IOContextPool::GetInstance()->GetIOContext(); //轮询一个IO线程
 	auto session = std::make_shared<CSession>(io_context, this, _tls); //新会话属于该IO线程
-	_acceptor.async_accept(session->GetSocket(),
-		std::bind(&CServer::HandleAccept, this, session, std::placeholders::_1)); //异步等待下一个连接
+	_acceptor.async_accept(session->GetSocket(), std::bind(&CServer::HandleAccept, this, session,
+	                                                 std::placeholders::_1)); //异步等待下一个连接
 }
 
 void CServer::ClearSession(std::string session_id)

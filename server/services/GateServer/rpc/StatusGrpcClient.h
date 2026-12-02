@@ -1,13 +1,18 @@
 #pragma once
-// Grpc客户端类, 用于通过RPC调用Grpc服务器获取聊天服务器信息
+//Grpc客户端类, 用于通过RPC调用Grpc服务器获取聊天服务器信息
 //
 
-#include "http/const.h"
-#include "util/Singleton.h"
-#include <grpcpp/grpcpp.h>
 #include "message.grpc.pb.h"
 #include "message.pb.h"
+#include "util/Singleton.h"
+
+#include <atomic>
 #include <condition_variable>
+#include <grpcpp/grpcpp.h>
+#include <memory>
+#include <mutex>
+#include <queue>
+#include <string>
 
 class StatusConPool; //连接池类, 用于管理Grpc连接(前置声明)
 
@@ -24,13 +29,13 @@ class StatusGrpcClient : public Singleton<StatusGrpcClient>
 public:
 	void DisconnectRevokedSession(int uid, int reason);
 	~StatusGrpcClient() {} //允许Singleton类访问StatusGrpcClient的析构函数
-	GetChatServerRsp GetChatServer(int uid, const std::string& resume_token = {}); //通过RPC调用Grpc服务器获取聊天服务器信息
+	//通过RPC调用Grpc服务器获取聊天服务器信息
+	GetChatServerRsp GetChatServer(int uid, const std::string& resume_token = {});
 
 private:
 	StatusGrpcClient();
 
 	std::unique_ptr<StatusConPool> pool_; //连接池对象, 用于管理Grpc连接
-
 };
 
 class StatusConPool

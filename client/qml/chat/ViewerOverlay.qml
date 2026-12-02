@@ -6,14 +6,14 @@ import QtMultimedia
 Item {
     id: root
 
-    property string kind: "" //image / video
+    property string kind: "" // image / video
     property string source: ""
     property string title: ""
     property string errorText: ""
     property real zoom: 1
     property real panX: 0
     property real panY: 0
-    property var items: [] //当前会话的图片与已下载视频，按消息顺序
+    property var items: [] // 当前会话的图片与已下载视频，按消息顺序
     property int index: -1
     property string notice: ""
 
@@ -45,14 +45,14 @@ Item {
         forceActiveFocus()
         Qt.callLater(function() {
             if (root.kind !== "video" || root.source !== url)
-                return //连续翻页时旧回调不能覆盖当前视频
+                return // 连续翻页时旧回调不能覆盖当前视频
             player.stop()
             player.source = url
             player.play()
         })
     }
 
-    //打开一组媒体：start 是当前消息在列表里的下标
+    // 打开一组媒体：start 是当前消息在列表里的下标
     function openPlaylist(list, start) {
         items = list || []
         if (items.length === 0)
@@ -65,7 +65,7 @@ Item {
         const item = items[index]
         if (!item)
             return
-        //标题只显示当前媒体的名字；不拼“第几张/共几张”，避免大列表里反复算总数
+        // 标题只显示当前媒体的名字；不拼“第几张/共几张”，避免大列表里反复算总数
         const label = item.title || ""
         if (item.type === 2)
             openVideo(item.url, label)
@@ -73,7 +73,7 @@ Item {
             openImage(item.url, label)
     }
 
-    //首尾不循环，明确提示已经到头，避免误以为没有上一张/下一张
+    // 首尾不循环，明确提示已经到头，避免误以为没有上一张/下一张
     function step(delta) {
         if (items.length === 0)
             return
@@ -127,13 +127,13 @@ Item {
         color: "#F20C1218"
     }
 
-    //点击空白处关闭；图片/视频控件在上层，不会被这个区域抢走
+    // 点击空白处关闭；图片/视频控件在上层，不会被这个区域抢走
     MouseArea {
         anchors.fill: parent
         onClicked: root.close()
     }
 
-    //图片：视口内缩放与拖拽
+    // 图片：视口内缩放与拖拽
     Item {
         id: imageViewport
         visible: root.kind === "image"
@@ -182,7 +182,7 @@ Item {
         }
     }
 
-    //视频画面
+    // 视频画面
     VideoOutput {
         id: videoOutput
         visible: root.kind === "video"
@@ -220,7 +220,7 @@ Item {
         font.pixelSize: 13
     }
 
-    //图片底部缩放工具
+    // 图片底部缩放工具
     Row {
         visible: root.kind === "image"
         anchors.horizontalCenter: parent.horizontalCenter
@@ -281,7 +281,7 @@ Item {
         }
     }
 
-    //视频播放控制
+    // 视频播放控制
     Item {
         id: videoControls
         visible: root.kind === "video"
@@ -327,7 +327,7 @@ Item {
             font.pixelSize: 10
         }
 
-        //进度条：点击任意位置跳转
+        // 进度条：点击任意位置跳转
         Rectangle {
             id: progressTrack
             anchors.left: positionText.right
@@ -369,7 +369,7 @@ Item {
         }
     }
 
-    //左右切换：同一会话的图片与已下载视频串成一个列表，首尾给出提示
+    // 左右切换：同一会话的图片与已下载视频串成一个列表，首尾给出提示
     Rectangle {
         id: prevButton
         visible: root.items.length > 1
@@ -424,7 +424,7 @@ Item {
         }
     }
 
-    //关闭按钮浮动在右上角，不再单独占一行
+    // 关闭按钮浮动在右上角，不再单独占一行
     Rectangle {
         id: closeButton
         anchors.right: parent.right

@@ -1,18 +1,23 @@
 #pragma once
-// Grpc客户端类, 负责与其他聊天服务器进行通信
+//Grpc客户端类, 负责与其他聊天服务器进行通信
 //
 
-#include "protocol/const.h"
-#include "util/Singleton.h"
-#include <grpcpp/grpcpp.h> 
 #include "message.grpc.pb.h"
 #include "message.pb.h"
-#include <queue>
-#include "protocol/data.h"
-#include <json/json.h>
-#include <json/value.h>
-#include <json/reader.h>
+#include "protocol/ChatData.h"
+#include "util/Singleton.h"
+
+#include <atomic>
 #include <condition_variable>
+#include <grpcpp/grpcpp.h>
+#include <json/json.h>
+#include <json/reader.h>
+#include <json/value.h>
+#include <memory>
+#include <mutex>
+#include <queue>
+#include <string>
+#include <unordered_map>
 
 using grpc::Channel;
 using grpc::Status;
@@ -34,7 +39,7 @@ using message::GroupEventReq;
 using message::GroupEventRsp;
 class ChatConPool; //连接池类, 用于管理Grpc连接(前置声明)
 
-class ChatGrpcClient :public Singleton<ChatGrpcClient>
+class ChatGrpcClient : public Singleton<ChatGrpcClient>
 {
 	friend class Singleton<ChatGrpcClient>; //允许Singleton类访问ChatGrpcClient的私有成员
 public:
@@ -42,9 +47,10 @@ public:
 
 	//通知好友服务器添加好友
 	AddFriendRsp NotifyAddFriend(std::string server_ip, const AddFriendReq& req);
-	AuthFriendRsp NotifyAuthFriend(std::string server_ip, const AuthFriendReq& req); //通知好友服务器验证好友请求
-	TextChatMsgRsp NotifyTextChatMsg(std::string server_ip,
-		const TextChatMsgReq& req, const Json::Value& rtvalue);
+	//通知好友服务器验证好友请求
+	AuthFriendRsp NotifyAuthFriend(std::string server_ip, const AuthFriendReq& req);
+	TextChatMsgRsp NotifyTextChatMsg(
+	    std::string server_ip, const TextChatMsgReq& req, const Json::Value& rtvalue);
 	//把某人的资料变更推给对端实例上的好友, 一次携带多个 uid
 	ProfileChangedRsp NotifyProfileChanged(std::string server_ip, const ProfileChangedReq& req);
 	//会话事件（已读/撤回）转给对方所在实例

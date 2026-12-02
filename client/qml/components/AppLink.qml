@@ -16,5 +16,12 @@ Text {
     Accessible.name: text
     Keys.onReturnPressed: clicked()
     Keys.onSpacePressed: clicked()
-    MouseArea { id: area; anchors.fill: parent; anchors.margins: -4; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.clicked() }
+    MouseArea {
+        id: area
+        anchors.fill: parent
+        anchors.margins: -4
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.clicked()
+    }
 }

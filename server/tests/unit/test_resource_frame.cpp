@@ -1,16 +1,16 @@
-// 资源通道帧编码与文件名约束的回归用例
+//资源通道帧编码与文件名约束的回归用例
 //
-// 客户端与服务端共用这套规则：4 字节头长 + JSON 头 + 原始分片。
-// 这里的边界值（头长、文件名、md5）都曾经是真实故障点，改动 ResourceFrame.h
-// 后必须重新跑一遍，尤其是「头长超过包体」与「头长接近 UINT32_MAX」两条。
+//客户端与服务端共用这套规则：4 字节头长 + JSON 头 + 原始分片。
+//这里的边界值（头长、文件名、md5）都曾经是真实故障点，改动 ResourceFrame.h
+//后必须重新跑一遍，尤其是「头长超过包体」与「头长接近 UINT32_MAX」两条。
 
 #include "protocol/ResourceFrame.h"
+#include "TestSupport.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <string>
-
-#include "TestSupport.h"
 
 namespace {
 
@@ -29,21 +29,20 @@ std::string Bytes(std::initializer_list<unsigned char> values)
 //按客户端的方式拼一个包体：4 字节大端头长 + 其余内容
 std::string Frame(std::uint32_t header_len, const std::string& rest)
 {
-	return Bytes({
-		static_cast<unsigned char>((header_len >> 24) & 0xFF),
-		static_cast<unsigned char>((header_len >> 16) & 0xFF),
-		static_cast<unsigned char>((header_len >> 8) & 0xFF),
-		static_cast<unsigned char>(header_len & 0xFF) }) + rest;
+	return Bytes({static_cast<unsigned char>((header_len >> 24) & 0xFF),
+	           static_cast<unsigned char>((header_len >> 16) & 0xFF),
+	           static_cast<unsigned char>((header_len >> 8) & 0xFF),
+	           static_cast<unsigned char>(header_len & 0xFF)}) +
+	       rest;
 }
 
 //模拟客户端解析服务端回包时读取头长
 std::uint32_t ReadHeaderLen(const std::string& frame)
 {
 	const auto* bytes = reinterpret_cast<const unsigned char*>(frame.data());
-	return (static_cast<std::uint32_t>(bytes[0]) << 24)
-		| (static_cast<std::uint32_t>(bytes[1]) << 16)
-		| (static_cast<std::uint32_t>(bytes[2]) << 8)
-		| static_cast<std::uint32_t>(bytes[3]);
+	return (static_cast<std::uint32_t>(bytes[0]) << 24) |
+	       (static_cast<std::uint32_t>(bytes[1]) << 16) |
+	       (static_cast<std::uint32_t>(bytes[2]) << 8) | static_cast<std::uint32_t>(bytes[3]);
 }
 
 Json::Value Header(const std::string& name, int seq, bool last)
@@ -60,7 +59,7 @@ Json::Value Header(const std::string& name, int seq, bool last)
 static void roundTripsBinaryPayload()
 {
 	//含 NUL 与高位字节：分片是原始字节，任何一次按字符串处理都会截断
-	const std::string payload = Bytes({ 0x00, 0x01, 0xFF, 0xFE }) + " binary " + Bytes({ 0x7F });
+	const std::string payload = Bytes({0x00, 0x01, 0xFF, 0xFE}) + " binary " + Bytes({0x7F});
 	const auto frame = BuildFrame(Header("a.bin", 3, true), payload.data(), payload.size());
 	CHECK(frame.size() > payload.size());
 
@@ -217,16 +216,16 @@ static void rejectsUnsafeNames()
 
 int main()
 {
-    return test::Run({
-        {"roundTripsBinaryPayload", roundTripsBinaryPayload},
-        {"acceptsEmptyPayload", acceptsEmptyPayload},
-        {"countsJsonBytes", countsJsonBytes},
-        {"rejectsShortBody", rejectsShortBody},
-        {"rejectsZeroOrOversizeHeader", rejectsZeroOrOversizeHeader},
-        {"rejectsIncompleteHeader", rejectsIncompleteHeader},
-        {"rejectsOverflowingLength", rejectsOverflowingLength},
-        {"rejectsNonObjectHeader", rejectsNonObjectHeader},
-        {"validatesMd5", validatesMd5},
-        {"rejectsUnsafeNames", rejectsUnsafeNames},
-    });
+	return test::Run({
+	    {"roundTripsBinaryPayload", roundTripsBinaryPayload},
+	    {"acceptsEmptyPayload", acceptsEmptyPayload},
+	    {"countsJsonBytes", countsJsonBytes},
+	    {"rejectsShortBody", rejectsShortBody},
+	    {"rejectsZeroOrOversizeHeader", rejectsZeroOrOversizeHeader},
+	    {"rejectsIncompleteHeader", rejectsIncompleteHeader},
+	    {"rejectsOverflowingLength", rejectsOverflowingLength},
+	    {"rejectsNonObjectHeader", rejectsNonObjectHeader},
+	    {"validatesMd5", validatesMd5},
+	    {"rejectsUnsafeNames", rejectsUnsafeNames},
+	});
 }

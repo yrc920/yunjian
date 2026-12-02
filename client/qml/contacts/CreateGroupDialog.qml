@@ -213,8 +213,8 @@ Popup {
 
     onClosed: {
         reset()
-        //Esc 或点击弹层外部由 Popup 自己关闭，桥上的状态要跟着复位，
-        //否则下次点「发起群聊」时桥仍认为弹层开着，界面看起来毫无反应
+        // Esc 或点击弹层外部由 Popup 自己关闭，桥上的状态要跟着复位，
+        // 否则下次点「发起群聊」时桥仍认为弹层开着，界面看起来毫无反应
         if (controller && controller.createGroupOpen)
             controller.closeCreateGroup()
     }

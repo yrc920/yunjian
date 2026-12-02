@@ -1,17 +1,19 @@
 #pragma once
-// 文件线程池：上传按文件名分派落盘，下载按文件名分派读取
+//文件线程池：上传按文件名分派落盘，下载按文件名分派读取
 //
 
-#include "util/Singleton.h"
+#include "storage/DownloadWorker.h"
 #include "storage/FileTask.h"
 #include "storage/FileWorker.h"
-#include "storage/DownloadWorker.h"
-#include <vector>
+#include "util/Singleton.h"
+
 #include <memory>
+#include <vector>
 
 class FileSystem : public Singleton<FileSystem>
 {
 	friend Singleton<FileSystem>;
+
 public:
 	~FileSystem();
 

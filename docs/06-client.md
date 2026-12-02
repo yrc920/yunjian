@@ -34,8 +34,12 @@ flowchart TB
 
 | 目录 | 职责 |
 | --- | --- |
-| `core/global.*` | 协议号、错误码、XOR、全局开关 |
-| `core/log.*` | 日志初始化、类别、轮转 |
+| `main.cpp` | 配置加载、网络线程、QML 入口与退出顺序 |
+| `network/types.h` | 连接配置、服务地址、HTTP 认证编号和 Qt 跨线程类型 |
+| `core/log.*` | 日志初始化、类别与轮转 |
+| `core/state/{userdata,chatdata,groupdata}.h` | 用户与好友、消息与会话、群聊数据 |
+| `network/transferdata.h` | 文件上传与下载的进度状态 |
+| `../server/common/protocol/` | 前后端共用的消息编号、帧限制、消息类型和业务错误码 |
 | `core/state/userdata.*` | 数据结构：用户、好友、群、会话、消息 |
 | `core/state/usermgr*.cpp` | 唯一数据源、本地缓存编排、未读与 @ 状态 |
 | `core/service/*` | 认证、会话、聊天、好友、群、资料、文件、自动登录 |

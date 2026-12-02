@@ -7,19 +7,19 @@ Rectangle {
     id: root
 
     property bool selected: false
-    //前置块二选一：头像或图标块
+    // 前置块二选一：头像或图标块
     property bool showAvatar: false
     property string avatarSource: ""
     property string avatarName: ""
     property string icon: ""
     property string title: ""
-    //一行小字说明这个入口里有什么，产品上比只写标题更好判断
+    // 一行小字说明这个入口里有什么，产品上比只写标题更好判断
     property string caption: ""
     signal clicked()
 
     width: parent ? parent.width : 0
     height: 72
-    //根是 Rectangle：不显式透明，未选中的行会露出整条白底
+    // 根是 Rectangle：不显式透明，未选中的行会露出整条白底
     color: "transparent"
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
@@ -77,7 +77,7 @@ Rectangle {
         width: 40
         height: 40
         radius: 10
-        //比索引底色深一档，未选中的行上也能看见
+        // 比索引底色深一档，未选中的行上也能看见
         color: Theme.selected
 
         AppIcon {

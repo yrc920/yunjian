@@ -15,7 +15,7 @@ FocusScope {
     property bool open: false
     property double currentThreadId: 0
     property int currentKind: 1
-    //范围：默认只搜当前会话（从聊天页进来时一定有），没有当前会话才退到全部
+    // 范围：默认只搜当前会话（从聊天页进来时一定有），没有当前会话才退到全部
     property bool currentOnly: true
     readonly property string query: input.text.trim()
     readonly property int resultCount: controller ? controller.messageSearchCount : 0
@@ -85,7 +85,7 @@ FocusScope {
         border.width: 1
         border.color: Theme.line
 
-        //面板自身吞掉点击，避免点输入区时被背景层关闭
+        // 面板自身吞掉点击，避免点输入区时被背景层关闭
         MouseArea { anchors.fill: parent }
 
         Item {
@@ -293,7 +293,7 @@ FocusScope {
         }
     }
 
-    //输入防抖：连续打字只查最后一次
+    // 输入防抖：连续打字只查最后一次
     Timer {
         id: debounce
         interval: 220

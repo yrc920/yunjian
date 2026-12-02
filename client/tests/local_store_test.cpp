@@ -1,13 +1,20 @@
-#include "autologinstore.h"
-#include "localstore.h"
-#include "userdata.h"
-#include "usermgr.h"
+#include "core/state/chatdata.h"
+#include "core/state/usermgr.h"
+#include "core/store/autologinstore.h"
+#include "core/store/localstore.h"
+#include "protocol/Protocol.h"
 
+#include <cstddef>
+#include <memory>
+#include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QObject>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QString>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <QUuid>
@@ -74,9 +81,10 @@ void LocalStoreTest::cleanupTestCase()
 
 void LocalStoreTest::pagesAndSearchUseMessageIds()
 {
-    store->SaveMessages(1, 1, 20, {message(1), message(2), message(3),
-                                  message(4, 10, QStringLiteral("rate 100%_")),
-                                  message(5, 10, QStringLiteral("rate 100AB")), message(6)}, 6);
+    store->SaveMessages(1, 1, 20,
+        {message(1), message(2), message(3), message(4, 10, QStringLiteral("rate 100%_")),
+            message(5, 10, QStringLiteral("rate 100AB")), message(6)},
+        6);
     store->SaveMessage(2, 1, 30, message(7, 30, QStringLiteral("rate 100%_")));
 
     bool more = false;
@@ -96,7 +104,8 @@ void LocalStoreTest::pagesAndSearchUseMessageIds()
     QCOMPARE(hits.size(), 1);
     QCOMPARE(hits.first().message.server_id, 4);
     QCOMPARE(hits.first().peer_uid, 20);
-    const auto fileHits = LocalStore::SearchHistoryFile(store->HistoryFilePath(), QStringLiteral("100%_"), 1, 10);
+    const auto fileHits =
+        LocalStore::SearchHistoryFile(store->HistoryFilePath(), QStringLiteral("100%_"), 1, 10);
     QCOMPARE(fileHits.size(), 1);
     QCOMPARE(fileHits.first().message.server_id, 4);
 }
@@ -189,15 +198,12 @@ void LocalStoreTest::recalledAttachmentStaysHiddenDuringReplay()
 void LocalStoreTest::sendingAndAcknowledgedRowsMerge()
 {
     ChatThreadData thread;
-    const auto pending = std::make_shared<TextChatData>(
-        QStringLiteral("pending"), QStringLiteral("body"), 10, 20, 0, 1,
-        ChatMessageStatus::Sending);
+    const auto pending = std::make_shared<TextChatData>(QStringLiteral("pending"),
+        QStringLiteral("body"), 10, 20, 0, 1, ChatMessageStatus::Sending);
     const auto other = std::make_shared<TextChatData>(
-        QStringLiteral("other"), QStringLiteral("other"), 20, 10, 9, 1,
-        ChatMessageStatus::Unread);
+        QStringLiteral("other"), QStringLiteral("other"), 20, 10, 9, 1, ChatMessageStatus::Unread);
     const auto ack = std::make_shared<TextChatData>(
-        QStringLiteral("pending"), QStringLiteral("body"), 10, 20, 8, 1,
-        ChatMessageStatus::Sent);
+        QStringLiteral("pending"), QStringLiteral("body"), 10, 20, 8, 1, ChatMessageStatus::Sent);
     thread.AppendMsgs({pending, other});
     QCOMPARE(thread._chat_msgs.back().get(), pending.get());
     thread.AppendMsgs({ack});
@@ -209,8 +215,8 @@ void LocalStoreTest::sendingAndAcknowledgedRowsMerge()
 void LocalStoreTest::groupSystemMessageMergesWithHistory()
 {
     const auto content = QStringLiteral("群主 创建了群聊");
-    const auto live = std::make_shared<TextChatData>(
-        QString{}, content, 10, 0, 8, 1, ChatMessageStatus::Sent);
+    const auto live =
+        std::make_shared<TextChatData>(QString{}, content, 10, 0, 8, 1, ChatMessageStatus::Sent);
     live->_msg_type = ChatMsgType::System;
     const auto history = std::make_shared<TextChatData>(*live);
     history->_msg_id = QStringLiteral("sys_group_created");

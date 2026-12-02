@@ -1,13 +1,15 @@
 #pragma once
-// 资源服务器监听器：接受连接并管理会话表
+//资源服务器监听器：接受连接并管理会话表
 //
 
-#include <boost/asio.hpp>
 #include "transport/CSession.h"
-#include <memory>
-#include <map>
-#include <mutex>
+
 #include <atomic>
+#include <boost/asio.hpp>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
 
 class CServer : public std::enable_shared_from_this<CServer>
 {
@@ -21,7 +23,8 @@ public:
 	void Stop(); //停accept并关闭所有会话
 
 private:
-	void HandleAccept(std::shared_ptr<CSession> session, const boost::system::error_code& error); //accept完成
+	//accept完成
+	void HandleAccept(std::shared_ptr<CSession> session, const boost::system::error_code& error);
 	void StartAccept(); //从IOContextPool取执行器挂下一个accept
 
 	short _port;

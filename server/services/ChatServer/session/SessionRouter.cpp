@@ -1,15 +1,24 @@
 #include "session/SessionRouter.h"
-#include "rpc/StatusGrpcClient.h"
-#include "protocol/const.h"
-#include <algorithm>
-#include <iostream>
+
 #include "logging/Log.h"
+#include "protocol/Protocol.h"
+#include "rpc/StatusGrpcClient.h"
+
+#include <algorithm>
+#include <chrono>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
 
 namespace {
+constexpr int kRouteCacheSeconds = 30;
+constexpr int kRouteSingleNegativeSeconds = 1;
+constexpr int kRouteCacheMax = 20000;
 
 std::chrono::steady_clock::time_point ExpiryFor(bool online, int negative_seconds)
 {
-	const int seconds = online ? ROUTE_CACHE_SECONDS : negative_seconds;
+	const int seconds = online ? kRouteCacheSeconds : negative_seconds;
 	return std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
 }
 
@@ -21,8 +30,7 @@ SessionRouter& SessionRouter::Inst()
 	return router;
 }
 
-void SessionRouter::Store(int uid, bool online, const std::string& instance,
-	int negative_seconds)
+void SessionRouter::Store(int uid, bool online, const std::string& instance, int negative_seconds)
 {
 	if (uid <= 0)
 		return;
@@ -39,7 +47,7 @@ void SessionRouter::Store(int uid, bool online, const std::string& instance,
 void SessionRouter::TrimIfNeeded()
 {
 	//只在超过上限时清理：先删过期项，仍然过多就丢弃最早写入的一批
-	if (_cache.size() <= static_cast<size_t>(ROUTE_CACHE_MAX))
+	if (_cache.size() <= static_cast<size_t>(kRouteCacheMax))
 		return;
 
 	const auto now = std::chrono::steady_clock::now();
@@ -49,7 +57,7 @@ void SessionRouter::TrimIfNeeded()
 		else
 			++iter;
 	}
-	while (_cache.size() > static_cast<size_t>(ROUTE_CACHE_MAX))
+	while (_cache.size() > static_cast<size_t>(kRouteCacheMax))
 		_cache.erase(_cache.begin());
 }
 
@@ -89,7 +97,7 @@ bool SessionRouter::Lookup(int uid, std::string& instance)
 	}
 
 	//单点查询用更短的负缓存：登录后的第一条私聊不会被 5 秒窗口挡掉
-	Store(uid, false, "", ROUTE_SINGLE_NEGATIVE_SECONDS);
+	Store(uid, false, "", kRouteSingleNegativeSeconds);
 	return false;
 }
 
@@ -123,7 +131,7 @@ std::map<int, std::string> SessionRouter::LookupBatch(const std::vector<int>& ui
 		std::vector<int> chunk(misses.begin() + offset, misses.begin() + end);
 		auto reply = StatusGrpcClient::GetInstance()->BatchLookupRoute(chunk);
 		if (reply.error() != ErrorCodes::Success) {
-			LOG_WARN << "[route] batch lookup failed size=" << chunk.size();
+			Log::Warn() << "[route] batch lookup failed size=" << chunk.size();
 			continue;
 		}
 

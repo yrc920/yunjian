@@ -1,19 +1,18 @@
 #pragma once
-// 资源通道的帧编码与文件名约束
+//资源通道的帧编码与文件名约束
 //
-// 一帧 = 4 字节头长（网络序）+ JSON 头 + 原始分片。分片直接跟在头后面，
-// 上传与下载共用同一套编码，客户端按头里的 seq / last / is_last 拼装。
+//一帧 = 4 字节头长（网络序）+ JSON 头 + 原始分片。分片直接跟在头后面，
+//上传与下载共用同一套编码，客户端按头里的 seq / last / is_last 拼装。
 //
-// 这里只放纯函数：不读配置、不碰 Redis、不依赖会话状态，
-// 因此可以被单元测试直接调用；协议规则改动后有回归用例兜着。
+//这里只放纯函数：不读配置、不碰 Redis、不依赖会话状态，
+//因此可以被单元测试直接调用；协议规则改动后有回归用例兜着。
 //
-
-#include <json/json.h>
 
 #include <boost/filesystem.hpp>
-
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
+#include <json/json.h>
 #include <memory>
 #include <string>
 
@@ -26,16 +25,16 @@ constexpr std::size_t MAX_NAME_LEN = 128;
 
 //拆帧：header 得到 JSON 头，payload 指向 body 内部的原始分片，不复制。
 //payload 的生命周期跟随 body，调用方在 body 失效前把分片落盘或转发
-inline bool SplitFrame(const std::string& body, Json::Value& header, const char*& payload,
-	std::size_t& payload_len)
+inline bool SplitFrame(
+    const std::string& body, Json::Value& header, const char*& payload, std::size_t& payload_len)
 {
 	if (body.size() < 4)
 		return false;
 	const auto* bytes = reinterpret_cast<const unsigned char*>(body.data());
-	const std::uint32_t header_len = (static_cast<std::uint32_t>(bytes[0]) << 24)
-		| (static_cast<std::uint32_t>(bytes[1]) << 16)
-		| (static_cast<std::uint32_t>(bytes[2]) << 8)
-		| static_cast<std::uint32_t>(bytes[3]);
+	const std::uint32_t header_len = (static_cast<std::uint32_t>(bytes[0]) << 24) |
+	                                 (static_cast<std::uint32_t>(bytes[1]) << 16) |
+	                                 (static_cast<std::uint32_t>(bytes[2]) << 8) |
+	                                 static_cast<std::uint32_t>(bytes[3]);
 	//先减后比：header_len 接近 UINT32_MAX 时 4 + header_len 会溢出，绕过检查
 	if (header_len == 0 || header_len > MAX_HEADER_LEN || header_len > body.size() - 4)
 		return false;
@@ -43,8 +42,8 @@ inline bool SplitFrame(const std::string& body, Json::Value& header, const char*
 	std::string errors;
 	std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
 	const std::string head = body.substr(4, header_len);
-	if (!reader->parse(head.data(), head.data() + head.size(), &header, &errors)
-		|| !header.isObject())
+	if (!reader->parse(head.data(), head.data() + head.size(), &header, &errors) ||
+	    !header.isObject())
 		return false;
 	payload = body.data() + 4 + header_len;
 	payload_len = body.size() - 4 - header_len;
@@ -52,8 +51,8 @@ inline bool SplitFrame(const std::string& body, Json::Value& header, const char*
 }
 
 //组帧：头按紧凑 JSON 输出，分片原样拼在后面
-inline std::string BuildFrame(const Json::Value& header, const char* payload,
-	std::size_t payload_len)
+inline std::string BuildFrame(
+    const Json::Value& header, const char* payload, std::size_t payload_len)
 {
 	Json::StreamWriterBuilder builder;
 	builder["indentation"] = ""; //紧凑输出，头部只有几百字节

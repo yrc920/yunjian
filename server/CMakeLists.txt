@@ -1,4 +1,3 @@
-# ============================================================
 #  YunJian Server — 后端微服务（CMake 构建）
 #
 #  技术栈: C++20 + gRPC + protobuf + boost::asio/beast + hiredis
@@ -12,10 +11,9 @@
 #  构建:   三平台预设（windows-msvc / macos-clang / linux-gcc），
 #          macOS/Linux：configure 与 build 均用 <平台预设>[-release]
 #          Windows：configure 用 windows-msvc，build 用 windows-msvc-debug/release
-# ============================================================
 cmake_minimum_required(VERSION 3.21)
 
-# ---------- 环境检查 ----------
+# 环境检查
 # vcpkg 工具链依赖 $ENV{VCPKG_ROOT} 定位，未设置时在此给出清晰指引
 if(NOT DEFINED ENV{VCPKG_ROOT})
     message(FATAL_ERROR
@@ -25,7 +23,7 @@ if(NOT DEFINED ENV{VCPKG_ROOT})
         "设置后重新打开 VSCode（或终端）再 configure。")
 endif()
 
-# ---------- vcpkg 工具链 ----------
+# vcpkg 工具链
 # 在 project() 前显式设置（toolchain 在第一个 project() 调用时加载），
 # 由本文件统一指定，使命令行、IDE 等各构建入口获得一致的构建环境
 set(CMAKE_TOOLCHAIN_FILE "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
@@ -33,7 +31,7 @@ set(CMAKE_TOOLCHAIN_FILE "$ENV{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
 
 project(yunjian-server VERSION 1.0.0 LANGUAGES CXX)
 
-# ---------- C++ 标准 ----------
+# C++ 标准
 # 统一使用 C++20；REQUIRED 表示编译器不支持时直接配置失败，
 # EXTENSIONS OFF 禁用 GNU 扩展，保证可移植性
 set(CMAKE_CXX_STANDARD 20)
@@ -44,7 +42,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # 这样下面 include(YunJianCommon) 才能找到 cmake/YunJianCommon.cmake
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
-# ---------- 查找依赖（vcpkg 提供） ----------
+# 查找依赖（vcpkg 提供）
 # vcpkg 包使用 CONFIG 模式：安装的包自带 *Config.cmake，
 # Threads 使用 CMake 自带的 FindThreads 模块。
 # REQUIRED 表示缺一不可，缺少会在配置期直接报错。
@@ -67,7 +65,7 @@ find_package(Threads REQUIRED)
 # spdlog：统一日志（异步入队 + 轮转文件），由 common 静态库向上传递
 find_package(spdlog CONFIG REQUIRED)
 
-# ---------- 公共编译选项 ----------
+# 公共编译选项
 # 源码统一 UTF-8（无 BOM），构建期显式固定输入与执行字符集，
 # 避免编译器按系统代码页解析中文注释和字符串
 if(MSVC)
@@ -82,22 +80,22 @@ else()
     add_compile_options(-Wall -Wextra -finput-charset=UTF-8 -fexec-charset=UTF-8)
 endif()
 
-# ---------- 公共部署函数 ----------
+# 公共部署函数
 # YunJianCommon.cmake 提供 yunjian_deploy()：
 # 每个服务构建后自动拷贝 config.ini（三平台）与运行时 DLL（仅 Windows）到输出目录
 include(YunJianCommon)
 
-# ---------- proto 共享库 ----------
+# proto 共享库
 # proto/CMakeLists.txt 定义 yunjian_proto 静态库：
 # 构建期用 protoc 从 proto/message.proto 生成 C++ 代码，
 # 各服务共用同一份生成代码，避免各服务重复维护 proto
 add_subdirectory(proto)
 
-# ---------- 公共基础设施 ----------
+# 公共基础设施
 # 配置、事件循环线程池、Redis 连接池只保留一份实现，五个服务链接同一个静态库
 add_subdirectory(common)
 
-# ---------- 微服务 ----------
+# 微服务
 # 每个服务目录有独立的 CMakeLists.txt，声明各自的源码、
 # 头文件与链接库；各服务相互独立、分别产出可执行文件
 add_subdirectory(services/GateServer)
@@ -106,7 +104,7 @@ add_subdirectory(services/ChatServer)
 add_subdirectory(services/VerifyServer)
 add_subdirectory(services/ResourceServer)
 
-# ---------- 测试 ----------
+# 测试
 # include(CTest) 会定义 BUILD_TESTING 开关并打开 enable_testing()；
 # 关掉它（-DBUILD_TESTING=OFF）就不生成任何测试目标，部署构建用得上。
 # 默认注册单元测试。通过 YUNJIAN_ENABLE_INTEGRATION_TESTS 启用需要专用服务栈的集成测试。

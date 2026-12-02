@@ -1,16 +1,24 @@
 #include "logic/LogicSystem.h"
-#include "storage/MysqlDao.h"
-#include "protocol/JsonUtil.h"
-#include "session/UserMgr.h"
-#include "session/SessionRouter.h"
-#include "rpc/StatusGrpcClient.h"
-#include "rpc/ChatGrpcClient.h"
+
 #include "config/ConfigMgr.h"
+#include "protocol/JsonUtil.h"
+#include "protocol/Protocol.h"
+#include "rpc/ChatGrpcClient.h"
+#include "rpc/StatusGrpcClient.h"
+#include "session/SessionRouter.h"
+#include "session/UserMgr.h"
+#include "storage/MysqlDao.h"
 #include "transport/CServer.h"
+#include "util/Defer.h"
+
 #include <charconv>
-#include <cstdint>
+#include <cstddef>
 #include <ctime>
-#include "logging/Log.h"
+#include <memory>
+#include <spdlog/spdlog.h>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 //@ 名单在请求里是 uid 数组，落库与未读查询用逗号分隔串。
@@ -21,12 +29,11 @@ std::string JoinMentions(const Json::Value& array)
 	if (!array.isArray())
 		return result;
 	for (const auto& item : array) {
-		//客户端历史上传过字符串形式的 uid，两种都接受，避免 @ 静默丢失
+		//提及列表里的 UID 可以是 JSON 整数或数字字符串。
 		int uid = 0;
 		if (item.isInt()) {
 			uid = item.asInt();
-		}
-		else if (item.isString()) {
+		} else if (item.isString()) {
 			const auto text = item.asString();
 			auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), uid);
 			if (error != std::errc{} || end != text.data() + text.size())
@@ -45,15 +52,15 @@ std::string JoinMentions(const Json::Value& array)
 }
 } // namespace
 
-void LogicSystem::DealChatTextMsg(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::DealChatTextMsg(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 
 	auto uid = root["fromuid"].asInt();
 	auto touid = root["touid"].asInt();
 	long long thread_id = root.get("thread_id", Json::Int64(0)).asInt64();
 
-	const Json::Value  arrays = root["text_array"];
+	const Json::Value arrays = root["text_array"];
 
 	//先把回执按"全部失败"填好, 后面写库成功后逐条改成已发送;
 	//中途任何一步返回, Defer 都会把当前状态发回客户端
@@ -62,7 +69,7 @@ void LogicSystem::DealChatTextMsg(std::shared_ptr<CSession> session,
 	rtvalue["text_array"] = Json::arrayValue;
 	rtvalue["fromuid"] = uid;
 	rtvalue["touid"] = touid;
-	for (const auto &item : arrays) {
+	for (const auto& item : arrays) {
 		Json::Value response_item;
 		response_item["msgid"] = item["msgid"].asString();
 		response_item["content"] = item["content"].asString();
@@ -70,9 +77,8 @@ void LogicSystem::DealChatTextMsg(std::shared_ptr<CSession> session,
 		response_item["status"] = 2;
 		rtvalue["text_array"].append(response_item);
 	}
-	Defer defer([&rtvalue, session]() {
-		session->Send(JsonToCompact(rtvalue), ID_TEXT_CHAT_MSG_RSP);
-	});
+	Defer defer(
+	    [&rtvalue, session]() { session->Send(JsonToCompact(rtvalue), ID_TEXT_CHAT_MSG_RSP); });
 	std::vector<ChatContentItem> contents;
 	for (const auto& item : arrays) {
 		ChatContentItem content;
@@ -83,30 +89,33 @@ void LogicSystem::DealChatTextMsg(std::shared_ptr<CSession> session,
 	}
 	//会话类型以库里为准：同一个文本通道既能写单聊消息，也能写群消息。
 	//thread_id 为 0 时一定是单聊，客户端还没建会话
-	const int thread_type = thread_id > 0 ? ThreadTypeOf(thread_id)
-		: static_cast<int>(ThreadType::Private);
+	const int thread_type =
+	    thread_id > 0 ? ThreadTypeOf(thread_id) : static_cast<int>(ThreadType::Private);
 	const std::string mentions = JoinMentions(root["mentions"]);
 	//先落库再投递: 对方离线时消息已经保存在 chat_message, 登录后还能拉回
 	std::vector<ChatMessageInfo> saved;
 	if (thread_type == static_cast<int>(ThreadType::Group)) {
-		if (!MysqlDao::GetInstance()->SaveGroupMessages(uid, thread_id, mentions, contents, saved)) {
+		if (!MysqlDao::GetInstance()->SaveGroupMessages(
+		        uid, thread_id, mentions, contents, saved)) {
 			rtvalue["error"] = ErrorCodes::RPCFailed;
 			rtvalue["group_invalid"] = true; //不在群里或群已解散
 			return;
 		}
-	}
-	else if (!MysqlDao::GetInstance()->SaveChatMessages(uid, touid, thread_id, contents, saved)) {
+	} else if (!MysqlDao::GetInstance()->SaveChatMessages(uid, touid, thread_id, contents, saved)) {
 		//写库失败最常见的原因是关系不完整（任何一方删了好友）：
 		//回明确的错误码，客户端按"已不是好友"提示，其余情况才是服务端故障
 		rtvalue["error"] = MysqlDao::GetInstance()->IsMutualFriend(uid, touid)
-			? ErrorCodes::RPCFailed : ErrorCodes::NotFriend;
+		                       ? ErrorCodes::RPCFailed
+		                       : ErrorCodes::NotFriend;
 		return;
 	}
 	//thread_id 可能是0(客户端还没建会话), 以写库结果为准回填
-	if (!saved.empty()) thread_id = saved.front().thread_id;
+	if (!saved.empty())
+		thread_id = saved.front().thread_id;
 	spdlog::debug("message saved thread={} sender={} count={} last_id={}", thread_id, uid,
-		saved.size(), saved.empty() ? 0 : saved.back().message_id);
-	if (session->IsClosed() || !_p_server->CheckValid(session->GetSessionId())) return;
+	    saved.size(), saved.empty() ? 0 : saved.back().message_id);
+	if (session->IsClosed() || !_p_server->CheckValid(session->GetSessionId()))
+		return;
 	rtvalue["thread_id"] = Json::Int64(thread_id);
 	rtvalue["thread_type"] = thread_type;
 	rtvalue["text_array"] = Json::arrayValue;
@@ -160,8 +169,7 @@ void LogicSystem::DealChatTextMsg(std::shared_ptr<CSession> session,
 		text_msg->set_time(message.created_at); //跨实例也按落库时间显示，不用转发时刻
 	}
 
-	PostDeliveryTask([req = std::move(text_msg_req), notify = std::move(notify),
-		touid]() mutable {
+	PostDeliveryTask([req = std::move(text_msg_req), notify = std::move(notify), touid]() mutable {
 		const std::string self_name = ConfigMgr::Inst()["SelfServer"]["Name"];
 		const std::string payload = JsonToCompact(notify);
 
@@ -175,8 +183,8 @@ void LogicSystem::DealChatTextMsg(std::shared_ptr<CSession> session,
 				peer_session->Send(payload, ID_NOTIFY_TEXT_CHAT_MSG_REQ);
 				return true;
 			}
-			const auto forwarded = ChatGrpcClient::GetInstance()->NotifyTextChatMsg(
-				instance, req, Json::Value());
+			const auto forwarded =
+			    ChatGrpcClient::GetInstance()->NotifyTextChatMsg(instance, req, Json::Value());
 			return forwarded.error() != ErrorCodes::UidInvalid;
 		};
 
@@ -194,8 +202,8 @@ void LogicSystem::DealChatTextMsg(std::shared_ptr<CSession> session,
 	});
 }
 
-void LogicSystem::DealChatImgMsg(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::DealChatImgMsg(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 
 	const int uid = root["fromuid"].asInt();
@@ -216,15 +224,14 @@ void LogicSystem::DealChatImgMsg(std::shared_ptr<CSession> session,
 	//消息先落库, content存资源文件名; 资源本体由客户端随后上传到 ResourceServer。
 	//群聊按会话类型写群消息表，通知留到资源上传完成后统一广播
 	ChatMessageInfo saved;
-	const int thread_type = thread_id > 0 ? ThreadTypeOf(thread_id)
-		: static_cast<int>(ThreadType::Private);
+	const int thread_type =
+	    thread_id > 0 ? ThreadTypeOf(thread_id) : static_cast<int>(ThreadType::Private);
 	const std::string mentions = JoinMentions(root["mentions"]);
 	const bool group = thread_type == static_cast<int>(ThreadType::Group);
-	const bool saved_ok = group
-		? MysqlDao::GetInstance()->SaveGroupResourceMessage(uid, thread_id, mentions, unique_id,
-			1, name, saved)
-		: MysqlDao::GetInstance()->SaveResourceMessage(uid, touid, thread_id, unique_id, 1,
-			name, saved);
+	const bool saved_ok = group ? MysqlDao::GetInstance()->SaveGroupResourceMessage(
+	                                  uid, thread_id, mentions, unique_id, 1, name, saved)
+	                            : MysqlDao::GetInstance()->SaveResourceMessage(
+	                                  uid, touid, thread_id, unique_id, 1, name, saved);
 	if (!saved_ok) {
 		response["error"] = ErrorCodes::RPCFailed;
 		response["group_invalid"] = group;
@@ -242,8 +249,8 @@ void LogicSystem::DealChatImgMsg(std::shared_ptr<CSession> session,
 
 //视频/文件消息只落库，资源本体由客户端收到回执后上传；视频首帧是独立资源，
 //一起写进 content，接收方下载前就能用它做预览
-void LogicSystem::DealResourceChatMsg(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::DealResourceChatMsg(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 
 	const int uid = root["fromuid"].asInt();
@@ -274,21 +281,20 @@ void LogicSystem::DealResourceChatMsg(std::shared_ptr<CSession> session,
 	meta["thumb"] = thumb;
 	Json::FastWriter writer;
 	std::string content = writer.write(meta);
-	while (!content.empty()
-		&& (content.back() == '\n' || content.back() == '\r' || content.back() == ' ')) {
+	while (!content.empty() &&
+	       (content.back() == '\n' || content.back() == '\r' || content.back() == ' ')) {
 		content.pop_back();
 	}
 
 	ChatMessageInfo saved;
-	const int thread_type = thread_id > 0 ? ThreadTypeOf(thread_id)
-		: static_cast<int>(ThreadType::Private);
+	const int thread_type =
+	    thread_id > 0 ? ThreadTypeOf(thread_id) : static_cast<int>(ThreadType::Private);
 	const std::string mentions = JoinMentions(root["mentions"]);
 	const bool group = thread_type == static_cast<int>(ThreadType::Group);
-	const bool saved_ok = group
-		? MysqlDao::GetInstance()->SaveGroupResourceMessage(uid, thread_id, mentions, unique_id,
-			msg_type, content, saved)
-		: MysqlDao::GetInstance()->SaveResourceMessage(uid, touid, thread_id, unique_id,
-			msg_type, content, saved);
+	const bool saved_ok = group ? MysqlDao::GetInstance()->SaveGroupResourceMessage(
+	                                  uid, thread_id, mentions, unique_id, msg_type, content, saved)
+	                            : MysqlDao::GetInstance()->SaveResourceMessage(
+	                                  uid, touid, thread_id, unique_id, msg_type, content, saved);
 	if (!saved_ok) {
 		response["error"] = ErrorCodes::RPCFailed;
 		response["group_invalid"] = group;
@@ -304,8 +310,8 @@ void LogicSystem::DealResourceChatMsg(std::shared_ptr<CSession> session,
 	session->Send(JsonToCompact(response), ID_RESOURCE_CHAT_MSG_RSP);
 }
 
-void LogicSystem::CreatePrivateChat(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::CreatePrivateChat(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 	const int uid = root["fromuid"].asInt();
 	const int peer_uid = root["touid"].asInt();
@@ -329,20 +335,21 @@ void LogicSystem::CreatePrivateChat(std::shared_ptr<CSession> session,
 	session->Send(JsonToCompact(response), ID_CREATE_PRIVATE_CHAT_RSP);
 }
 
-void LogicSystem::LoadChatThreads(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::LoadChatThreads(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 	const int uid = root["fromuid"].asInt();
 	//客户端把上一页最后一条的 thread_id 与 time 一起发回来当复合游标；首次都为0。
-	//只带 thread_id 的旧客户端仍走原来的升序游标，服务端保持兼容。
+	//仅提供会话 ID 时，使用升序游标。
 	const long long last_id = root["thread_id"].asInt64();
 	const long long last_time = root.get("last_time", Json::Int64(0)).asInt64();
 	std::vector<ChatThreadInfo> threads;
 	bool has_more = false;
 	Json::Value response;
-	response["error"] = MysqlDao::GetInstance()->GetChatThreads(
-		uid, last_id, 100, threads, has_more, last_time)
-		? ErrorCodes::Success : ErrorCodes::RPCFailed;
+	response["error"] =
+	    MysqlDao::GetInstance()->GetChatThreads(uid, last_id, 100, threads, has_more, last_time)
+	        ? ErrorCodes::Success
+	        : ErrorCodes::RPCFailed;
 	response["thread_list"] = Json::arrayValue;
 	response["load_more"] = has_more;
 	for (const auto& thread : threads)
@@ -350,8 +357,8 @@ void LogicSystem::LoadChatThreads(std::shared_ptr<CSession> session,
 	session->Send(JsonToCompact(response), ID_LOAD_CHAT_THREAD_RSP);
 }
 
-void LogicSystem::LoadChatMessages(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::LoadChatMessages(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 	const int uid = root["fromuid"].asInt();
 	const long long thread_id = root["thread_id"].asInt64();
@@ -359,9 +366,10 @@ void LogicSystem::LoadChatMessages(std::shared_ptr<CSession> session,
 	const long long last_message_id = root["message_id"].asInt64();
 	std::vector<ChatMessageInfo> messages;
 	bool has_more = false;
-	const bool changes = root.isMember("changes") && root["changes"].isBool() && root["changes"].asBool();
+	const bool changes =
+	    root.isMember("changes") && root["changes"].isBool() && root["changes"].asBool();
 	const bool success = MysqlDao::GetInstance()->GetChatMessages(
-		uid, thread_id, last_message_id, 100, messages, has_more, changes);
+	    uid, thread_id, last_message_id, 100, messages, has_more, changes);
 	const int thread_type = ThreadTypeOf(thread_id);
 	Json::Value response;
 	response["error"] = success ? ErrorCodes::Success : ErrorCodes::RPCFailed;
@@ -392,7 +400,7 @@ void LogicSystem::LoadChatMessages(std::shared_ptr<CSession> session,
 		//历史消息按"自己发的/别人发的"给默认状态；群聊不做逐条已读，自己发的都算已发送
 		item["status"] = message.sender_id == uid ? 1 : 3;
 		const auto item_size = JsonToCompact(item).size() + 1; //预留元素间逗号
-		if (response_size + item_size > MAX_RESPONSE_LEN) {
+		if (response_size + item_size > wire::chatResponseBytes) {
 			response["load_more"] = true;
 			break;
 		}
@@ -402,8 +410,8 @@ void LogicSystem::LoadChatMessages(std::shared_ptr<CSession> session,
 	session->Send(JsonToCompact(response), ID_LOAD_CHAT_MSG_RSP);
 }
 
-void LogicSystem::PushChatEvent(int from_uid, int to_uid, long long thread_id,
-	long long message_id, int event)
+void LogicSystem::PushChatEvent(
+    int from_uid, int to_uid, long long thread_id, long long message_id, int event)
 {
 	if (from_uid <= 0 || to_uid <= 0 || thread_id <= 0)
 		return;
@@ -414,8 +422,8 @@ void LogicSystem::PushChatEvent(int from_uid, int to_uid, long long thread_id,
 	});
 }
 
-void LogicSystem::PushChatEventNow(int from_uid, int to_uid, long long thread_id,
-	long long message_id, int event)
+void LogicSystem::PushChatEventNow(
+    int from_uid, int to_uid, long long thread_id, long long message_id, int event)
 {
 	if (from_uid <= 0 || to_uid <= 0 || thread_id <= 0)
 		return;
@@ -432,8 +440,8 @@ void LogicSystem::PushChatEventNow(int from_uid, int to_uid, long long thread_id
 	}
 
 	const auto route = StatusGrpcClient::GetInstance()->LookupRoute(to_uid);
-	if (route.error() != ErrorCodes::Success || !route.online()
-		|| route.instance() == ConfigMgr::Inst()["SelfServer"]["Name"])
+	if (route.error() != ErrorCodes::Success || !route.online() ||
+	    route.instance() == ConfigMgr::Inst()["SelfServer"]["Name"])
 		return;
 
 	ChatEventReq req;
@@ -446,17 +454,15 @@ void LogicSystem::PushChatEventNow(int from_uid, int to_uid, long long thread_id
 }
 
 //上报已读位置：客户端打开会话或收到新消息时调用，重复上报不会产生多余通知
-void LogicSystem::MarkMessagesRead(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::MarkMessagesRead(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 	const long long thread_id = root["thread_id"].asInt64();
 	const long long message_id = root["message_id"].asInt64();
 
 	Json::Value rtvalue;
 	rtvalue["error"] = ErrorCodes::Success;
-	Defer defer([&rtvalue, session]() {
-		session->Send(JsonToCompact(rtvalue), ID_MARK_READ_RSP);
-		});
+	Defer defer([&rtvalue, session]() { session->Send(JsonToCompact(rtvalue), ID_MARK_READ_RSP); });
 
 	const int uid = session->GetUserId();
 	if (uid <= 0) {
@@ -472,22 +478,22 @@ void LogicSystem::MarkMessagesRead(std::shared_ptr<CSession> session,
 	rtvalue["message_id"] = Json::Int64(message_id);
 
 	int peer_uid = 0;
-	rtvalue["error"] = MysqlDao::GetInstance()->AdvanceReadCursor(uid, thread_id, message_id, peer_uid);
+	rtvalue["error"] =
+	    MysqlDao::GetInstance()->AdvanceReadCursor(uid, thread_id, message_id, peer_uid);
 	if (peer_uid > 0)
 		PushChatEvent(uid, peer_uid, thread_id, message_id, 1);
 }
 
 //撤回消息：自己这一侧靠回包更新，对方那一侧靠通知
-void LogicSystem::RecallMessage(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::RecallMessage(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 	const long long message_id = root["message_id"].asInt64();
 
 	Json::Value rtvalue;
 	rtvalue["error"] = ErrorCodes::Success;
-	Defer defer([&rtvalue, session]() {
-		session->Send(JsonToCompact(rtvalue), ID_RECALL_MSG_RSP);
-		});
+	Defer defer(
+	    [&rtvalue, session]() { session->Send(JsonToCompact(rtvalue), ID_RECALL_MSG_RSP); });
 
 	const int uid = session->GetUserId();
 	if (uid <= 0) {

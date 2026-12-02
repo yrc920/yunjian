@@ -1,19 +1,29 @@
 #include "logic/LogicSystem.h"
-#include "storage/UserCache.h"
-#include "rpc/StatusGrpcClient.h"
-#include "storage/MysqlDao.h"
+
+#include "cache/CacheKeys.h"
+#include "cache/RedisMgr.h"
+#include "config/ConfigMgr.h"
+#include "logging/Log.h"
 #include "protocol/JsonUtil.h"
 #include "protocol/Protocol.h"
-#include "cache/RedisMgr.h"
-#include "session/UserMgr.h"
+#include "rpc/StatusGrpcClient.h"
 #include "session/SessionRouter.h"
-#include "config/ConfigMgr.h"
+#include "session/UserMgr.h"
+#include "storage/MysqlDao.h"
+#include "storage/UserCache.h"
 #include "transport/CServer.h"
-#include <ctime>
-#include "logging/Log.h"
+#include "util/Defer.h"
 
-void LogicSystem::LoginHandler(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+#include <ctime>
+#include <memory>
+#include <mutex>
+#include <spdlog/spdlog.h>
+#include <string>
+#include <utility>
+#include <vector>
+
+void LogicSystem::LoginHandler(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 
 	auto uid = root["uid"].asInt(); //从解析后的Json对象中获取用户ID
@@ -24,17 +34,17 @@ void LogicSystem::LoginHandler(std::shared_ptr<CSession> session,
 		//将Json值对象转换为字符串形式，准备发送给客户端
 		std::string return_str = JsonToCompact(rtvalue);
 		//通过会话对象发送消息给客户端, 消息ID为用户登陆回包
-		session->Send(return_str, MSG_CHAT_LOGIN_RSP);
-		});
+		session->Send(return_str, ID_CHAT_LOGIN_RSP);
+	});
 
 	//会话锁只包住最后的登记动作（见函数末尾）。
 	//令牌校验、资料/好友加载与状态服务的租约申请都不改会话状态，
 	//放进锁里会把 9 点登录高峰整体串行化（6 次查询 + 2 秒 RPC）
-	if (session->IsClosed()) return; //连接在排队期间可能已经关闭
+	if (session->IsClosed())
+		return; //连接在排队期间可能已经关闭
 
 	//从redis获取用户token是否正确
-	std::string uid_str = std::to_string(uid); //将用户ID转换为字符串形式
-	std::string token_key = USERTOKENPREFIX + uid_str;
+	std::string token_key = UserTokenKey(uid);
 	std::string token_value = "";
 	bool success = RedisMgr::GetInstance()->Get(token_key, token_value); //从Redis中获取用户token
 	//没有令牌与令牌不匹配返回同一个错误：登出后、过期后都按"凭证失效"处理。
@@ -65,7 +75,8 @@ void LogicSystem::LoginHandler(std::shared_ptr<CSession> session,
 	//客户端拿到 thread_more 后按游标继续拉
 	std::vector<ChatThreadInfo> chat_threads;
 	bool thread_more = false;
-	const bool threads_ok = MysqlDao::GetInstance()->GetChatThreads(uid, 0, 50, chat_threads, thread_more);
+	const bool threads_ok =
+	    MysqlDao::GetInstance()->GetChatThreads(uid, 0, 50, chat_threads, thread_more);
 	rtvalue["threads_ok"] = threads_ok;
 	if (threads_ok) {
 		Json::Value thread_array(Json::arrayValue);
@@ -121,7 +132,7 @@ void LogicSystem::LoginHandler(std::shared_ptr<CSession> session,
 	std::lock_guard<std::mutex> login_guard(LoginLock(uid));
 	auto server_name = ConfigMgr::Inst().GetValue("SelfServer", "Name");
 	auto lease = StatusGrpcClient::GetInstance()->AllocateSession(
-		uid, token, session->GetSessionId(), server_name);
+	    uid, token, session->GetSessionId(), server_name);
 	if (lease.error() != ErrorCodes::Success) {
 		//状态服务不可用时按失败处理：客户端可以重试，已有会话不受影响。
 		//上面已经填好完整快照，失败回包必须只带错误码，不能把好友与会话列表一起下发
@@ -144,41 +155,40 @@ void LogicSystem::LoginHandler(std::shared_ptr<CSession> session,
 
 	session->SetEpoch(lease.epoch());
 	session->SetUserId(uid); //session绑定用户uid
-	UserMgr::GetInstance()->SetUserSession(uid, session); //本机映射由这里维护，不再写 Redis
+	UserMgr::GetInstance()->SetSession(uid, session); //只登记当前实例的长连接。
 	//本实例的路由缓存可能刚存过一个"离线"结论，登录成功后立刻失效，
 	//否则同实例的发送方在缓存过期前仍会把消息当成离线处理
 	SessionRouter::Inst().Invalidate(uid);
-	spdlog::info("chat login uid={} sid={} epoch={} inst={}", uid,
-		session->GetSessionId(), lease.epoch(), ConfigMgr::Inst()["SelfServer"]["Name"]);
+	spdlog::info("chat login uid={} sid={} epoch={} inst={}", uid, session->GetSessionId(),
+	    lease.epoch(), ConfigMgr::Inst()["SelfServer"]["Name"]);
 
 	if (!lease.kicked_instance().empty()) {
-		LOG_INFO << "[login] uid=" << uid << " epoch=" << lease.epoch()
-			<< " superseded inst=" << lease.kicked_instance();
+		Log::Info() << "[login] uid=" << uid << " epoch=" << lease.epoch()
+		            << " superseded inst=" << lease.kicked_instance();
 	}
 	return;
 }
 
-void LogicSystem::HeartBeatHandler(std::shared_ptr<CSession> session,
-    const short&, const Json::Value& root)
+void LogicSystem::HeartBeatHandler(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
-    Json::Value rtvalue;
-    rtvalue["error"] = ErrorCodes::Success;
-    if (root["sync_after"].isInt64() && root["sync_after"].asInt64() >= 0) {
-        Json::Value items;
-        long long next = 0;
-        if (MysqlDao::GetInstance()->GetThreadSyncState(
-                session->GetUserId(), root["sync_after"].asInt64(), items, next)) {
-            rtvalue["sync_threads"] = std::move(items);
-            rtvalue["sync_next"] = Json::Int64(next);
-        }
-    }
-    session->Send(JsonToCompact(rtvalue), ID_HEARTBEAT_RSP);
+	Json::Value rtvalue;
+	rtvalue["error"] = ErrorCodes::Success;
+	if (root["sync_after"].isInt64() && root["sync_after"].asInt64() >= 0) {
+		Json::Value items;
+		long long next = 0;
+		if (MysqlDao::GetInstance()->GetThreadSyncState(
+		        session->GetUserId(), root["sync_after"].asInt64(), items, next)) {
+			rtvalue["sync_threads"] = std::move(items);
+			rtvalue["sync_next"] = Json::Int64(next);
+		}
+	}
+	session->Send(JsonToCompact(rtvalue), ID_HEARTBEAT_RSP);
 }
 
 //主动登出：先让状态服务按 sid + epoch 吊销租约与令牌，再摘除本地登记并关闭连接。
 //状态服务失败时本地照常下线，令牌由 7 天 TTL 兜底，不能因为控制面故障把用户卡在登录页
-void LogicSystem::LogoutHandler(std::shared_ptr<CSession> session,
-	const short&, const Json::Value&)
+void LogicSystem::LogoutHandler(std::shared_ptr<CSession> session, const short&, const Json::Value&)
 {
 	Json::Value rsp;
 	rsp["error"] = ErrorCodes::Success;
@@ -187,10 +197,9 @@ void LogicSystem::LogoutHandler(std::shared_ptr<CSession> session,
 	const int uid = session->GetUserId();
 	if (uid > 0) {
 		auto reply = StatusGrpcClient::GetInstance()->LogoutSession(
-			uid, session->GetSessionId(), session->GetEpoch());
+		    uid, session->GetSessionId(), session->GetEpoch());
 		if (reply.error() != ErrorCodes::Success) {
-			LOG_WARN << "[logout] revoke failed uid=" << uid
-				<< " err=" << reply.error();
+			Log::Warn() << "[logout] revoke failed uid=" << uid << " err=" << reply.error();
 		}
 		rsp["revoked"] = reply.revoked();
 	}

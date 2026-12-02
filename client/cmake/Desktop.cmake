@@ -12,11 +12,11 @@ set(BRIDGE_SOURCES
     bridge/chat/composerbridge.cpp
     bridge/chat/messagetext.cpp
     bridge/chat/chatbridge.cpp
-    bridge/chat/chatbridgecontacts.cpp
-    bridge/chat/chatbridgeconversation.cpp
-    bridge/chat/chatbridgegroup.cpp
-    bridge/chat/chatbridgemessages.cpp
-    bridge/chat/chatbridgeresources.cpp
+    bridge/chat/contactactions.cpp
+    bridge/chat/conversationactions.cpp
+    bridge/chat/groupactions.cpp
+    bridge/chat/messageactions.cpp
+    bridge/chat/fileactions.cpp
     bridge/platform/imagecropper.cpp
     bridge/platform/traycontroller.cpp
     bridge/platform/windowchrome.cpp
@@ -44,13 +44,11 @@ set(BRIDGE_HEADERS
     bridge/platform/traycontroller.h
 )
 
-# ------------------------------------------------------------
 #  可执行目标
 #  WIN32 标志：仅 Windows 生效——生成 GUI 子系统程序（无控制台黑窗），
 #  入口仍为 main()；macOS/Linux 下该标志被忽略，Qt 自动处理 GUI 程序
-# ------------------------------------------------------------
 add_executable(yunjian WIN32
-    app/main.cpp
+    main.cpp
     ${BRIDGE_SOURCES} ${BRIDGE_HEADERS}
     resources/rc.qrc
 )
@@ -64,7 +62,7 @@ target_include_directories(yunjian PRIVATE
 )
 
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}"
-    FILES app/main.cpp ${BRIDGE_SOURCES} ${BRIDGE_HEADERS} resources/rc.qrc)
+    FILES main.cpp ${BRIDGE_SOURCES} ${BRIDGE_HEADERS} resources/rc.qrc)
 
 include(cmake/Qml.cmake)
 
@@ -107,11 +105,9 @@ if(APPLE)
     )
 endif()
 
-# ------------------------------------------------------------
 #  构建后部署（三平台统一）：把运行必需的 config.ini 拷到产物同目录
 #  （Windows/Linux 为 bin/，macOS 为 .app/Contents/MacOS/），
 #  保证程序可直接运行
-# ------------------------------------------------------------
 # config.ini 含服务器地址与密钥，仓库只有 config.ini.example，缺失时用它代替
 set(YUNJIAN_CLIENT_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/config.ini")
 if(NOT EXISTS "${YUNJIAN_CLIENT_CONFIG}")
@@ -125,14 +121,12 @@ add_custom_command(TARGET yunjian POST_BUILD
     COMMENT "Copy config.ini to output"
 )
 
-# ------------------------------------------------------------
 #  Qt 运行库部署（仅 Windows 需要）：macOS/Linux 的 Qt 库位于系统
 #  标准路径，构建产物直接可运行；Windows 的 Qt 为绿色安装，
 #  DLL 不在系统路径，需通过 windeployqt 把 Qt6*.dll、平台插件
 #  （platforms/qwindows.dll）与 MinGW 运行时（libgcc/libstdc++/
 #  libwinpthread）拷到产物同目录，保证双击即可运行，无需配置
 #  Qt 的 PATH
-# ------------------------------------------------------------
 if(WIN32)
     find_program(WINDEPLOYQT_EXECUTABLE windeployqt
         HINTS "$ENV{QT_ROOT}/bin" "${CMAKE_PREFIX_PATH}/bin")

@@ -1,13 +1,19 @@
 #include "auth/PasswordPool.h"
 
 #include "config/ConfigMgr.h"
-#include "http/const.h"
-
-#include <cstdlib>
-#include <iostream>
 #include "logging/Log.h"
 
+#include <cstddef>
+#include <cstdlib>
+#include <exception>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <utility>
+
 namespace {
+constexpr int kDefaultPasswordThreads = 2;
+constexpr int kDefaultPasswordQueue = 128;
 
 std::size_t ReadCount(const char* key, int fallback, int max_value)
 {
@@ -23,8 +29,8 @@ std::size_t ReadCount(const char* key, int fallback, int max_value)
 
 PasswordPool& PasswordPool::Instance()
 {
-	static PasswordPool pool(ReadCount("Threads", DEFAULT_PASSWORD_THREADS, 8),
-		ReadCount("QueueLimit", DEFAULT_PASSWORD_QUEUE, 256));
+	static PasswordPool pool(ReadCount("Threads", kDefaultPasswordThreads, 8),
+	    ReadCount("QueueLimit", kDefaultPasswordQueue, 256));
 	return pool;
 }
 
@@ -34,8 +40,7 @@ PasswordPool& PasswordPool::Mail()
 	return pool;
 }
 
-PasswordPool::PasswordPool(std::size_t threads, std::size_t queue_limit)
-	: _queue_limit(queue_limit)
+PasswordPool::PasswordPool(std::size_t threads, std::size_t queue_limit) : _queue_limit(queue_limit)
 {
 	for (std::size_t i = 0; i < threads; ++i)
 		_threads.emplace_back(&PasswordPool::Loop, this);
@@ -90,10 +95,9 @@ void PasswordPool::Loop()
 		}
 		try {
 			task();
-		}
-		catch (std::exception& e) {
+		} catch (std::exception& e) {
 			//单个任务失败不能带走工作线程，响应由任务自己回投
-			LOG_ERROR << "[password] task failed: " << e.what();
+			Log::Error() << "[password] task failed: " << e.what();
 		}
 	}
 }

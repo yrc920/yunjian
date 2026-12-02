@@ -1,16 +1,22 @@
 #include "database/MysqlSession.h"
+
 #include "logging/Log.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
 namespace asio = boost::asio;
 namespace mysql = boost::mysql;
 
-std::string Describe(const boost::system::error_code& ec, const mysql::diagnostics& diag) {
+std::string Describe(const boost::system::error_code& ec, const mysql::diagnostics& diag)
+{
 	std::string message = ec.message();
 	const std::string server = diag.server_message();
 	if (!server.empty())
@@ -18,10 +24,11 @@ std::string Describe(const boost::system::error_code& ec, const mysql::diagnosti
 	return message;
 }
 
-mysql::connect_params MakeConnectParams(const MysqlConnectOptions& options) {
+mysql::connect_params MakeConnectParams(const MysqlConnectOptions& options)
+{
 	mysql::connect_params params;
-	params.server_address.emplace_host_and_port(options.host,
-		static_cast<unsigned short>(options.port));
+	params.server_address.emplace_host_and_port(
+	    options.host, static_cast<unsigned short>(options.port));
 	params.username = options.user;
 	params.password = options.password;
 	params.database = options.schema;
@@ -31,8 +38,9 @@ mysql::connect_params MakeConnectParams(const MysqlConnectOptions& options) {
 //所有网络操作共用：到点用操作级取消打断。取消后协议里可能残留未读完的
 //结果包，连接不再复用（调用方据 ec 标记污染），由池换一条新连接
 template <typename Start>
-boost::system::error_code RunWithDeadline(asio::io_context& context,
-	std::chrono::milliseconds timeout, Start start) {
+boost::system::error_code RunWithDeadline(
+    asio::io_context& context, std::chrono::milliseconds timeout, Start start)
+{
 	boost::system::error_code ec;
 	asio::cancellation_signal signal;
 	asio::steady_timer timer(context);
@@ -40,12 +48,11 @@ boost::system::error_code RunWithDeadline(asio::io_context& context,
 	timer.async_wait([&signal](const boost::system::error_code& e) {
 		if (!e)
 			signal.emit(asio::cancellation_type::terminal);
-		});
-	start(asio::bind_cancellation_slot(signal.slot(),
-		[&ec, &timer](boost::system::error_code e) {
-			ec = e;
-			timer.cancel();
-		}));
+	});
+	start(asio::bind_cancellation_slot(signal.slot(), [&ec, &timer](boost::system::error_code e) {
+		ec = e;
+		timer.cancel();
+	}));
 	context.restart();
 	context.run();
 	return ec;
@@ -54,12 +61,14 @@ boost::system::error_code RunWithDeadline(asio::io_context& context,
 //服务端 SQL 错误（唯一键冲突、锁等待超时、查询超时 3024）只影响这一条语句，
 //连接本身仍然可用；其余错误（网络中断、协议错位）说明会话状态不可信，
 //标记为污染，归还时由池丢弃并补建
-bool IsServerSqlError(const boost::system::error_code& ec) {
+bool IsServerSqlError(const boost::system::error_code& ec)
+{
 	return ec.category() == boost::mysql::get_mysql_server_category();
 }
 
 //整数列可能是 signed 或 unsigned，按实际 kind 取；字符串/小数按字面量解析
-std::int64_t ParseSigned(const boost::mysql::field_view& value) {
+std::int64_t ParseSigned(const boost::mysql::field_view& value)
+{
 	switch (value.kind()) {
 	case boost::mysql::field_kind::null:
 		return 0;
@@ -85,11 +94,13 @@ std::int64_t ParseSigned(const boost::mysql::field_view& value) {
 
 } // namespace
 
-std::int64_t MysqlFieldToInt64(const boost::mysql::field_view& value) {
+std::int64_t MysqlFieldToInt64(const boost::mysql::field_view& value)
+{
 	return ParseSigned(value);
 }
 
-std::string MysqlFieldToString(const boost::mysql::field_view& value) {
+std::string MysqlFieldToString(const boost::mysql::field_view& value)
+{
 	switch (value.kind()) {
 	case boost::mysql::field_kind::null:
 		return {};
@@ -108,27 +119,33 @@ std::string MysqlFieldToString(const boost::mysql::field_view& value) {
 	}
 }
 
-MysqlRow MysqlResult::fetchOne() {
+MysqlRow MysqlResult::fetchOne()
+{
 	const auto rows = _results.rows();
 	if (_index >= rows.size())
 		return MysqlRow();
 	return MysqlRow(rows.at(_index++));
 }
 
-MysqlResult MysqlStatement::execute() {
+MysqlResult MysqlStatement::execute()
+{
 	return _session.Execute(_text, _params);
 }
 
 MysqlSession::MysqlSession(MysqlConnectOptions options)
-	: _options(std::move(options)), _connection(_context) {}
+    : _options(std::move(options)), _connection(_context)
+{
+}
 
-MysqlSession::~MysqlSession() {
+MysqlSession::~MysqlSession()
+{
 	//不发 COM_QUIT：服务端被暂停或网络黑洞时，优雅关闭会卡在写 socket 上，
 	//把一条已经出错的连接变成一条卡死的线程。直接把 socket 交给析构销毁，
 	//MySQL 会按正常断开回收会话。
 }
 
-bool MysqlSession::Connect() {
+bool MysqlSession::Connect()
+{
 	if (_open)
 		return true;
 
@@ -136,13 +153,11 @@ bool MysqlSession::Connect() {
 	mysql::diagnostics diag;
 	const auto connect_timeout = std::min(_options.query_timeout, std::chrono::milliseconds(2000));
 	const boost::system::error_code ec = RunWithDeadline(_context, connect_timeout,
-		[&](auto handler) {
-			_connection.async_connect(params, diag, std::move(handler));
-		});
+	    [&](auto handler) { _connection.async_connect(params, diag, std::move(handler)); });
 
 	if (ec) {
-		LOG_INFO << "mysql connect failed: " << Describe(ec, diag)
-			<< " host=" << _options.host << ":" << _options.port;
+		Log::Info() << "mysql connect failed: " << Describe(ec, diag) << " host=" << _options.host
+		            << ":" << _options.port;
 		return false;
 	}
 
@@ -155,24 +170,24 @@ bool MysqlSession::Connect() {
 		Execute("SET SESSION max_execution_time = 4000", {});
 		Execute("SET SESSION innodb_lock_wait_timeout = 3", {});
 		Execute("SET SESSION lock_wait_timeout = 10", {});
-	}
-	catch (const MysqlError& e) {
-		LOG_WARN << "mysql session limits not applied: " << e.what();
+	} catch (const MysqlError& e) {
+		Log::Warn() << "mysql session limits not applied: " << e.what();
 	}
 	return true;
 }
 
-bool MysqlSession::Ping() {
+bool MysqlSession::Ping()
+{
 	try {
 		sql("SELECT 1").execute();
 		return true;
-	}
-	catch (const MysqlError&) {
+	} catch (const MysqlError&) {
 		return false;
 	}
 }
 
-MysqlResult MysqlSession::Execute(const std::string& text, const std::vector<MysqlParam>& params) {
+MysqlResult MysqlSession::Execute(const std::string& text, const std::vector<MysqlParam>& params)
+{
 	if (!_open)
 		throw MysqlError("mysql session is not connected");
 
@@ -180,10 +195,10 @@ MysqlResult MysqlSession::Execute(const std::string& text, const std::vector<Mys
 	if (params.empty()) {
 		mysql::results results;
 		mysql::diagnostics diag;
-		const boost::system::error_code ec = RunWithDeadline(_context, _options.query_timeout,
-			[&](auto handler) {
-				_connection.async_execute(text, results, diag, std::move(handler));
-			});
+		const boost::system::error_code ec =
+		    RunWithDeadline(_context, _options.query_timeout, [&](auto handler) {
+			    _connection.async_execute(text, results, diag, std::move(handler));
+		    });
 		if (ec) {
 			if (!IsServerSqlError(ec))
 				_tainted = true; //deadline 或传输层故障：会话状态不可信，丢弃这条连接
@@ -204,22 +219,23 @@ MysqlResult MysqlSession::Execute(const std::string& text, const std::vector<Mys
 		timer.async_wait([&signal](const boost::system::error_code& e) {
 			if (!e)
 				signal.emit(asio::cancellation_type::terminal);
-			});
+		});
 		//prepare 的完成签名带 statement，用不了单参数的 RunWithDeadline
 		_connection.async_prepare_statement(text, prepare_diag,
-			asio::bind_cancellation_slot(signal.slot(),
-				[&](boost::system::error_code e, mysql::statement st) {
-					prepare_ec = e;
-					if (!e)
-						statement = std::move(st);
-					timer.cancel();
-				}));
+		    asio::bind_cancellation_slot(
+		        signal.slot(), [&](boost::system::error_code e, mysql::statement st) {
+			        prepare_ec = e;
+			        if (!e)
+				        statement = std::move(st);
+			        timer.cancel();
+		        }));
 		_context.restart();
 		_context.run();
 		if (prepare_ec) {
 			if (!IsServerSqlError(prepare_ec))
 				_tainted = true;
-			throw MysqlError(Describe(prepare_ec, prepare_diag) + " | prepare=" + text.substr(0, 120));
+			throw MysqlError(
+			    Describe(prepare_ec, prepare_diag) + " | prepare=" + text.substr(0, 120));
 		}
 		it = _statements.emplace(text, std::move(statement)).first;
 	}
@@ -233,9 +249,7 @@ MysqlResult MysqlSession::Execute(const std::string& text, const std::vector<Mys
 	mysql::diagnostics diag;
 	auto bound = it->second.bind(fields.begin(), fields.end());
 	const boost::system::error_code ec = RunWithDeadline(_context, _options.query_timeout,
-		[&](auto handler) {
-			_connection.async_execute(bound, results, diag, std::move(handler));
-		});
+	    [&](auto handler) { _connection.async_execute(bound, results, diag, std::move(handler)); });
 	if (ec) {
 		if (!IsServerSqlError(ec))
 			_tainted = true;

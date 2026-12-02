@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 
 // 全应用唯一的悬停提示：停留 450ms 出现，3s 自动收起，离开/切页/窗口失焦立即收起。
-// 文字只走一条链路：Popup 的 padding + 可换行 Text，不再手动摆 x/y，避免文字跑出气泡。
+// 气泡内按可用宽度换行，靠 Popup 的内边距留白。
 Popup {
     id: root
 

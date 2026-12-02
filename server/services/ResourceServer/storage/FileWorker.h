@@ -1,14 +1,16 @@
 #pragma once
-// 落盘线程：按文件名分派，同一文件的多个分片串行写入
+//落盘线程：按文件名分派，同一文件的多个分片串行写入
 //
 
-#include <thread>
-#include <queue>
+#include "storage/FileTask.h"
+
 #include <atomic>
-#include <mutex>
 #include <condition_variable>
 #include <memory>
-#include "storage/FileTask.h"
+#include <mutex>
+#include <queue>
+#include <string>
+#include <thread>
 
 class FileWorker
 {

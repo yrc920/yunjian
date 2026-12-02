@@ -2,8 +2,8 @@ import QtQuick
 import YunJian
 
 // 资料编辑共用弹层，两种形态：
-//   self   —— 改自己的昵称、性别、个性签名
-//   remark —— 给某个好友设备注
+// self   —— 改自己的昵称、性别、个性签名
+// remark —— 给某个好友设备注
 // 骨架与 FriendDialogs 一致：遮罩 + 居中面板 + 固定底部操作，内容按需滚动。
 FocusScope {
     id: root

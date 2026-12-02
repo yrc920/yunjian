@@ -1,18 +1,19 @@
 #pragma once
-// 数据库访问对象类, 用于封装对MySQL数据库的操作
+//数据库访问对象类, 用于封装对MySQL数据库的操作
 //
 
-#include "http/const.h"
 #include "util/Singleton.h"
-#include <thread>
-#include <memory>
+
+#include <atomic>
+#include <condition_variable>
 #include <functional>
+#include <memory>
+#include <mutex>
+#include <queue>
+#include <string>
+#include <thread>
 #include <utility>
 #include <vector>
-#include <queue>
-#include <mutex>
-#include <condition_variable>
-#include <atomic>
 class MysqlPool; //MySQL连接池（common/MysqlPool.h）
 struct UserInfo; //用户信息结构体, 包含用户名、密码、用户ID和邮箱(前置声明)
 
@@ -22,19 +23,19 @@ class MysqlDao : public Singleton<MysqlDao>
 public:
 	//注册用户, 返回用户ID, 如果注册失败则返回-1
 	int RegUser(const std::string& name, const std::string& email, const std::string& pwd);
-	int ResetPassword(const std::string& name, const std::string& email, const std::string& password,
-		int& uid, const std::function<int(int)>& revoke);
+	int ResetPassword(const std::string& name, const std::string& email,
+	    const std::string& password, int& uid, const std::function<int(int)>& revoke);
 	bool WithCurrentCredential(const UserInfo& user, const std::function<void()>& issue);
 	//连通性探测：健康检查用，失败说明连接池或数据库不可用
 	bool Ping();
 
 	//检查用户名和密码是否匹配, 如果匹配则将用户信息存储在userInfo中。
 	//db_error 区分"数据库不可用"与"密码错误"，前者不能计入登录失败次数
-	bool CheckPwd(const std::string& email, const std::string& pwd, UserInfo& userInfo,
-		bool& db_error);
+	bool CheckPwd(
+	    const std::string& email, const std::string& pwd, UserInfo& userInfo, bool& db_error);
 	int CloseAccount(int uid, const std::string& password,
-		std::vector<std::pair<long long, std::string>>& owned_groups,
-		const std::function<bool(const std::string&)>& revoke);
+	    std::vector<std::pair<long long, std::string>>& owned_groups,
+	    const std::function<bool(const std::string&)>& revoke);
 	~MysqlDao();
 
 private:

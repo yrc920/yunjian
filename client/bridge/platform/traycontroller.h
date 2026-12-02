@@ -8,12 +8,9 @@
 class QMenu;
 class QSystemTrayIcon;
 
-/**
- * @brief 系统托盘：QtWidgets 只作为平台集成层，UI 仍然是 QML/Quick
- *
- * QSystemTrayIcon/QMenu 负责原生托盘与菜单；不创建任何 QWidget 页面。
- * 没有系统托盘时 available 为 false，外壳自动退回普通关窗行为。
- */
+//系统托盘：QtWidgets 只作为平台集成层，UI 仍然是 QML/Quick
+//QSystemTrayIcon/QMenu 负责原生托盘与菜单；不创建任何 QWidget 页面。
+//没有系统托盘时 available 为 false，外壳自动退回普通关窗行为。
 class TrayController : public QObject
 {
     Q_OBJECT

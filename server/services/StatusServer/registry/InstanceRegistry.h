@@ -1,11 +1,13 @@
 #pragma once
-// 聊天实例注册表：谁在线、地址是什么、当前承载多少会话
-// 实例启动时注册，定时续租；过期实例不参与登录选路
+//聊天实例注册表：谁在线、地址是什么、当前承载多少会话
+//实例启动时注册，定时续租；过期实例不参与登录选路
 //
 
-#include "registry/const.h"
 #include <string>
 #include <vector>
+
+//实例每 30 秒上报一次，过期实例退出选路。
+inline constexpr int kInstanceHeartbeatSeconds = 30;
 
 struct InstanceInfo {
 	std::string name;
@@ -25,11 +27,11 @@ class InstanceRegistry
 public:
 	static InstanceRegistry& Inst();
 
-	// 实例名必须出现在配置的实例列表里
+	//实例名必须出现在配置的实例列表里
 	bool Allowed(const std::string& name) const;
 
 	bool Register(const std::string& name, const std::string& host, const std::string& rpc_host,
-		int client_port, int rpc_port, int capacity, int& heartbeat_seconds, bool& draining);
+	    int client_port, int rpc_port, int capacity, int& heartbeat_seconds, bool& draining);
 	bool Unregister(const std::string& name);
 	bool Heartbeat(const std::string& name, int conns, int sessions, bool& draining);
 	bool Drain(const std::string& name, int grace_seconds);
@@ -37,7 +39,7 @@ public:
 	bool Get(const std::string& name, InstanceInfo& info);
 	std::vector<InstanceInfo> List();
 
-	// 选路：存活、未下线、地址完整，取 sessions/capacity 最小的一个
+	//选路：存活、未下线、地址完整，取 sessions/capacity 最小的一个
 	bool Pick(InstanceInfo& info);
 
 private:

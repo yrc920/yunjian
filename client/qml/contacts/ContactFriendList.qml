@@ -135,7 +135,7 @@ ListView {
             x: 20
             y: 74
             visible: friendsList.friendCount > 0
-            //筛选时标题直接说明当前分组与命中数量，避免"全部"与结果不符
+            // 筛选时标题直接说明当前分组与命中数量，避免"全部"与结果不符
             text: friendsList.controller.tagFilter.length > 0
                 ? "「" + friendsList.controller.tagFilter + "」· " + friendsList.visibleFriendCount + " 位"
                 : "全部联系人"
@@ -245,7 +245,7 @@ ListView {
                 font.weight: friendRow.chosen ? Font.Medium : Font.Normal
                 elide: Text.ElideRight
             }
-            //联系人摘要优先显示标签，其次个性签名；都没有就不占位
+            // 联系人摘要优先显示标签，其次个性签名；都没有就不占位
             Text {
                 width: parent.width
                 visible: text.length > 0

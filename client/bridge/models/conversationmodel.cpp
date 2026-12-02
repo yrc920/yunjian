@@ -1,11 +1,22 @@
 #include "conversationmodel.h"
 
-#include <algorithm>
-#include <utility>
+#include "core/state/chatdata.h"
+#include "core/state/groupdata.h"
+#include "core/state/userdata.h"
+#include "core/state/usermgr.h"
+#include "core/timeformat.h"
+#include "protocol/Protocol.h"
 
-#include "timeformat.h"
-#include "userdata.h"
-#include "usermgr.h"
+#include <algorithm>
+#include <memory>
+#include <QAbstractListModel>
+#include <QByteArray>
+#include <QHash>
+#include <QObject>
+#include <QString>
+#include <QVariant>
+#include <QVector>
+#include <utility>
 
 namespace {
 //会话预览里的类型占位符，与单聊保持一致
@@ -21,9 +32,8 @@ QString typePreview(const std::shared_ptr<TextChatData> &message)
     case ChatMsgType::Video:
         return QStringLiteral("[视频]");
     case ChatMsgType::File:
-        return message->_file_name.isEmpty()
-            ? QStringLiteral("[文件]")
-            : QStringLiteral("[文件] ") + message->_file_name;
+        return message->_file_name.isEmpty() ? QStringLiteral("[文件]")
+                                             : QStringLiteral("[文件] ") + message->_file_name;
     case ChatMsgType::System:
         return message->_msg_content;
     case ChatMsgType::MergeRecord:
@@ -52,8 +62,7 @@ ConversationModel::ConversationModel(QObject *parent) : QAbstractListModel(paren
         emit countChanged();
     });
     //消息变化可能改变排序：先算新顺序，顺序没变才只刷新这一行
-    connect(mgr, &UserMgr::ConversationChanged, this,
-            [this](qint64 thread_id, int peer_uid) {
+    connect(mgr, &UserMgr::ConversationChanged, this, [this](qint64 thread_id, int peer_uid) {
         Row target{peer_uid > 0 ? 1 : 2, peer_uid, thread_id};
         if (target.kind == 1 && target.thread == 0) {
             const int row = indexOfRow(target);
@@ -64,8 +73,8 @@ ConversationModel::ConversationModel(QObject *parent) : QAbstractListModel(paren
         if (next.size() == _rows.size()) {
             bool same = true;
             for (int i = 0; i < next.size(); ++i) {
-                if (next[i].kind != _rows[i].kind || next[i].uid != _rows[i].uid
-                    || next[i].thread != _rows[i].thread) {
+                if (next[i].kind != _rows[i].kind || next[i].uid != _rows[i].uid ||
+                    next[i].thread != _rows[i].thread) {
                     same = false;
                     break;
                 }
@@ -90,8 +99,8 @@ ConversationModel::ConversationModel(QObject *parent) : QAbstractListModel(paren
             return;
         const auto idx = index(row, 0);
         //成员表更新后，群消息预览里的发送者名字也要重算
-        emit dataChanged(idx, idx, {DisplayNameRole, InitialRole, MemberCountRole,
-                                    SubtitleRole, MutedRole, LastTextRole});
+        emit dataChanged(idx, idx,
+            {DisplayNameRole, InitialRole, MemberCountRole, SubtitleRole, MutedRole, LastTextRole});
     });
     connect(mgr, &UserMgr::UnreadChanged, this, [this] {
         if (_rows.isEmpty())
@@ -107,8 +116,8 @@ ConversationModel::ConversationModel(QObject *parent) : QAbstractListModel(paren
             [thread_id](const Row &item) { return item.thread == thread_id; });
         if (it != ordered.cend()) {
             const int destination = static_cast<int>(it - ordered.cbegin());
-            if (destination != row
-                && beginMoveRows({}, row, row, {}, destination > row ? destination + 1 : destination)) {
+            if (destination != row && beginMoveRows({}, row, row, {},
+                                          destination > row ? destination + 1 : destination)) {
                 _rows.move(row, destination);
                 endMoveRows();
                 row = destination;
@@ -181,8 +190,8 @@ QVector<ConversationModel::Row> ConversationModel::computeRows() const
         auto group = mgr->GroupAt(i);
         if (!group)
             continue;
-        if (group->_chat_thread && group->_chat_thread->_hidden
-            && mgr->ThreadUnread(group->_thread_id) == 0)
+        if (group->_chat_thread && group->_chat_thread->_hidden &&
+            mgr->ThreadUnread(group->_thread_id) == 0)
             continue;
         Row row;
         row.kind = 2;
@@ -257,8 +266,8 @@ QString ConversationModel::lastText(const std::shared_ptr<GroupInfo> &info) cons
         return body;
     auto *mgr = UserMgr::GetInstance().get();
     const QString sender = last->_from_uid == mgr->GetUid()
-        ? QStringLiteral("我")
-        : mgr->GroupSenderName(info->_thread_id, last->_from_uid);
+                               ? QStringLiteral("我")
+                               : mgr->GroupSenderName(info->_thread_id, last->_from_uid);
     return sender + QStringLiteral(": ") + body;
 }
 
@@ -281,8 +290,8 @@ int ConversationModel::activeCount() const
 
 QVariant ConversationModel::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid() || index.model() != this || index.column() != 0
-        || index.row() < 0 || index.row() >= _rows.size())
+    if (!index.isValid() || index.model() != this || index.column() != 0 || index.row() < 0 ||
+        index.row() >= _rows.size())
         return {};
     const Row &row = _rows[index.row()];
     auto *mgr = UserMgr::GetInstance().get();
@@ -297,20 +306,32 @@ QVariant ConversationModel::data(const QModelIndex &index, int role) const
         if (!group)
             return {};
         switch (role) {
-        case UidRole: return 0;
-        case DisplayNameRole: return group->_name;
-        case AvatarRole: return mgr->GroupIconPath(row.thread);
-        case InitialRole: return group->_name.isEmpty() ? QStringLiteral("#")
-                                                       : group->_name.left(1).toUpper();
-        case LastTextRole: return lastText(group);
-        case LastTimeRole: return TimeFormat::listTime(lastMessageTime(group));
-        case UnreadRole: return mgr->ThreadUnread(row.thread);
-        case MutedRole: return group->_muted;
-        case AtMeRole: return mgr->ThreadAtMe(row.thread);
-        case MemberCountRole: return group->_member_count;
-        case FriendRole: return false;
-        case LeftStateRole: return group->_left_state;
-        case PinnedRole: return group->_chat_thread && group->_chat_thread->_pinned;
+        case UidRole:
+            return 0;
+        case DisplayNameRole:
+            return group->_name;
+        case AvatarRole:
+            return mgr->GroupIconPath(row.thread);
+        case InitialRole:
+            return group->_name.isEmpty() ? QStringLiteral("#") : group->_name.left(1).toUpper();
+        case LastTextRole:
+            return lastText(group);
+        case LastTimeRole:
+            return TimeFormat::listTime(lastMessageTime(group));
+        case UnreadRole:
+            return mgr->ThreadUnread(row.thread);
+        case MutedRole:
+            return group->_muted;
+        case AtMeRole:
+            return mgr->ThreadAtMe(row.thread);
+        case MemberCountRole:
+            return group->_member_count;
+        case FriendRole:
+            return false;
+        case LeftStateRole:
+            return group->_left_state;
+        case PinnedRole:
+            return group->_chat_thread && group->_chat_thread->_pinned;
         case DraftRole:
             return group->_chat_thread ? group->_chat_thread->_draft_preview : QString();
         case SubtitleRole:
@@ -321,9 +342,10 @@ QVariant ConversationModel::data(const QModelIndex &index, int role) const
                 return QStringLiteral("群聊已解散");
             if (group->_left_state == 3)
                 return QStringLiteral("已不在该群");
-            return group->_member_count > 0
-                ? QStringLiteral("%1 人").arg(group->_member_count) : QString();
-        default: return {};
+            return group->_member_count > 0 ? QStringLiteral("%1 人").arg(group->_member_count)
+                                            : QString();
+        default:
+            return {};
         }
     }
 
@@ -331,25 +353,40 @@ QVariant ConversationModel::data(const QModelIndex &index, int role) const
     if (!info)
         return {};
     switch (role) {
-    case UidRole: return info->_uid;
-    case DisplayNameRole: return DisplayName(info->_back, info->_nick, info->_name);
-    case AvatarRole: return info->_icon;
+    case UidRole:
+        return info->_uid;
+    case DisplayNameRole:
+        return DisplayName(info->_back, info->_nick, info->_name);
+    case AvatarRole:
+        return info->_icon;
     case InitialRole: {
         const QString name = DisplayName(info->_back, info->_nick, info->_name);
         return name.isEmpty() ? QStringLiteral("#") : name.left(1).toUpper();
     }
-    case LastTextRole: return lastText(info);
-    case LastTimeRole: return TimeFormat::listTime(lastMessageTime(info));
-    case UnreadRole: return mgr->ThreadUnread(row.thread);
-    case MutedRole: return info->_chat_thread->_muted;
-    case AtMeRole: return false;
-    case MemberCountRole: return 0;
-    case FriendRole: return info->_is_friend;
-    case LeftStateRole: return 0;
-    case PinnedRole: return info->_chat_thread->_pinned;
-    case DraftRole: return info->_chat_thread->_draft_preview;
-    case SubtitleRole: return QString();
-    default: return {};
+    case LastTextRole:
+        return lastText(info);
+    case LastTimeRole:
+        return TimeFormat::listTime(lastMessageTime(info));
+    case UnreadRole:
+        return mgr->ThreadUnread(row.thread);
+    case MutedRole:
+        return info->_chat_thread->_muted;
+    case AtMeRole:
+        return false;
+    case MemberCountRole:
+        return 0;
+    case FriendRole:
+        return info->_is_friend;
+    case LeftStateRole:
+        return 0;
+    case PinnedRole:
+        return info->_chat_thread->_pinned;
+    case DraftRole:
+        return info->_chat_thread->_draft_preview;
+    case SubtitleRole:
+        return QString();
+    default:
+        return {};
     }
 }
 

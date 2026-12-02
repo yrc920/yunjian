@@ -1,16 +1,30 @@
 #include "transfer/LogicSystem.h"
-#include "protocol/JsonUtil.h"
-#include "transfer/LogicWorker.h"
+
 #include "cache/RedisMgr.h"
-#include <boost/filesystem.hpp>
-#include <json/json.h>
-#include <iostream>
 #include "logging/Log.h"
+#include "protocol/JsonUtil.h"
+#include "protocol/Protocol.h"
+#include "transfer/LogicWorker.h"
+
+#include <algorithm>
+#include <boost/filesystem.hpp>
+#include <chrono>
+#include <functional>
+#include <json/json.h>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+
+namespace {
+constexpr int kLogicWorkerCount = 4; //按会话分派的逻辑线程数
+constexpr int kUploadProgressTtlSeconds = 3600; //续传进度保留一小时
+}
 
 LogicSystem::LogicSystem()
 {
 	//逻辑线程数固定：每个worker有自己的队列和线程，不与其他worker共享锁
-	for (int i = 0; i < LOGIC_WORKER_COUNT; ++i)
+	for (int i = 0; i < kLogicWorkerCount; ++i)
 		_workers.push_back(std::make_shared<LogicWorker>()); //启动即建线程
 }
 
@@ -19,11 +33,12 @@ LogicSystem::~LogicSystem()
 	Stop();
 }
 
-void LogicSystem::PostMsgToQue(std::shared_ptr<LogicNode> msg)
+void LogicSystem::PostMessage(std::shared_ptr<LogicNode> msg)
 {
 	if (_workers.empty() || !msg || !msg->_session)
 		return; //没有worker或消息不完整
-	auto index = std::hash<std::string>{}(msg->_session->GetSessionId()) % _workers.size(); //同一会话固定同一线程
+	//同一会话固定同一线程
+	auto index = std::hash<std::string>{}(msg->_session->GetSessionId()) % _workers.size();
 	auto session = msg->_session;
 	if (!_workers[index]->PostTask(std::move(msg)))
 		session->Close();
@@ -38,7 +53,7 @@ void LogicSystem::Stop()
 namespace {
 std::string UploadKey(int uid, const std::string& md5)
 {
-	return FILE_INFO_PREFIX + std::to_string(uid) + "_" + md5;
+	return "file_upload_" + std::to_string(uid) + "_" + md5;
 }
 }
 
@@ -51,7 +66,8 @@ void LogicSystem::AddFileInfo(std::shared_ptr<FileInfo> info)
 	if (now >= _next_file_sweep) {
 		_next_file_sweep = now + std::chrono::minutes(1);
 		std::erase_if(_file_infos, [now](const auto& entry) {
-			return now - entry.second->_last_progress.load() >= std::chrono::seconds(FILE_INFO_EXPIRE);
+			return now - entry.second->_last_progress.load() >=
+			       std::chrono::seconds(kUploadProgressTtlSeconds);
 		});
 	}
 	_file_infos[UploadKey(info->_uid, info->_md5)] = std::move(info); //seq=1时覆盖旧记录
@@ -63,8 +79,8 @@ std::shared_ptr<FileInfo> LogicSystem::GetFileInfo(int uid, const std::string& m
 	auto iter = _file_infos.find(UploadKey(uid, md5));
 	if (iter == _file_infos.end())
 		return nullptr; //内存里没有，调用方再走LoadFileInfo
-	if (std::chrono::steady_clock::now() - iter->second->_last_progress.load()
-		>= std::chrono::seconds(FILE_INFO_EXPIRE)) {
+	if (std::chrono::steady_clock::now() - iter->second->_last_progress.load() >=
+	    std::chrono::seconds(kUploadProgressTtlSeconds)) {
 		_file_infos.erase(iter);
 		return nullptr;
 	}
@@ -77,8 +93,8 @@ long long LogicSystem::ReservedUploadBytes(int uid, const std::string& except)
 	const auto now = std::chrono::steady_clock::now();
 	long long reserved = 0;
 	for (const auto& [key, info] : _file_infos) {
-		if (info->_uid == uid && info->_md5 != except
-			&& now - info->_last_progress.load() < std::chrono::seconds(FILE_INFO_EXPIRE))
+		if (info->_uid == uid && info->_md5 != except &&
+		    now - info->_last_progress.load() < std::chrono::seconds(kUploadProgressTtlSeconds))
 			reserved += info->_remaining.load();
 	}
 	return reserved;
@@ -123,11 +139,11 @@ bool LogicSystem::LoadFileInfo(int uid, const std::string& md5, std::shared_ptr<
 	const auto bytes = boost::filesystem::file_size(loaded->_file_path, ec);
 	if (ec)
 		return false; //Redis 有进度但磁盘没有文件，按全新上传处理（首片会截断重建）
-	const long long complete_seq = static_cast<long long>(bytes) / MAX_FILE_LEN;
-	const long long aligned = complete_seq * MAX_FILE_LEN;
+	const long long complete_seq = static_cast<long long>(bytes) / wire::fileChunkBytes;
+	const long long aligned = complete_seq * wire::fileChunkBytes;
 	if (aligned != static_cast<long long>(bytes)) {
-		boost::filesystem::resize_file(loaded->_file_path,
-			static_cast<std::uintmax_t>(aligned), ec); //丢弃不完整分片
+		boost::filesystem::resize_file(
+		    loaded->_file_path, static_cast<std::uintmax_t>(aligned), ec); //丢弃不完整分片
 		if (ec)
 			return false;
 	}
@@ -158,9 +174,9 @@ void LogicSystem::SaveFileInfo(const std::shared_ptr<FileInfo>& info)
 	root["trans_size"] = Json::Int64(info->_trans_size); //已落盘大小
 	root["avatar"] = info->_avatar; //是否头像
 
-	if (!RedisMgr::GetInstance()->SetEx(UploadKey(info->_uid, info->_md5),
-		JsonToCompact(root), FILE_INFO_EXPIRE)) { //一小时过期
-		LOG_WARN << "save file progress to redis failed, md5: " << info->_md5;
+	if (!RedisMgr::GetInstance()->SetEx(UploadKey(info->_uid, info->_md5), JsonToCompact(root),
+	        kUploadProgressTtlSeconds)) { //一小时过期
+		Log::Warn() << "save file progress to redis failed, md5: " << info->_md5;
 	}
 }
 

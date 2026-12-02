@@ -1,14 +1,17 @@
 #pragma once
-// Redis 连接池与命令封装（hiredis）
+//Redis 连接池与命令封装（hiredis）
 //
-// 连接由进程内单例持有，池满或 Redis 不可达时 getConnection 有界等待后返回空，
-// 调用方必须按「快速失败」处理，不能假设 Redis 一定可用。
+//连接由进程内单例持有，池满或 Redis 不可达时 getConnection 有界等待后返回空，
+//调用方必须按「快速失败」处理，不能假设 Redis 一定可用。
 //
+
+#include "util/Singleton.h"
 
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
+#include <hiredis/hiredis.h>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -16,17 +19,14 @@
 #include <thread>
 #include <vector>
 
-#include <hiredis/hiredis.h>
-
-#include "util/Singleton.h"
-
 //等待空闲连接的上限：Redis 卡住时业务线程必须在有限时间内失败
 constexpr int REDIS_POOL_WAIT_MS = 1000;
 
 class RedisMgr;
 
 //连接池：固定容量，借出/归还由调用方成对完成
-class RedisConPool {
+class RedisConPool
+{
 public:
 	RedisConPool(std::size_t pool_size, const std::string& host, int port, const std::string& pwd);
 	~RedisConPool();
@@ -61,12 +61,14 @@ private:
 class RedisMgr : public Singleton<RedisMgr>
 {
 	friend class Singleton<RedisMgr>;
+
 public:
 	~RedisMgr();
 
 	bool Ping(); //连通性探测，给健康检查用
 	bool Get(const std::string& key, std::string& value); //读字符串，key 不存在返回 false
-	bool SetEx(const std::string& key, const std::string& value, int seconds); //SETEX，写入与过期原子完成
+	bool SetEx(
+	    const std::string& key, const std::string& value, int seconds); //SETEX，写入与过期原子完成
 	bool Expire(const std::string& key, int seconds); //只改过期时间；key 不存在返回 false
 	bool Del(const std::string& key);
 
@@ -77,7 +79,7 @@ public:
 
 	//执行 Lua 脚本；返回的 reply 由调用方 freeReplyObject，失败返回 nullptr
 	redisReply* Eval(const std::string& script, const std::vector<std::string>& keys,
-		const std::vector<std::string>& args);
+	    const std::vector<std::string>& args);
 
 	bool HGetAll(const std::string& key, std::map<std::string, std::string>& fields);
 

@@ -1,8 +1,9 @@
 #include "filetcpthread.h"
 
-#include <QMetaObject>
-
 #include "filetcpmgr.h"
+
+#include <QMetaObject>
+#include <QThread>
 
 FileTcpThread::FileTcpThread()
 {
@@ -21,10 +22,13 @@ FileTcpThread::~FileTcpThread()
     if (_thread->isRunning()) {
         auto mgr = FileTcpMgr::GetInstance();
         //先关socket再迁回主线程，最后才退出事件循环并销毁QThread
-        QMetaObject::invokeMethod(mgr.get(), [mgr]() {
-            mgr->slot_close_connection(); //在socket所属线程关闭
-            mgr->MoveToThread(QThread::currentThread()); //迁回主线程
-        }, Qt::BlockingQueuedConnection);
+        QMetaObject::invokeMethod(
+            mgr.get(),
+            [mgr]() {
+                mgr->slot_close_connection(); //在socket所属线程关闭
+                mgr->MoveToThread(QThread::currentThread()); //迁回主线程
+            },
+            Qt::BlockingQueuedConnection);
         _thread->quit(); //退出事件循环
         _thread->wait(); //等线程结束
     }

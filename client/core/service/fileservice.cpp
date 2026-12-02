@@ -1,15 +1,21 @@
 #include "fileservice.h"
 
+#include "core/state/usermgr.h"
+#include "network/filetcpmgr.h"
+#include "network/types.h"
+#include "network/transferdata.h"
+
+#include <memory>
+#include <QByteArray>
 #include <QCryptographicHash>
-#include <QUuid>
 #include <QFile>
 #include <QFileInfo>
+#include <QIODevice>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QString>
 #include <QUrl>
-
-#include "filetcpmgr.h"
-#include "usermgr.h"
+#include <QUuid>
 
 namespace {
 //头像只接受 4MB 以内的 PNG：服务器单文件上限是 4GB，但头像没有必要放开这么大；
@@ -29,11 +35,10 @@ bool isPng(const QString &path)
 //只有服务端下发的资源文件名才需要下载；默认头像、本地/内嵌/网络地址都能直接加载
 bool isRemoteResource(const QString &iconName)
 {
-    return !iconName.isEmpty()
-        && !iconName.startsWith(QLatin1Char(':'))
-        && !iconName.startsWith(QStringLiteral("file:"))
-        && !iconName.startsWith(QStringLiteral("data:"))
-        && !iconName.startsWith(QStringLiteral("http"));
+    return !iconName.isEmpty() && !iconName.startsWith(QLatin1Char(':')) &&
+           !iconName.startsWith(QStringLiteral("file:")) &&
+           !iconName.startsWith(QStringLiteral("data:")) &&
+           !iconName.startsWith(QStringLiteral("http"));
 }
 }
 
@@ -63,19 +68,24 @@ FileService::FileService()
     });
 
     //收发帧由FileTcpMgr负责，业务层的落盘、缓存与界面刷新集中在本类
-    connect(file, &FileTcpMgr::sig_upload_progress, this, &FileService::HandleUploadProgress); //更新进度
+    connect(file, &FileTcpMgr::sig_upload_progress, this,
+        &FileService::HandleUploadProgress); //更新进度
     connect(file, &FileTcpMgr::sig_upload_finished, this,
-            &FileService::HandleUploadFinished); //md5本地已有，回包只取名字
-    connect(file, &FileTcpMgr::sig_upload_failed, this, &FileService::HandleUploadFailed); //失败提示
-    connect(file, &FileTcpMgr::sig_download_finished, this, &FileService::HandleDownloadFinished); //拼完整个文件
-    connect(file, &FileTcpMgr::sig_download_failed, this, &FileService::HandleDownloadFailed); //下载失败
+        &FileService::HandleUploadFinished); //md5本地已有，回包只取名字
+    connect(
+        file, &FileTcpMgr::sig_upload_failed, this, &FileService::HandleUploadFailed); //失败提示
+    //拼完整个文件
+    connect(file, &FileTcpMgr::sig_download_finished, this, &FileService::HandleDownloadFinished);
+    connect(file, &FileTcpMgr::sig_download_failed, this,
+        &FileService::HandleDownloadFailed); //下载失败
 }
 
 FileService::~FileService() = default;
 
 void FileService::ConnectToResource(const ServerInfo &info)
 {
-    _resourceConfigured = !info.ResHost.isEmpty() && info.ResPort.toInt() > 0; //服务端是否下发了资源地址
+    _resourceConfigured =
+        !info.ResHost.isEmpty() && info.ResPort.toInt() > 0; //服务端是否下发了资源地址
     _connected = false; //新连接尚未建立
     _sessionReady = false; //聊天登录也还没完成
     _uploading = false; //上一个账号的上传一律作废
@@ -88,11 +98,13 @@ void FileService::ConnectToResource(const ServerInfo &info)
     AbortResourceUploads(); //旧账号的聊天资源上传没有后续回包，直接结束
     _message.clear(); //个人资料页的旧提示不保留
     if (!_resourceConfigured) { //没有配置资源服务时不发连接请求
-        _message = QStringLiteral("当前服务器未配置资源服务，头像仅保存在本机"); //只提示，不影响聊天
+        _message =
+            QStringLiteral("当前服务器未配置资源服务，头像仅保存在本机"); //只提示，不影响聊天
         emit uploadStateChanged();
         return;
     }
-    FileTcpMgr::GetInstance()->ConnectToServer(info.ResHost, info.ResPort.toInt()); //交给资源网络线程建连
+    FileTcpMgr::GetInstance()->ConnectToServer(
+        info.ResHost, info.ResPort.toInt()); //交给资源网络线程建连
 }
 
 void FileService::CloseResource()
@@ -124,8 +136,8 @@ void FileService::TryStartResourceSync()
     const QString local_avatar = UserMgr::LocalAvatarPath();
     if (!local_avatar.isEmpty() && !UserMgr::IsCompleteAvatarFile(local_avatar))
         QFile::remove(local_avatar); //残图留着会被下次登录当成有效头像
-    if (!local_avatar.isEmpty() && !QFileInfo::exists(local_avatar)
-        && isRemoteResource(user->_icon))
+    if (!local_avatar.isEmpty() && !QFileInfo::exists(local_avatar) &&
+        isRemoteResource(user->_icon))
         RequestResource(user->_uid, user->_icon, local_avatar); //本机头像缓存
 
     RefreshFriendIcons();
@@ -175,8 +187,8 @@ void FileService::RefreshContactIcon(int uid, const QString &iconName)
 QString FileService::UploadGroupIcon(const QString &path)
 {
     const QFileInfo file_info(path);
-    if (!file_info.exists() || file_info.size() <= 0 || file_info.size() > MaxAvatarBytes
-        || !isPng(path))
+    if (!file_info.exists() || file_info.size() <= 0 || file_info.size() > MaxAvatarBytes ||
+        !isPng(path))
         return {};
 
     QFile file(path);
@@ -221,7 +233,8 @@ void FileService::CacheContactIcon(int uid, const QString &iconName)
         return;
 
     if (UserMgr::IsCompleteAvatarFile(target)) { //本地已有完整缓存
-        UserMgr::GetInstance()->SetContactIcon(uid, QUrl::fromLocalFile(target).toString()); //直接换成 file URL
+        //直接换成 file URL
+        UserMgr::GetInstance()->SetContactIcon(uid, QUrl::fromLocalFile(target).toString());
         return;
     }
     RequestResource(uid, iconName, target); //没有缓存才真正走网络
@@ -241,8 +254,7 @@ void FileService::RequestResource(int ownerUid, const QString &iconName, const Q
             QFile file(targetPath);
             if (file.open(QIODevice::ReadOnly))
                 UserMgr::GetInstance()->SetLocalAvatar(file.read(MaxAvatarBytes + 1));
-        }
-        else {
+        } else {
             UserMgr::GetInstance()->SetContactIcon(ownerUid,
                 QUrl::fromLocalFile(targetPath).toString()); //联系人走本地文件 URL
         }
@@ -267,8 +279,8 @@ void FileService::AbortDownloads()
     for (auto iter = _download_owners.begin(); iter != _download_owners.end(); ++iter) {
         //自己的头像写在固定路径，联系人的写在按 uid 分层的缓存目录
         const QString path = (self_uid > 0 && iter.value() == self_uid)
-            ? UserMgr::LocalAvatarPath()
-            : UserMgr::ResourceCachePath(iter.value(), iter.key());
+                                 ? UserMgr::LocalAvatarPath()
+                                 : UserMgr::ResourceCachePath(iter.value(), iter.key());
 
         //没写完的 PNG 不能留在缓存里，否则下次登录会被当成已下载，头像永久损坏
         if (!path.isEmpty() && !UserMgr::IsCompleteAvatarFile(path))
@@ -298,8 +310,7 @@ void FileService::CancelOwnAvatarDownload()
         if (iter.value() == uid) { //按归属过滤，不动好友的下载任务
             UserMgr::GetInstance()->RemoveDownloadFile(iter.key()); //移出在途表，回包会被直接丢弃
             iter = _download_owners.erase(iter); //erase返回下一个有效迭代器
-        }
-        else {
+        } else {
             ++iter; //不满足条件才手动前进
         }
     }
@@ -308,8 +319,8 @@ void FileService::CancelOwnAvatarDownload()
 void FileService::UploadAvatar(const QString &path)
 {
     const QFileInfo file_info(path);
-    if (!file_info.exists() || file_info.size() <= 0 || file_info.size() > MaxAvatarBytes
-        || !isPng(path)) {
+    if (!file_info.exists() || file_info.size() <= 0 || file_info.size() > MaxAvatarBytes ||
+        !isPng(path)) {
         _message = QStringLiteral("头像文件不可用"); //裁剪结果异常，直接拒绝
         emit uploadStateChanged();
         return;
@@ -417,8 +428,7 @@ void FileService::SetUploadPaused(bool paused)
 
     if (paused) {
         _message = QStringLiteral("头像同步已暂停"); //当前分片仍可能在途
-    }
-    else {
+    } else {
         _message = QStringLiteral("正在同步头像");
         //续传前先问服务器已经写到哪一片，避免按本地旧进度重复追加
         QJsonObject frame;
@@ -488,7 +498,8 @@ int FileService::Progress() const
     return static_cast<int>(qBound<qint64>(0LL, percent, 100LL)); //QML只认0..100
 }
 
-void FileService::HandleUploadProgress(const QString &name, const QString &uniqueId, qint64 trans, qint64 total)
+void FileService::HandleUploadProgress(
+    const QString &name, const QString &uniqueId, qint64 trans, qint64 total)
 {
     //头像与聊天图片共用一个网络通道，同名资源才更新头像进度
     if (_uploading && name == _uploadName) {
@@ -528,7 +539,8 @@ void FileService::HandleUploadFailed(const QString &name, const QString &uniqueI
             UserMgr::GetInstance()->RemoveUploadFile(_uploadMd5); //清掉断点状态
             _uploadMd5.clear();
         }
-        _message = QStringLiteral("头像同步失败（错误码 %1），本机头像已保留").arg(error); //不删本地文件
+        _message =
+            QStringLiteral("头像同步失败（错误码 %1），本机头像已保留").arg(error); //不删本地文件
         emit uploadStateChanged();
         return;
     }
@@ -570,7 +582,8 @@ void FileService::HandleDownloadFinished(const QString &name, const QString &pat
 
     if (owner_uid > 0) {
         auto *mgr = UserMgr::GetInstance().get();
-        const QString icon_path = QUrl::fromLocalFile(path).toString(); //QML Image 可直接加载 file URL
+        const QString icon_path =
+            QUrl::fromLocalFile(path).toString(); //QML Image 可直接加载 file URL
 
         //文件属于谁就先更新谁：即使这个人只在申请列表里，也能显示新头像
         mgr->SetContactIcon(owner_uid, icon_path);
@@ -607,8 +620,7 @@ void FileService::HandleDownloadFailed(const QString &name, int error)
             _message = QStringLiteral("头像加载失败（错误码 %1）").arg(error);
             emit uploadStateChanged();
         }
-    }
-    else {
+    } else {
         QFile::remove(UserMgr::ResourceCachePath(owner_uid, name));
     }
 }

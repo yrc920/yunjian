@@ -1,9 +1,10 @@
 #pragma once
-// 状态服务实现：登录选路、会话租约、在线位置查询与实例注册
+//状态服务实现：登录选路、会话租约、在线位置查询与实例注册
 //
 
-#include <grpcpp/grpcpp.h>
 #include "message.grpc.pb.h"
+
+#include <grpcpp/grpcpp.h>
 #include <string>
 
 using grpc::ServerContext;
@@ -35,27 +36,28 @@ class StatusServiceImpl final : public StatusService::Service
 public:
 	StatusServiceImpl();
 
-	Status GetChatServer(ServerContext* context, const GetChatServerReq* request,
-		GetChatServerRsp* reply) override;
+	Status GetChatServer(
+	    ServerContext* context, const GetChatServerReq* request, GetChatServerRsp* reply) override;
 	Status AllocateSession(ServerContext* context, const AllocateSessionReq* request,
-		AllocateSessionRsp* reply) override;
-	Status RenewSessions(ServerContext* context, const RenewSessionsReq* request,
-		RenewSessionsRsp* reply) override;
+	    AllocateSessionRsp* reply) override;
+	Status RenewSessions(
+	    ServerContext* context, const RenewSessionsReq* request, RenewSessionsRsp* reply) override;
 	Status ReleaseSession(ServerContext* context, const ReleaseSessionReq* request,
-		ReleaseSessionRsp* reply) override;
-	Status DisconnectRevokedSession(ServerContext*, const message::DisconnectRevokedSessionReq*, LogoutSessionRsp*) override;
-	Status LogoutSession(ServerContext* context, const LogoutSessionReq* request,
-		LogoutSessionRsp* reply) override;
-	Status LookupRoute(ServerContext* context, const LookupRouteReq* request,
-		LookupRouteRsp* reply) override;
+	    ReleaseSessionRsp* reply) override;
+	Status DisconnectRevokedSession(
+	    ServerContext*, const message::DisconnectRevokedSessionReq*, LogoutSessionRsp*) override;
+	Status LogoutSession(
+	    ServerContext* context, const LogoutSessionReq* request, LogoutSessionRsp* reply) override;
+	Status LookupRoute(
+	    ServerContext* context, const LookupRouteReq* request, LookupRouteRsp* reply) override;
 	Status BatchLookupRoute(ServerContext* context, const BatchLookupRouteReq* request,
-		BatchLookupRouteRsp* reply) override;
+	    BatchLookupRouteRsp* reply) override;
 	Status RegisterInstance(ServerContext* context, const RegisterInstanceReq* request,
-		RegisterInstanceRsp* reply) override;
+	    RegisterInstanceRsp* reply) override;
 	Status UnregisterInstance(ServerContext* context, const UnregisterInstanceReq* request,
-		UnregisterInstanceRsp* reply) override;
-	Status DrainInstance(ServerContext* context, const DrainInstanceReq* request,
-		DrainInstanceRsp* reply) override;
+	    UnregisterInstanceRsp* reply) override;
+	Status DrainInstance(
+	    ServerContext* context, const DrainInstanceReq* request, DrainInstanceRsp* reply) override;
 
 private:
 	bool VerifyToken(int uid, const std::string& token); //比对 utoken_<uid>，只读

@@ -1,5 +1,9 @@
 #include "videothumbnail.h"
 
+#include <QImage>
+#include <QObject>
+#include <QString>
+#include <QTimer>
 #include <QUrl>
 #include <QVideoFrame>
 
@@ -10,20 +14,20 @@ constexpr int GrabTimeoutMs = 6000; //本地视频解码首帧通常几百毫秒
 VideoThumbnailer::VideoThumbnailer(QObject *parent) : QObject(parent)
 {
     _player.setVideoSink(&_sink);
-    QObject::connect(&_sink, &QVideoSink::videoFrameChanged, this,
-        [this](const QVideoFrame &frame) {
-        if (!_active || !frame.isValid())
-            return;
-        const QImage image = frame.toImage();
-        if (image.isNull())
-            return;
-        finishWith(image); //第一帧够用，取到就停止解码
-    });
-    QObject::connect(&_player, &QMediaPlayer::errorOccurred, this,
-        [this](QMediaPlayer::Error, const QString &) {
-        if (_active)
-            fail();
-    });
+    QObject::connect(
+        &_sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
+            if (!_active || !frame.isValid())
+                return;
+            const QImage image = frame.toImage();
+            if (image.isNull())
+                return;
+            finishWith(image); //第一帧够用，取到就停止解码
+        });
+    QObject::connect(
+        &_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &) {
+            if (_active)
+                fail();
+        });
 
     _timeout.setSingleShot(true);
     _timeout.setInterval(GrabTimeoutMs);

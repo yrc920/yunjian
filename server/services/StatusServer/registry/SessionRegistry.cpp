@@ -1,12 +1,19 @@
 #include "registry/SessionRegistry.h"
+
+#include "cache/CacheKeys.h"
 #include "cache/RedisMgr.h"
-#include <algorithm>
-#include <cstdlib>
-#include <iostream>
-#include "registry/const.h"
 #include "logging/Log.h"
 
+#include <algorithm>
+#include <cstdlib>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
 namespace {
+constexpr int kAllocateRateWindowSeconds = 10;
+constexpr int kAllocateRateLimit = 5;
 
 //申请租约：同一 session_id 重入直接返回原 epoch，避免客户端重试把 epoch 推高
 //epoch 取近期计数、当前租约与 Redis 时间的最大值；离线用户的计数自动过期
@@ -105,7 +112,7 @@ std::string EpochKey(int uid)
 
 std::string RateKey(int uid)
 {
-	return std::string(SESSIONPREFIX) + "rate_" + std::to_string(uid);
+	return "sess_rate_" + std::to_string(uid);
 }
 
 long long ReplyInt(redisReply* reply, size_t index)
@@ -134,7 +141,9 @@ std::string ReplyString(redisReply* reply, size_t index)
 
 } // namespace
 
-SessionRegistry::SessionRegistry() : _shards(64) {}
+SessionRegistry::SessionRegistry() : _shards(64)
+{
+}
 
 SessionRegistry& SessionRegistry::Inst()
 {
@@ -148,9 +157,9 @@ std::mutex& SessionRegistry::Shard(int uid)
 	return _shards[static_cast<size_t>(static_cast<unsigned int>(uid)) % _shards.size()];
 }
 
-bool SessionRegistry::Allocate(int uid, const std::string& session_id,
-	const std::string& instance, const std::string& token, long long& epoch, std::string& kicked_instance,
-	std::string& kicked_session_id, bool& rate_limited)
+bool SessionRegistry::Allocate(int uid, const std::string& session_id, const std::string& instance,
+    const std::string& token, long long& epoch, std::string& kicked_instance,
+    std::string& kicked_session_id, bool& rate_limited)
 {
 	epoch = 0;
 	kicked_instance.clear();
@@ -161,18 +170,16 @@ bool SessionRegistry::Allocate(int uid, const std::string& session_id,
 
 	//同一 uid 的租约变更在这里串行；跨进程由 Lua 的原子性保证
 	std::lock_guard<std::mutex> guard(Shard(uid));
-	const std::vector<std::string> keys{ SessionKey(uid), EpochKey(uid), RateKey(uid), UserTokenKey(uid) };
-	const std::vector<std::string> args{
-		session_id, instance,
-		std::to_string(LEASE_TTL_SECONDS * 1000),
-		std::to_string(ALLOCATE_RATE_WINDOW_SECONDS * 1000),
-		std::to_string(ALLOCATE_RATE_LIMIT), token, std::to_string(kTokenTtlSeconds)
-	};
+	const std::vector<std::string> keys{
+	    SessionKey(uid), EpochKey(uid), RateKey(uid), UserTokenKey(uid)};
+	const std::vector<std::string> args{session_id, instance,
+	    std::to_string(kLeaseTtlSeconds * 1000), std::to_string(kAllocateRateWindowSeconds * 1000),
+	    std::to_string(kAllocateRateLimit), token, std::to_string(kTokenTtlSeconds)};
 
 	auto* reply = RedisMgr::GetInstance()->Eval(kAllocateScript, keys, args);
 	if (!reply || reply->type != REDIS_REPLY_ARRAY || reply->elements < 4) {
 		freeReplyObject(reply);
-		LOG_ERROR << "[session] allocate failed uid=" << uid << " redis_error";
+		Log::Error() << "[session] allocate failed uid=" << uid << " redis_error";
 		return false;
 	}
 
@@ -184,24 +191,24 @@ bool SessionRegistry::Allocate(int uid, const std::string& session_id,
 
 	if (code < 0) {
 		rate_limited = code == -1;
-		LOG_WARN << "[session] allocate rate limited uid=" << uid;
+		Log::Warn() << "[session] allocate rate limited uid=" << uid;
 		return false;
 	}
 	return true;
 }
 
-int SessionRegistry::Renew(int uid, const std::string& session_id,
-	const std::string& instance, long long previous_epoch, long long& epoch)
+int SessionRegistry::Renew(int uid, const std::string& session_id, const std::string& instance,
+    long long previous_epoch, long long& epoch)
 {
 	epoch = 0;
 	if (uid <= 0 || session_id.empty() || instance.empty())
 		return 3;
 
 	std::lock_guard<std::mutex> guard(Shard(uid));
-	const std::vector<std::string> keys{ SessionKey(uid), EpochKey(uid), RevokedSessionKey(uid), UserTokenKey(uid) };
-	const std::vector<std::string> args{
-		session_id, std::to_string(LEASE_TTL_SECONDS * 1000), instance, std::to_string(previous_epoch)
-	};
+	const std::vector<std::string> keys{
+	    SessionKey(uid), EpochKey(uid), RevokedSessionKey(uid), UserTokenKey(uid)};
+	const std::vector<std::string> args{session_id, std::to_string(kLeaseTtlSeconds * 1000),
+	    instance, std::to_string(previous_epoch)};
 
 	auto* reply = RedisMgr::GetInstance()->Eval(kRenewScript, keys, args);
 	if (!reply || reply->type != REDIS_REPLY_ARRAY || reply->elements < 2) {
@@ -214,16 +221,16 @@ int SessionRegistry::Renew(int uid, const std::string& session_id,
 	return status;
 }
 
-bool SessionRegistry::Release(int uid, const std::string& session_id,
-	long long epoch, bool& released)
+bool SessionRegistry::Release(
+    int uid, const std::string& session_id, long long epoch, bool& released)
 {
 	released = false;
 	if (uid <= 0 || session_id.empty())
 		return false;
 
 	std::lock_guard<std::mutex> guard(Shard(uid));
-	const std::vector<std::string> keys{ SessionKey(uid) };
-	const std::vector<std::string> args{ session_id, std::to_string(epoch) };
+	const std::vector<std::string> keys{SessionKey(uid)};
+	const std::vector<std::string> args{session_id, std::to_string(epoch)};
 
 	auto* reply = RedisMgr::GetInstance()->Eval(kReleaseScript, keys, args);
 	if (!reply) {
@@ -235,19 +242,15 @@ bool SessionRegistry::Release(int uid, const std::string& session_id,
 	return true;
 }
 
-bool SessionRegistry::Logout(int uid, const std::string& session_id,
-	long long epoch, bool& revoked)
+bool SessionRegistry::Logout(int uid, const std::string& session_id, long long epoch, bool& revoked)
 {
 	revoked = false;
 	if (uid <= 0 || session_id.empty())
 		return false;
 
 	std::lock_guard<std::mutex> guard(Shard(uid));
-	const std::vector<std::string> keys{
-		SessionKey(uid),
-		std::string(USERTOKENPREFIX) + std::to_string(uid)
-	};
-	const std::vector<std::string> args{ session_id, std::to_string(epoch) };
+	const std::vector<std::string> keys{SessionKey(uid), UserTokenKey(uid)};
+	const std::vector<std::string> args{session_id, std::to_string(epoch)};
 
 	auto* reply = RedisMgr::GetInstance()->Eval(kLogoutScript, keys, args);
 	if (!reply)
@@ -290,7 +293,7 @@ std::map<int, SessionLease> SessionRegistry::BatchLookup(const std::vector<int>&
 		return result;
 
 	//单次上限 200，超过的部分交给调用方分批，避免脚本过长阻塞 Redis
-	const size_t count = std::min(uids.size(), static_cast<size_t>(MAX_BATCH_LOOKUP));
+	const size_t count = std::min(uids.size(), static_cast<size_t>(kRouteLookupBatchSize));
 	std::vector<std::string> keys;
 	std::vector<int> used_uids; //与 keys 一一对应，uid 可能被过滤，不能再用原下标反查
 	keys.reserve(count);

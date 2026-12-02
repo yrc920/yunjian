@@ -1,18 +1,21 @@
 #include "log.h"
 
+#include <cstdio>
 #include <QAtomicInt>
+#include <QByteArray>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QIODevice>
+#include <QLoggingCategory>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QString>
 #include <QtGlobal>
-
-#include <cstdio>
 
 Q_LOGGING_CATEGORY(lcNet, "xc.net")
 Q_LOGGING_CATEGORY(lcStore, "xc.store")
@@ -21,7 +24,7 @@ Q_LOGGING_CATEGORY(lcApp, "xc.app")
 namespace {
 
 constexpr qint64 kMaxFileSize = 8 * 1024 * 1024; //单文件上限，超过就滚动
-constexpr int kMaxBackups = 3;                   //保留 client.1..3.log
+constexpr int kMaxBackups = 3; //保留 client.1..3.log
 constexpr int kLevelOff = 4;
 constexpr int kLevelDebug = 0;
 
@@ -38,11 +41,16 @@ void RestrictPermissions(const QString &path, bool directory);
 int toLevel(QtMsgType type)
 {
     switch (type) {
-    case QtDebugMsg: return 0;
-    case QtInfoMsg: return 1;
-    case QtWarningMsg: return 2;
-    case QtCriticalMsg: return 3;
-    case QtFatalMsg: return 3;
+    case QtDebugMsg:
+        return 0;
+    case QtInfoMsg:
+        return 1;
+    case QtWarningMsg:
+        return 2;
+    case QtCriticalMsg:
+        return 3;
+    case QtFatalMsg:
+        return 3;
     }
     return 1;
 }
@@ -50,11 +58,16 @@ int toLevel(QtMsgType type)
 char levelLetter(QtMsgType type)
 {
     switch (type) {
-    case QtDebugMsg: return 'D';
-    case QtInfoMsg: return 'I';
-    case QtWarningMsg: return 'W';
-    case QtCriticalMsg: return 'C';
-    case QtFatalMsg: return 'F';
+    case QtDebugMsg:
+        return 'D';
+    case QtInfoMsg:
+        return 'I';
+    case QtWarningMsg:
+        return 'W';
+    case QtCriticalMsg:
+        return 'C';
+    case QtFatalMsg:
+        return 'F';
     }
     return 'I';
 }
@@ -81,8 +94,7 @@ void rotateLocked()
     const QString base = g_path;
     QFile::remove(base + QStringLiteral(".%1").arg(kMaxBackups));
     for (int i = kMaxBackups - 1; i >= 1; --i) {
-        QFile::rename(base + QStringLiteral(".%1").arg(i),
-                      base + QStringLiteral(".%1").arg(i + 1));
+        QFile::rename(base + QStringLiteral(".%1").arg(i), base + QStringLiteral(".%1").arg(i + 1));
     }
     QFile::rename(base, base + QStringLiteral(".1"));
     if (g_file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
@@ -147,11 +159,11 @@ int parseLevel(const QString &text, int fallback)
 bool parseBool(const QString &text, bool fallback)
 {
     const QString value = text.trimmed().toLower();
-    if (value == QStringLiteral("true") || value == QStringLiteral("1")
-        || value == QStringLiteral("yes") || value == QStringLiteral("on"))
+    if (value == QStringLiteral("true") || value == QStringLiteral("1") ||
+        value == QStringLiteral("yes") || value == QStringLiteral("on"))
         return true;
-    if (value == QStringLiteral("false") || value == QStringLiteral("0")
-        || value == QStringLiteral("no") || value == QStringLiteral("off"))
+    if (value == QStringLiteral("false") || value == QStringLiteral("0") ||
+        value == QStringLiteral("no") || value == QStringLiteral("off"))
         return false;
     return fallback;
 }
@@ -176,9 +188,9 @@ namespace Log {
 
 void Init()
 {
-    QSettings settings(QDir(QCoreApplication::applicationDirPath())
-                           .filePath(QStringLiteral("config.ini")),
-                       QSettings::IniFormat);
+    QSettings settings(
+        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("config.ini")),
+        QSettings::IniFormat);
     settings.beginGroup(QStringLiteral("Log"));
 #ifndef QT_NO_DEBUG
     const int default_level = kLevelDebug;
@@ -222,9 +234,9 @@ void Init()
     //偏好设置文件位置随组织名/应用名变化，支持排查时直接看到实际路径
     qCInfo(lcApp, "settings file=%s", QSettings().fileName().toUtf8().constData());
     qCInfo(lcApp, "client start, version=%s qt=%s os=%s log=%s",
-           QCoreApplication::applicationVersion().toUtf8().constData(),
-           qVersion(), QSysInfo::prettyProductName().toUtf8().constData(),
-           g_path.isEmpty() ? "console" : g_path.toUtf8().constData());
+        QCoreApplication::applicationVersion().toUtf8().constData(), qVersion(),
+        QSysInfo::prettyProductName().toUtf8().constData(),
+        g_path.isEmpty() ? "console" : g_path.toUtf8().constData());
 }
 
 void Shutdown()

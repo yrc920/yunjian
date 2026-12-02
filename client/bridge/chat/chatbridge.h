@@ -1,47 +1,47 @@
 #ifndef CHATBRIDGE_H
 #define CHATBRIDGE_H
 
-#include <QObject>
+#include "bridge/models/applylistmodel.h"
+#include "bridge/models/conversationfiltermodel.h"
+#include "bridge/models/conversationmodel.h"
+#include "bridge/models/friendlistmodel.h"
+#include "bridge/models/grouplistmodel.h"
+#include "bridge/models/messagemodel.h"
+#include "core/state/chatdata.h"
+#include "core/state/userdata.h"
+
+#include <memory>
 #include <QHash>
+#include <QObject>
 #include <QString>
 #include <QStringList>
 #include <QThreadPool>
+#include <QtQml/qqmlregistration.h>
 #include <QUrl>
+#include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
-#include <QtQml/qqmlregistration.h>
-
-#include "applylistmodel.h"
-#include "conversationfiltermodel.h"
-#include "conversationmodel.h"
-#include "friendlistmodel.h"
-#include "grouplistmodel.h"
-#include "messagemodel.h"
+#include <QVector>
 struct MessageSearchHit;
 
-/**
- * @brief 聊天主界面的桥接对象
- *
- * 界面左边显示什么、右边显示什么，全部由这里的 mode / pane 决定：
- * 侧栏点「聊天」或「联系人」会同时改这两项，列表点条目则改对应的一项。
- * QML 只做渲染，自己不保存导航状态。
- *
- *   点侧栏「聊天」   → mode=会话，右侧回到当前会话（没有会话则为空）
- *   点侧栏「联系人」 → mode=联系人，右侧显示「新的朋友」
- *   会话条目         → 右侧聊天页（单聊或群聊）
- *   联系人条目       → 右侧好友资料页
- *   群聊标题         → 右侧群资料页
- *
- * 当前会话用 thread_id 标识：单聊的对方 uid 只是额外信息，群聊没有"对方"。
- * 同时托管：会话模型、联系人模型、申请模型、消息模型、联系人页的加好友浮层、
- * 发起群聊与群资料页的状态，以及发消息、加好友、同意申请、群管理的协议调用。
- */
+//聊天主界面的桥接对象
+//界面左边显示什么、右边显示什么，全部由这里的 mode / pane 决定：
+//侧栏点「聊天」或「联系人」会同时改这两项，列表点条目则改对应的一项。
+//QML 只做渲染，自己不保存导航状态。
+//点侧栏「聊天」   → mode=会话，右侧回到当前会话（没有会话则为空）
+//点侧栏「联系人」 → mode=联系人，右侧显示「新的朋友」
+//会话条目         → 右侧聊天页（单聊或群聊）
+//联系人条目       → 右侧好友资料页
+//群聊标题         → 右侧群资料页
+//当前会话用 thread_id 标识：单聊的对方 uid 只是额外信息，群聊没有"对方"。
+//同时托管：会话模型、联系人模型、申请模型、消息模型、联系人页的加好友浮层、
+//发起群聊与群资料页的状态，以及发消息、加好友、同意申请、群管理的协议调用。
 class ChatBridge : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(ConversationModel *conversations READ conversations CONSTANT)
-    // 聊天列表用过滤视图；转发等场景继续用完整 conversations
+    //聊天列表用过滤视图；转发等场景继续用完整 conversations
     Q_PROPERTY(ConversationFilterModel *filteredConversations READ filteredConversations CONSTANT)
     Q_PROPERTY(FriendListModel *friends READ friends CONSTANT)
     Q_PROPERTY(GroupListModel *groups READ groups CONSTANT)
@@ -88,7 +88,8 @@ class ChatBridge : public QObject
     Q_PROPERTY(QVariantMap searchResult READ searchResult NOTIFY searchResultChanged)
     Q_PROPERTY(QString searchMessage READ searchMessage NOTIFY searchStateChanged)
     //本地消息搜索：结果项带会话名、发送者、摘要与时间；点击后定位到原消息
-    Q_PROPERTY(QVariantList messageSearchResults READ messageSearchResults NOTIFY messageSearchChanged)
+    Q_PROPERTY(
+        QVariantList messageSearchResults READ messageSearchResults NOTIFY messageSearchChanged)
     Q_PROPERTY(int messageSearchCount READ messageSearchCount NOTIFY messageSearchChanged)
     Q_PROPERTY(bool messageSearchPending READ messageSearchPending NOTIFY messageSearchChanged)
     Q_PROPERTY(qint64 scrollToMessageId READ scrollToMessageId NOTIFY scrollToMessageChanged)
@@ -118,11 +119,25 @@ public:
     //左侧栏目：会话 / 联系人 / 设置
     enum Mode { ChatMode = 0, ContactMode = 1, SettingsMode = 2 };
     //右侧页面取值与 QML 的 pane 判断一致
-    enum Pane { EmptyPane = 0, ChatPage = 1, FriendInfoPage = 2, ApplyFriendPage = 3,
-                UserInfoPage = 4, GroupInfoPage = 5, GeneralPage = 6 };
+    enum Pane {
+        EmptyPane = 0,
+        ChatPage = 1,
+        FriendInfoPage = 2,
+        ApplyFriendPage = 3,
+        UserInfoPage = 4,
+        GroupInfoPage = 5,
+        GeneralPage = 6
+    };
     //联系人页加好友浮层的展示状态，QML 按这些名字切换结果区域
-    enum SearchState { SearchIdle = 0, SearchSearching, SearchStranger, SearchNotFound,
-                       SearchSelf, SearchAlreadyFriend, SearchAlreadyApplied };
+    enum SearchState {
+        SearchIdle = 0,
+        SearchSearching,
+        SearchStranger,
+        SearchNotFound,
+        SearchSelf,
+        SearchAlreadyFriend,
+        SearchAlreadyApplied
+    };
     //申请发送状态：浮层据此显示发送中、已发送和失败重试
     enum ApplyState { ApplyIdle = 0, ApplySending, ApplySent, ApplyFailed };
     Q_ENUM(Mode)
@@ -143,7 +158,7 @@ public:
     int pane() const { return _pane; }
     QVariantMap profile() const { return _profile; }
 
-    // 当前会话
+    //当前会话
     qint64 currentThreadId() const { return _currentThreadId; }
     int currentKind() const { return _currentKind; }
     int currentUid() const { return _currentUid; }
@@ -151,7 +166,7 @@ public:
     QString currentName() const { return _currentName; }
     QString currentSubtitle() const { return _currentSubtitle; }
     bool isGroup() const;
-    // 上滑到顶时由界面调用：从本地库再取一页更早的消息。
+    //上滑到顶时由界面调用：从本地库再取一页更早的消息。
     //库里已经没有时会立即返回，代价只是一次带索引的空查询
     Q_PROPERTY(bool hasOlderMessages READ hasOlderMessages NOTIFY historyChanged)
     Q_PROPERTY(bool hasNewerMessages READ hasNewerMessages NOTIFY historyChanged)
@@ -167,15 +182,15 @@ public:
     QString groupMessage() const { return _groupMessage; }
     bool groupBusy() const { return _groupBusy; }
 
-    // 联系人页的标签筛选：选项来自全部好友标签的并集，空串表示不筛选
+    //联系人页的标签筛选：选项来自全部好友标签的并集，空串表示不筛选
     QStringList tagOptions() const;
     QString tagFilter() const { return _tagFilter; }
     Q_INVOKABLE void setTagFilter(const QString &tag);
     Q_INVOKABLE void clearTagFilter();
 
-    // 左侧栏「会话」徽标用的总未读数
+    //左侧栏「会话」徽标用的总未读数
     int unreadTotal() const;
-    // 一次性提示（如"对方已不是你的好友"），界面弹完即清
+    //一次性提示（如"对方已不是你的好友"），界面弹完即清
     QString chatNotice() const { return _chatNotice; }
     Q_INVOKABLE void clearChatNotice();
     //清除聊天记录：先弹确认，确认后只清本地，不动服务端与其他设备
@@ -191,7 +206,7 @@ public:
     //设置-通用：清空全部本地聊天记录 / 清空已下载的媒体文件
     Q_INVOKABLE void clearAllHistory();
     Q_INVOKABLE void clearMediaCache();
-    // 单聊关系断开时的常驻提示：已删除对方、被删除后发送失败、验证已发出
+    //单聊关系断开时的常驻提示：已删除对方、被删除后发送失败、验证已发出
     QString chatBlockedText() const;
     bool chatPeerClosed() const;
     bool chatCanRequestFriend() const;
@@ -205,10 +220,10 @@ public:
     Q_INVOKABLE void setWindowActive(bool active);
     Q_INVOKABLE void setChatAtBottom(bool atBottom);
     Q_INVOKABLE void reportVisibleMessage(qint64 messageId);
-    // 在当前会话里直接发一条朋友验证（不切换区域），验证内容由弹层传入
+    //在当前会话里直接发一条朋友验证（不切换区域），验证内容由弹层传入
     Q_INVOKABLE void sendReAdd(const QString &text);
 
-    // 自己：myName 用于显示（昵称优先），myUserName 用于申请文案（用户名）
+    //自己：myName 用于显示（昵称优先），myUserName 用于申请文案（用户名）
     QString myIcon() const;
     QVariantMap myProfile() const;
     QString myName() const;
@@ -217,7 +232,7 @@ public:
     QString searchText() const { return _searchText; }
     void setSearchText(const QString &text);
 
-    // 加好友搜索状态，界面按 SearchState 枚举切换结果区域
+    //加好友搜索状态，界面按 SearchState 枚举切换结果区域
     int searchState() const { return _searchState; }
     QVariantMap searchResult() const { return _searchResult; }
     QString searchMessage() const { return _searchMessage; }
@@ -226,13 +241,12 @@ public:
     bool messageSearchPending() const { return _messageSearchPending; }
     qint64 scrollToMessageId() const { return _scrollToMessageId; }
 
-    // 联系人页的加好友浮层；打开时搜索框保持焦点
+    //联系人页的加好友浮层；打开时搜索框保持焦点
     bool addFriendOpen() const { return _addFriendOpen; }
     Q_INVOKABLE void openAddFriend();
     Q_INVOKABLE void closeAddFriend();
 
-
-    // 申请发送状态：浮层显示「发送中 / 已发送 / 失败」
+    //申请发送状态：浮层显示「发送中 / 已发送 / 失败」
     int applyState() const { return _applyState; }
     QString applyMessage() const { return _applyMessage; }
     Q_INVOKABLE void retryApply();
@@ -250,7 +264,7 @@ public:
     bool remarkSaving() const { return _remarkSaving; }
     QString remarkMessage() const { return _remarkMessage; }
     Q_INVOKABLE void saveMyProfile(const QString &nick, int sex, const QString &desc);
-    // 备注与标签一起保存，标签是"我给好友打的分组"
+    //备注与标签一起保存，标签是"我给好友打的分组"
     Q_INVOKABLE void saveFriendRemark(int uid, const QString &remark, const QStringList &tags);
     Q_INVOKABLE void clearProfileMessages();
 
@@ -263,27 +277,27 @@ public:
 
     //好友页面入口
     Q_INVOKABLE void openChat(int uid);
-    // 打开群聊：thread_id 已经确定，不再走建会话请求
+    //打开群聊：thread_id 已经确定，不再走建会话请求
     Q_INVOKABLE void openGroup(qint64 threadId);
-    // 再次点击当前会话：收起聊天回到空态；草稿与历史仍在本机，重新点开可恢复
+    //再次点击当前会话：收起聊天回到空态；草稿与历史仍在本机，重新点开可恢复
     Q_INVOKABLE void clearConversation();
     Q_INVOKABLE void clearEntryDivider();
-    //通知点击：按会话类型回到对应聊天；私聊优先用 peer uid，兼容还没有 thread_id 的老数据
+    //点击通知时按会话类型定位。单聊优先使用对方 UID。
     Q_INVOKABLE void openThread(qint64 threadId, int kind, int peerUid);
     //多选转发：keys 是 {msgId, messageId} 列表，返回实际发出的条数
     //合并转发：把选中的消息打成一份聊天记录快照，作为一条 type=7 的消息发出
-    Q_INVOKABLE int mergeForwardMessages(const QVariantList &keys, qint64 targetThreadId,
-        int targetKind, int targetPeerUid);
-    Q_INVOKABLE int forwardMessages(const QVariantList &keys, qint64 targetThreadId,
-                                    int targetKind, int targetPeerUid);
+    Q_INVOKABLE int mergeForwardMessages(
+        const QVariantList &keys, qint64 targetThreadId, int targetKind, int targetPeerUid);
+    Q_INVOKABLE int forwardMessages(
+        const QVariantList &keys, qint64 targetThreadId, int targetKind, int targetPeerUid);
     //本机删除：只删当前会话的本地记录与缓存，服务端与对方不受影响
     Q_INVOKABLE int deleteMessages(const QVariantList &keys);
-    // 撤回自己发的消息：服务端校验时间窗，成功后双方都换成提示行
+    //撤回自己发的消息：服务端校验时间窗，成功后双方都换成提示行
     Q_INVOKABLE void recallMessage(qint64 messageId);
-    // 重发一条失败的消息：文本直接重发，图片/视频/文件用本机文件重新发送
-    // 0 成功重发, 1 关系已断开, 2 本地文件缺失或消息不可重发
+    //重发一条失败的消息：文本直接重发，图片/视频/文件用本机文件重新发送
+    //0 成功重发, 1 关系已断开, 2 本地文件缺失或消息不可重发
     Q_INVOKABLE int retryMessage(const QString &msgId);
-    // 退出登录：断开长连接、清空账号数据、回到登录页
+    //退出登录：断开长连接、清空账号数据、回到登录页
     Q_INVOKABLE void logout();
     //退出登录不可撤销：先确认，再交给 ShellBridge 真正断开
     Q_INVOKABLE void askLogout();
@@ -292,9 +306,9 @@ public:
     bool logoutConfirmVisible() const { return _logoutConfirmVisible; }
     //好友资料页返回：从聊天进来就回会话，从联系人进来就回联系人空态
     Q_INVOKABLE void backFromProfile();
-    // 删除好友：双向删除，不通知对方；会话与历史保留
+    //删除好友：双向删除，不通知对方；会话与历史保留
     Q_INVOKABLE void deleteFriend(int uid);
-    // 删除确认：入口只负责发起，真正的删除等用户确认后再执行
+    //删除确认：入口只负责发起，真正的删除等用户确认后再执行
     Q_PROPERTY(bool deleteConfirmVisible READ deleteConfirmVisible NOTIFY deleteConfirmChanged)
     Q_PROPERTY(QString deleteTargetName READ deleteTargetName NOTIFY deleteConfirmChanged)
     Q_INVOKABLE void askDeleteFriend(int uid);
@@ -307,7 +321,7 @@ public:
     Q_INVOKABLE void openProfileFromChat(int uid);
     Q_INVOKABLE void openApplyList();
 
-    // ---- 群聊 ----
+    //---- 群聊 ----
     bool createGroupOpen() const { return _createGroupOpen; }
     QVariantList groupCandidates() const;
     bool createGroupBusy() const { return _createGroupBusy; }
@@ -320,7 +334,7 @@ public:
     Q_INVOKABLE void openGroupInfo();
     //联系人页点群行：先切到该群，再进群资料，不经过聊天页
     Q_INVOKABLE void openGroupInfoFor(qint64 threadId);
-    // 再次点击已选中的好友/群：右侧回到联系人空态，左侧列表不动
+    //再次点击已选中的好友/群：右侧回到联系人空态，左侧列表不动
     Q_INVOKABLE void clearContactSelection();
     //从联系人里的群资料退回联系人列表（不切到聊天）
     Q_INVOKABLE void backToContactList();
@@ -340,7 +354,7 @@ public:
     Q_INVOKABLE void closeAccount(const QString &password);
     Q_INVOKABLE void clearGroupMessage();
 
-    // 业务动作
+    //业务动作
     Q_INVOKABLE int sendParts(const QVariantList &parts);
     //视频/文件：下载、暂停/继续、本机路径、打开与另存为
     Q_INVOKABLE void downloadResource(qint64 messageId);
@@ -368,10 +382,9 @@ public:
     Q_INVOKABLE int messageRow(qint64 messageId) const;
     //消息列表定位完成后调用，清掉一次性滚动请求
     Q_INVOKABLE void clearScrollToMessage();
-    // 发出申请；name/nick/icon 用于在「新的朋友」里立刻显示这条记录，tags 是给对方打的分组
-    Q_INVOKABLE void applyTo(int uid, const QString &name, const QString &nick,
-                             const QString &icon, const QString &verify, const QString &remark,
-                             const QStringList &tags);
+    //发出申请；name/nick/icon 用于在「新的朋友」里立刻显示这条记录，tags 是给对方打的分组
+    Q_INVOKABLE void applyTo(int uid, const QString &name, const QString &nick, const QString &icon,
+        const QString &verify, const QString &remark, const QStringList &tags);
     Q_INVOKABLE void authApply(int uid, const QString &remark, const QStringList &tags);
 
 signals:
@@ -420,7 +433,7 @@ signals:
     void resourceNotice(const QString &message); //本地文件缺失、另存位置失效等提示
 
 private:
-    // 按当前模式与页面重新判断"正在看哪个会话"，供未读计数使用
+    //按当前模式与页面重新判断"正在看哪个会话"，供未读计数使用
     void refreshActiveThread();
     void loadLatestWindow();
     //进入会话时记下未读起点：第一条未读的服务端消息号，供消息列表画分割线
@@ -428,7 +441,7 @@ private:
     void navigate(int mode, int pane);
     void setPane(int pane);
     //按当前会话重建标题、副标题与群资料快照
-    void refreshConversationSnapshot();
+    void refreshConversation();
     //好友关系侧数据变化后，刷新聊天标题、副标题与打开中的资料页
     void refreshFriendSnapshot(int uid);
     //按好友当前数据重建资料页快照，openProfile 与刷新共用
@@ -449,17 +462,17 @@ private:
 
     int _mode = ChatMode;
     int _pane = EmptyPane;
-    QVariantMap _profile; // 资料页展示的好友信息
+    QVariantMap _profile; //资料页展示的好友信息
 
     qint64 _currentThreadId = 0;
     int _currentKind = 1;
     int _currentUid = 0;
     QString _currentName;
     QString _currentSubtitle; //单聊是好友签名，群聊是成员数
-    QString _tagFilter;       //联系人页当前选中的标签，空串表示全部
-    QString _chatNotice;      //一次性提示，界面显示后调用 clearChatNotice 清掉
-    int _notFriendUid = 0;    //最近一次因"对方不是好友"发送失败的会话对象
-    int _reAddSentUid = 0;    //已经从这里发过验证的会话对象，提示改成"等待通过"
+    QString _tagFilter; //联系人页当前选中的标签，空串表示全部
+    QString _chatNotice; //一次性提示，界面显示后调用 clearChatNotice 清掉
+    int _notFriendUid = 0; //最近一次因"对方不是好友"发送失败的会话对象
+    int _reAddSentUid = 0; //已经从这里发过验证的会话对象，提示改成"等待通过"
     int _lastContactPane = EmptyPane; //联系人区域的停留页；默认占位，选中联系人后才切资料页
     bool _deleteConfirmVisible = false;
     bool _clearConfirmVisible = false;
@@ -490,13 +503,13 @@ private:
     bool _messageSearchPending = false;
     QThreadPool _messageSearchPool;
     qint64 _scrollToMessageId = 0;
-    QString _pendingQuery; // 本次在途搜索的关键词，用于丢弃改词后回来的旧结果
+    QString _pendingQuery; //本次在途搜索的关键词，用于丢弃改词后回来的旧结果
     QString _pendingGroupIcon; //正在上传的群头像资源名
     qint64 _pendingGroupThread = 0;
     QString _pendingGroupIconPath;
     bool _addFriendOpen = false;
 
-    // 最近一次申请的目标与文案，失败重试时原样再发
+    //最近一次申请的目标与文案，失败重试时原样再发
     int _applyUid = 0;
     QString _applyName;
     QString _applyNick;

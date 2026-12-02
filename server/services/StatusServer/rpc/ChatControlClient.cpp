@@ -1,7 +1,12 @@
 #include "rpc/ChatControlClient.h"
-#include <chrono>
-#include <iostream>
+
 #include "logging/Log.h"
+
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
 
 ChatControlClient& ChatControlClient::Inst()
 {
@@ -37,20 +42,19 @@ std::shared_ptr<message::ChatService::Stub> ChatControlClient::StubFor(const std
 
 	//同一地址复用一个通道；gRPC 的 Stub 本身线程安全，不需要连接池
 	auto channel = grpc::CreateChannel(address, grpc::InsecureChannelCredentials());
-	auto stub = std::shared_ptr<message::ChatService::Stub>(
-		message::ChatService::NewStub(channel));
+	auto stub = std::shared_ptr<message::ChatService::Stub>(message::ChatService::NewStub(channel));
 	_stubs[address] = stub;
 	return stub;
 }
 
-void ChatControlClient::KickAsync(const std::string& host, int port, int uid,
-	long long epoch, const std::string& session_id, int reason)
+void ChatControlClient::KickAsync(const std::string& host, int port, int uid, long long epoch,
+    const std::string& session_id, int reason)
 {
 	if (host.empty() || port <= 0 || uid <= 0 || session_id.empty())
 		return;
 	{
 		std::lock_guard<std::mutex> guard(_queue_mutex);
-		_tasks.push_back(Task{ host, port, uid, epoch, session_id, reason });
+		_tasks.push_back(Task{host, port, uid, epoch, session_id, reason});
 	}
 	_queue_cv.notify_one();
 }
@@ -75,8 +79,8 @@ void ChatControlClient::WorkerLoop()
 	}
 }
 
-bool ChatControlClient::Kick(const std::string& host, int port, int uid,
-	long long epoch, const std::string& session_id, int reason)
+bool ChatControlClient::Kick(const std::string& host, int port, int uid, long long epoch,
+    const std::string& session_id, int reason)
 {
 	const std::string address = host + ":" + std::to_string(port);
 	auto stub = StubFor(address);
@@ -96,11 +100,11 @@ bool ChatControlClient::Kick(const std::string& host, int port, int uid,
 
 	const grpc::Status status = stub->KickSession(&context, request, &response);
 	if (!status.ok() || response.error() != 0) {
-		LOG_WARN << "[session] kick failed uid=" << uid << " epoch=" << epoch
-			<< " target=" << address << " err=" << status.error_message();
+		Log::Warn() << "[session] kick failed uid=" << uid << " epoch=" << epoch
+		            << " target=" << address << " err=" << status.error_message();
 		return false;
 	}
-	LOG_INFO << "[session] kick uid=" << uid << " epoch=" << epoch
-		<< " target=" << address << " closed=" << response.closed();
+	Log::Info() << "[session] kick uid=" << uid << " epoch=" << epoch << " target=" << address
+	            << " closed=" << response.closed();
 	return true;
 }

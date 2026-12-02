@@ -4,18 +4,13 @@
 #include <QImage>
 #include <QMediaPlayer>
 #include <QObject>
+#include <QString>
 #include <QTimer>
 #include <QVideoSink>
 
-/******************************************************************************
- *
- * @file       videothumbnail.h
- * @brief      取视频第一帧作为聊天预览
- *
- * QMediaPlayer 异步加载本地视频，QVideoSink 收到第一帧后转换成 QImage 返回；
- * 解码失败、没有视频轨或超时都发 failed，由调用方退回通用视频卡片。
- *
- *****************************************************************************/
+//取视频第一帧作为聊天预览
+//QMediaPlayer 异步加载本地视频，QVideoSink 收到第一帧后转换成 QImage 返回；
+//解码失败、没有视频轨或超时都发 failed，由调用方退回通用视频卡片。
 
 class VideoThumbnailer : public QObject
 {

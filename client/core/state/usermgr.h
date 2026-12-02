@@ -1,35 +1,37 @@
 #ifndef USERMGR_H
 #define USERMGR_H
 
-#include <QObject>
+#include "chatdata.h"
+#include "core/singleton.h"
+#include "groupdata.h"
+#include "network/transferdata.h"
+#include "protocol/Protocol.h"
+#include "userdata.h"
+
+#include <memory>
+#include <mutex>
 #include <QByteArray>
-#include <QList>
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QList>
+#include <QMap>
+#include <QObject>
 #include <QSet>
 #include <QSize>
-#include <memory>
-#include <singleton.h>
-#include "userdata.h"
+#include <QString>
+#include <QStringList>
+#include <QVariant>
 #include <vector>
-#include <QMap>
-#include <mutex>
-/******************************************************************************
- *
- * @file       usermgr.h
- * @brief      用户管理类，负责保存用户信息
- *
- * @author     西故
- * @date       2026/05/03
- * @history
- *****************************************************************************/
+//用户管理类，负责保存用户信息
 
-class UserMgr : public QObject,public Singleton<UserMgr>,
-    public std::enable_shared_from_this<UserMgr>
+class UserMgr : public QObject,
+                public Singleton<UserMgr>,
+                public std::enable_shared_from_this<UserMgr>
 {
-    Q_OBJECT //使得UserMgr可以使用Qt的信号和槽机制
+Q_OBJECT //使得UserMgr可以使用Qt的信号和槽机制
 
-public:
-    friend class Singleton<UserMgr>; //使基类创建实例时可以访问私有构造函数
+    public : friend class Singleton<UserMgr>; //使基类创建实例时可以访问私有构造函数
     ~UserMgr(); //使基类析构时可以访问派生类的析构函数
 
     void SetUserInfo(std::shared_ptr<UserInfo> user_info); //设置用户信息
@@ -82,21 +84,22 @@ public:
     void AppendFriendList(QJsonArray array);
     bool AlreadySentApply(int uid); //是否已经向这个人发过还未通过的申请
     void AddApplyList(std::shared_ptr<ApplyInfo> app); //别人申请我，追加到申请列表
-    void AddSentApply(int uid, const QString &name, const QString &nick,
-                      const QString &icon, const QString &desc);
+    void AddSentApply(int uid, const QString &name, const QString &nick, const QString &icon,
+        const QString &desc);
     void SetApplyStatus(int uid, int status, int direction = 0); //0 待处理 / 1 已通过
     bool CheckFriendById(int uid); //检查指定用户ID是否是好友
     void AddFriend(std::shared_ptr<AuthRsp> auth_rsp);
     void AddFriend(std::shared_ptr<AuthInfo> auth_info);
 
-    // ---- 会话与消息：单聊、群聊统一按 thread_id 访问 ----
+    //---- 会话与消息：单聊、群聊统一按 thread_id 访问 ----
     //按会话追加消息：单聊写好友对象里的容器，群聊写群对象；随后发出对应的变化通知。
     //conv 的 thread_id 允许为 0（客户端还没建单聊会话），此时按 peer_uid 回落到好友容器
-    bool AppendChatMsgs(const ConversationRef &conv, std::vector<std::shared_ptr<TextChatData>> msgs,
-                        qint64 sync_cursor = 0, bool changes = false);
+    bool AppendChatMsgs(const ConversationRef &conv,
+        std::vector<std::shared_ptr<TextChatData>> msgs, qint64 sync_cursor = 0,
+        bool changes = false);
     //本机批量删除：从当前窗口/预览里移除指定消息；库里的删除由调用方先完成
-    void RemoveChatMsgs(qint64 thread_id, const QSet<qint64> &server_ids,
-                        const QSet<QString> &client_ids);
+    void RemoveChatMsgs(
+        qint64 thread_id, const QSet<qint64> &server_ids, const QSet<QString> &client_ids);
     void SetChatThreads(const QJsonArray &threads); //登录时重置并写入全部会话映射
     void AppendChatThreads(const QJsonArray &threads); //追加会话映射, 不动已有消息
     void RefreshFriendList(); //仅通知列表重建, 数据已由调用方改好
@@ -105,7 +108,7 @@ public:
     int FriendIdByThread(qint64 thread_id) const; //反查单聊会话属于哪个好友, 群聊返回0
     //按 thread 取消息容器；单聊与群聊都走这里，找不到返回空
     std::shared_ptr<ChatThreadData> ThreadData(qint64 thread_id) const;
-    ChatThreadKind ThreadKind(qint64 thread_id) const;
+    ThreadType ThreadKind(qint64 thread_id) const;
     int ThreadPeer(qint64 thread_id) const; //单聊对方 uid，群聊 0
     QString ThreadTitle(qint64 thread_id) const; //单聊显示名或群名称
     int ThreadMemberCount(qint64 thread_id) const; //群成员数，单聊返回0
@@ -143,33 +146,34 @@ public:
     void SetActiveThread(qint64 thread_id);
     qint64 ActiveThread() const { return _active_thread; }
     void UpdateChatMessage(const ConversationRef &conv, const QString &msg_id, qint64 message_id,
-                           ChatMessageStatus status); //回执补 ID/状态并重新排序
+        ChatMessageStatus status); //回执补 ID/状态并重新排序
     //上传进度按资源名回写：同一资源的多条消息一起更新，完成/失败同时改消息状态
-    void UpdateResourceUploadProgress(const QString &uniqueId, qint64 trans, qint64 total);
+    void UpdateUploadProgress(const QString &uniqueId, qint64 trans, qint64 total);
     void FinishResourceUpload(const QString &uniqueId);
     void FailResourceUpload(const QString &uniqueId);
     std::shared_ptr<UploadFileInfo> GetUploadFileByMessage(const QString &uniqueId) const;
     //接收方收到图片/视频/文件通知：按 msgid 合并或追加，避免与历史同步重复
     void UpsertResourceMessage(const ConversationRef &conv, std::shared_ptr<TextChatData> message);
     //下载进度与结果：按资源名更新所有引用该资源的消息
-    void UpdateResourceDownloadProgress(const QString &resource_name, qint64 current, qint64 total, int owner_uid = 0);
+    void UpdateDownloadProgress(
+        const QString &resource_name, qint64 current, qint64 total, int owner_uid = 0);
     void FinishResourceDownload(const QString &resource_name, const QString &local_path,
-                                const QString &display_path, const QSize &pixel_size, int owner_uid = 0);
+        const QString &display_path, const QSize &pixel_size, int owner_uid = 0);
     void FailResourceDownload(const QString &resource_name, int owner_uid = 0);
     //视频首帧单独下载：只替换预览地址，不改变视频本身的下载状态
     void SetVideoThumb(const QString &thumb_name, const QString &local_path,
-                       const QSize &pixel_size, int owner_uid = 0);
+        const QSize &pixel_size, int owner_uid = 0);
     void SetResourceState(qint64 message_id, ResourceTransferState state, int progress);
     //消息还没拿到服务端 ID 时按客户端 msgid 更新，视频首帧就绪后用它刷新预览
-    void SetResourceStateByUniqueId(const ConversationRef &conv, const QString &msg_id,
-                                    ResourceTransferState state, int progress);
+    void SetUploadState(const ConversationRef &conv, const QString &msg_id,
+        ResourceTransferState state, int progress);
     void SetLocalVideoThumb(const ConversationRef &conv, const QString &msg_id,
-                            const QString &local_path, const QSize &pixel_size);
+        const QString &local_path, const QSize &pixel_size);
     //按消息号找消息；输出所属会话，单聊与群聊共用
     std::shared_ptr<TextChatData> FindMessage(qint64 message_id, qint64 *thread_id = nullptr) const;
     //服务端还没分配 ID 时按客户端 msgid 找消息，视频/文件在 4014 前失败时用它重试
-    std::shared_ptr<TextChatData> FindMessageByUniqueId(const QString &msg_id,
-        qint64 *thread_id = nullptr) const;
+    std::shared_ptr<TextChatData> FindMessageByUniqueId(
+        const QString &msg_id, qint64 *thread_id = nullptr) const;
     //本地文件被用户移动或删除：清掉路径并把状态退回未下载，允许重新下载
     void MarkResourceMissing(qint64 message_id);
     void FailPendingMessages(); //断线时把发送中的消息统一标失败
@@ -188,7 +192,7 @@ public:
     int ApplyCount() const;
     std::shared_ptr<ApplyInfo> ApplyAt(int index) const;
 
-    // ---- 群聊 ----
+    //---- 群聊 ----
     //登录或 4004 下发的一条群会话：新建或更新资料，不动已有消息
     void UpsertGroupThread(const QJsonObject &item);
     //4002/5004 的群资料：名称、公告、我的角色与设置
@@ -210,22 +214,21 @@ public:
     //新会话开始前清空上一个账号的数据，避免重新登录后好友与申请重复
     void ClearSession();
 
-    // ---- 本地缓存 ----
+    //---- 本地缓存 ----
     //把库里的好友、群、会话与预览装回内存：2002 到达前列表就是完整的
     void RestoreFromCache();
     //打开会话时用最近一页替换内存窗口；库里的数据才是全量，内存只保留看得见的一段
-    void SetThreadWindow(qint64 thread_id, std::vector<std::shared_ptr<TextChatData>> msgs,
-                         bool has_newer = false);
-    void AppendWindowPage(qint64 thread_id, const std::vector<std::shared_ptr<TextChatData>> &msgs,
-                          bool has_newer);
+    void SetThreadWindow(
+        qint64 thread_id, std::vector<std::shared_ptr<TextChatData>> msgs, bool has_newer = false);
+    void AppendWindowPage(
+        qint64 thread_id, const std::vector<std::shared_ptr<TextChatData>> &msgs, bool has_newer);
     //上滑翻页：把更早的一页插到窗口头部，行号整体后移，模型按增量插入
-    void PrependChatMsgs(qint64 thread_id,
-                         const std::vector<std::shared_ptr<TextChatData>> &msgs);
+    void PrependChatMsgs(qint64 thread_id, const std::vector<std::shared_ptr<TextChatData>> &msgs);
     //当前会话的本地起草内容，切走再切回时恢复
     QVariantMap ThreadDraft(qint64 thread_id) const;
     void SetThreadDraft(qint64 thread_id, QVariantMap draft);
 
-    // ---- 离开与清理 ----
+    //---- 离开与清理 ----
     //被移出群或群解散：保留对象与全部历史，只标记状态，之后不能再发消息
     void MarkGroupLeft(qint64 thread_id, int state);
     //登录时用服务端会话列表做差集：本地有、服务端没有的群标记为已离开
@@ -238,16 +241,16 @@ public:
     void ForgetActiveResources();
 
 signals:
-    void SessionCleared();            //换账号前清空会话，业务层据此丢弃在途资源任务
+    void SessionCleared(); //换账号前清空会话，业务层据此丢弃在途资源任务
     void UserIconChanged();
-    void UserProfileChanged();        //本人昵称/性别/签名变化，资料页与侧栏据此刷新
+    void UserProfileChanged(); //本人昵称/性别/签名变化，资料页与侧栏据此刷新
     void FriendRelationChanged(int uid); //备注或标签变化，列表只刷新对应行
-    void FriendProfileChanged(int uid);  //好友昵称/签名变化，来自 3014 资料刷新
-    void FriendTagsChanged();         //标签集合变化，联系人页筛选条重算
+    void FriendProfileChanged(int uid); //好友昵称/签名变化，来自 3014 资料刷新
+    void FriendTagsChanged(); //标签集合变化，联系人页筛选条重算
     void FriendListAboutToChange();
     void ApplyListAboutToChange();
-    void FriendListChanged();        // 登录拿到好友列表、通过好友申请
-    void ApplyListChanged();         // 好友申请列表变化
+    void FriendListChanged(); //登录拿到好友列表、通过好友申请
+    void ApplyListChanged(); //好友申请列表变化
     //某个会话的消息变化：thread_id 是主键；单聊还没建会话时 thread_id 为 0，
     //第二个参数带上对方 uid，消息模型据此仍能匹配当前会话
     void ConversationChanged(qint64 thread_id, int peer_uid);
@@ -255,11 +258,11 @@ signals:
     void MessagesPrepended(qint64 thread_id, int count);
     //草稿被清掉：0 表示全部，其余是具体会话；输入框据此清空缓存与文档
     void DraftsCleared(qint64 thread_id);
-    void UnreadChanged(); // 未读数变化：会话行与左侧栏徽标一起刷新
+    void UnreadChanged(); //未读数变化：会话行与左侧栏徽标一起刷新
     //置顶以外的整理状态变化（草稿、免打扰）：模型只刷这一行，不重排整表
     void ThreadStateChanged(qint64 thread_id);
-    void FriendIconChanged(int uid); // 好友头像下载完成，只刷新对应行
-    void ApplyIconChanged(int uid);  // 好友申请里同一个人头像变化，只刷新申请行
+    void FriendIconChanged(int uid); //好友头像下载完成，只刷新对应行
+    void ApplyIconChanged(int uid); //好友申请里同一个人头像变化，只刷新申请行
     //群资料、成员或我在群里的设置变化；消息变化仍走 ConversationChanged
     void GroupInfoChanged(qint64 thread_id);
     void GroupListChanged(); //群会话增删或排序依据变化，会话模型整表重建
@@ -271,8 +274,8 @@ private:
     //按会话找消息容器：群聊查群索引，单聊查好友索引；找不到返回空
     std::shared_ptr<ChatThreadData> findThreadData(qint64 thread_id) const;
     //消息容器与对应的会话引用，找不到时 out 为空
-    bool resolveConversation(const ConversationRef &conv, std::shared_ptr<ChatThreadData> &data,
-                             ChatThreadKind &kind) const;
+    bool resolveConversation(
+        const ConversationRef &conv, std::shared_ptr<ChatThreadData> &data, ThreadType &kind) const;
 
     mutable std::recursive_mutex _mtx; //数据被主线程与网络线程共同访问
     std::shared_ptr<UserInfo> _user_info;

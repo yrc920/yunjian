@@ -1,12 +1,16 @@
 #include "loginbridge.h"
 
+#include "core/service/authservice.h"
+#include "core/service/sessionservice.h"
+#include "core/store/autologinstore.h"
+#include "network/types.h"
+#include "protocol/Protocol.h"
+
 #include <QDateTime>
 #include <QJsonObject>
+#include <QObject>
 #include <QRegularExpression>
-
-#include "autologinstore.h"
-#include "authservice.h"
-#include "sessionservice.h"
+#include <QString>
 
 LoginBridge::LoginBridge(QObject *parent) : PageBridge(parent)
 {
@@ -16,13 +20,13 @@ LoginBridge::LoginBridge(QObject *parent) : PageBridge(parent)
     auto *session = SessionService::GetInstance().get();
 
     connect(auth, &AuthService::loginSucceeded, this,
-            [this](const ServerInfo &info, const QString &email) {
-                // 先记下来，等长连接真正就绪再落盘：半途失败的会话不该被记住
-                _session = info;
-                _sessionEmail = email;
-                setBusyText(tr("正在连接聊天服务…"));
-                SessionService::GetInstance().get()->connectToChat(info);
-            });
+        [this](const ServerInfo &info, const QString &email) {
+            //先记下来，等长连接真正就绪再落盘：半途失败的会话不该被记住
+            _session = info;
+            _sessionEmail = email;
+            setBusyText(tr("正在连接聊天服务…"));
+            SessionService::GetInstance().get()->connectToChat(info);
+        });
 
     connect(auth, &AuthService::loginFailed, this, [this](const QString &message) {
         setBusy(false);
@@ -46,7 +50,7 @@ LoginBridge::LoginBridge(QObject *parent) : PageBridge(parent)
     });
 
     connect(session, &SessionService::sessionReady, this, [this] {
-        // 会话真正就绪才算一次成功登录：刷新保存时间，令牌随使用滑动续期
+        //会话真正就绪才算一次成功登录：刷新保存时间，令牌随使用滑动续期
         if (_remember && _session.Uid > 0 && !_sessionEmail.isEmpty()) {
             AutoLoginStore::Record record;
             record.Email = _sessionEmail;
@@ -68,10 +72,10 @@ void LoginBridge::handleConnectFailure(const QString &message, int code)
         _autoLogin = false;
         _session = {};
         setBusy(false);
-        // 只有凭证真的失效才清掉记录；服务未就绪、过于频繁、网络不通属于临时失败，
-        // 清掉会让用户在地铁里打开一次客户端就得重新输密码
-        const bool credential_invalid = code == server_error::TokenInvalid
-            || code == server_error::UidInvalid;
+        //只有凭证真的失效才清掉记录；服务未就绪、过于频繁、网络不通属于临时失败，
+        //清掉会让用户在地铁里打开一次客户端就得重新输密码
+        const bool credential_invalid =
+            code == ErrorCodes::TokenInvalid || code == ErrorCodes::UidInvalid;
         if (credential_invalid) {
             _sessionEmail.clear();
             AutoLoginStore::Clear();
@@ -86,7 +90,7 @@ void LoginBridge::handleConnectFailure(const QString &message, int code)
     setError(message);
 }
 
-// 写入 Email，值有变化才发信号，避免 QML 绑定重复求值
+//写入 Email，值有变化才发信号，避免 QML 绑定重复求值
 void LoginBridge::setEmail(const QString &value)
 {
     if (_email == value)
@@ -96,7 +100,7 @@ void LoginBridge::setEmail(const QString &value)
     clearError();
 }
 
-// 写入 Password，值有变化才发信号，避免 QML 绑定重复求值
+//写入 Password，值有变化才发信号，避免 QML 绑定重复求值
 void LoginBridge::setPassword(const QString &value)
 {
     if (_password == value)
@@ -106,7 +110,7 @@ void LoginBridge::setPassword(const QString &value)
     clearError();
 }
 
-// 校验通过后发起登录；请求期间按钮保持禁用，直到会话就绪或失败
+//校验通过后发起登录；请求期间按钮保持禁用，直到会话就绪或失败
 void LoginBridge::login()
 {
     if (_busy)
@@ -121,14 +125,14 @@ void LoginBridge::login()
     AuthService::GetInstance()->login(_email, _password);
 }
 
-// 切换密码明文 / 密文显示
+//切换密码明文 / 密文显示
 void LoginBridge::togglePasswordVisible()
 {
     _passwordVisible = !_passwordVisible;
     emit passwordVisibleChanged();
 }
 
-// 记住登录：关掉时立刻清掉已保存的令牌，避免下次仍然自动进入
+//记住登录：关掉时立刻清掉已保存的令牌，避免下次仍然自动进入
 void LoginBridge::setRemember(bool value)
 {
     if (_remember == value)
@@ -141,7 +145,7 @@ void LoginBridge::setRemember(bool value)
     emit rememberChanged();
 }
 
-// 启动时用本机令牌向网关获取当前地址，再恢复聊天连接
+//启动时用本机令牌向网关获取当前地址，再恢复聊天连接
 bool LoginBridge::tryAutoLogin()
 {
     if (_busy)
@@ -164,7 +168,7 @@ bool LoginBridge::tryAutoLogin()
     return true;
 }
 
-// 清掉错误提示（用户重新输入时调用）
+//清掉错误提示（用户重新输入时调用）
 void LoginBridge::clearError()
 {
     if (_errorText.isEmpty())
@@ -173,7 +177,7 @@ void LoginBridge::clearError()
     emit errorTextChanged();
 }
 
-// 邮箱格式校验
+//邮箱格式校验
 bool LoginBridge::checkEmail()
 {
     static const QRegularExpression regex(QStringLiteral(R"((\w+)(\.|_)?(\w*)@(\w+)(\.(\w+))+)"));
@@ -184,7 +188,7 @@ bool LoginBridge::checkEmail()
     return true;
 }
 
-// 密码长度与字符集校验
+//密码长度与字符集校验
 bool LoginBridge::checkPassword()
 {
     if (_password.length() < 6 || _password.length() > 15) {
@@ -200,7 +204,7 @@ bool LoginBridge::checkPassword()
     return true;
 }
 
-// 请求中标记：为真时按钮禁用并显示 busyText
+//请求中标记：为真时按钮禁用并显示 busyText
 void LoginBridge::setBusy(bool busy)
 {
     if (_busy == busy)
@@ -209,7 +213,7 @@ void LoginBridge::setBusy(bool busy)
     emit busyChanged();
 }
 
-// 按钮上的过程文案（正在登录 / 正在连接聊天服务）
+//按钮上的过程文案（正在登录 / 正在连接聊天服务）
 void LoginBridge::setBusyText(const QString &text)
 {
     if (_busyText == text)
@@ -218,7 +222,7 @@ void LoginBridge::setBusyText(const QString &text)
     emit busyTextChanged();
 }
 
-// 错误文案，界面用淡入展示
+//错误文案，界面用淡入展示
 void LoginBridge::setError(const QString &text)
 {
     if (_errorText == text)

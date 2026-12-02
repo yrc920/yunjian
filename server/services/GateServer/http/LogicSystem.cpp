@@ -1,19 +1,43 @@
 #include "http/LogicSystem.h"
-#include "protocol/JsonUtil.h"
-#include "http/HttpConnection.h"
-#include "rpc/VerifyGrpcClient.h"
-#include "cache/RedisMgr.h"
+
 #include "auth/MysqlDao.h"
-#include "rpc/StatusGrpcClient.h"
 #include "auth/PasswordPool.h"
-#include <chrono>
-#include <ctime>
-#include <cctype>
-#include <cstdlib>
-#include <functional>
+#include "cache/CacheKeys.h"
+#include "cache/RedisMgr.h"
+#include "http/HttpConnection.h"
 #include "logging/Log.h"
+#include "protocol/JsonUtil.h"
+#include "protocol/Protocol.h"
+#include "rpc/StatusGrpcClient.h"
+#include "rpc/VerifyGrpcClient.h"
+
+#include <boost/asio/post.hpp>
+#include <cctype>
+#include <chrono>
+#include <cstddef>
+#include <cstdlib>
+#include <ctime>
+#include <exception>
+#include <functional>
+#include <memory>
+#include <spdlog/spdlog.h>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace {
+constexpr int kCodeCooldownSeconds = 60;
+constexpr int kCodeRateWindowSeconds = 3600;
+constexpr int kCodeEmailHourlyLimit = 5;
+constexpr int kCodeIpHourlyLimit = 20;
+constexpr char kCodeCooldownPrefix[] = "code_cd_";
+constexpr char kLoginFailPrefix[] = "loginfail_";
+constexpr char kLoginFailIpPrefix[] = "loginfail_ip_";
+constexpr int kLoginFailWindowSeconds = 60;
+constexpr int kLoginAccountFailLimit = 5;
+constexpr int kLoginIpFailLimit = 20;
+constexpr char kCodeEmailRatePrefix[] = "code_hr_";
+constexpr char kCodeIpRatePrefix[] = "code_ip_";
 
 //日志里不留完整邮箱：保留首字符与域名，能定位账号又不会把通讯录写进日志
 std::string MaskEmail(const std::string& email)
@@ -86,7 +110,8 @@ bool IsValidUserName(const std::string& name)
 		++chars;
 		if (ch <= 0x20 || ch == 0x7f)
 			return false;
-		if (ch < 0x80 && std::string("@/\\:*?\"<>|").find(static_cast<char>(ch)) != std::string::npos)
+		if (ch < 0x80 &&
+		    std::string("@/\\:*?\"<>|").find(static_cast<char>(ch)) != std::string::npos)
 			return false;
 	}
 	return chars >= 2 && chars <= 20;
@@ -96,8 +121,7 @@ bool IsValidUserName(const std::string& name)
 //这里只校验长度与非空：具体字符集由客户端约束，服务端不做可逆解析
 bool IsValidPasswordPayload(const std::string& pwd)
 {
-	return pwd.size() >= 6 && pwd.size() <= 15
-		&& pwd.find('\0') == std::string::npos;
+	return pwd.size() >= 6 && pwd.size() <= 15 && pwd.find('\0') == std::string::npos;
 }
 
 //把"哈希 + 落库"放到口令线程池执行：Argon2id 单次 64 MiB，
@@ -105,25 +129,21 @@ bool IsValidPasswordPayload(const std::string& pwd)
 //work 在池线程算完得到回包，再回投到连接所属的 IO 线程写响应；
 //队列排满时立刻回可重试错误，不让请求等到超时
 void PostGatewayWork(const std::shared_ptr<HttpConnection>& connection,
-	std::function<Json::Value()> work, PasswordPool& pool = PasswordPool::Instance())
+    std::function<Json::Value()> work, PasswordPool& pool = PasswordPool::Instance())
 {
 	connection->DeferResponse();
-	const bool queued = pool.Post(
-		[connection, work = std::move(work)]() {
-			Json::Value response;
-			try {
-				response = work();
-			}
-			catch (const std::exception& e) {
-				//任务异常也要回包，否则连接只能等到 15 秒截止时间才被关闭
-				LOG_ERROR << "password work failed: " << e.what();
-				response["error"] = ErrorCodes::RPCFailed;
-			}
-			boost::asio::post(connection->GetSocket().get_executor(),
-				[connection, response]() {
-					connection->SendDeferred(JsonToCompact(response));
-				});
-		});
+	const bool queued = pool.Post([connection, work = std::move(work)]() {
+		Json::Value response;
+		try {
+			response = work();
+		} catch (const std::exception& e) {
+			//任务异常也要回包，否则连接只能等到 15 秒截止时间才被关闭
+			Log::Error() << "password work failed: " << e.what();
+			response["error"] = ErrorCodes::RPCFailed;
+		}
+		boost::asio::post(connection->GetSocket().get_executor(),
+		    [connection, response]() { connection->SendDeferred(JsonToCompact(response)); });
+	});
 	if (queued)
 		return;
 
@@ -148,7 +168,7 @@ void Fail(const std::shared_ptr<HttpConnection>& connection, int error)
 //解析请求体并检查必填字段的类型：所有字段在协议里都是字符串。
 //失败时由调用方回 Error_Json，不在这里写响应，避免异步分支重复发送
 bool ReadJson(const std::shared_ptr<HttpConnection>& connection, Json::Value& root,
-	std::initializer_list<const char*> required)
+    std::initializer_list<const char*> required)
 {
 	if (!JsonFromString(connection->RequestBody(), root) || !root.isObject())
 		return false;
@@ -193,9 +213,10 @@ if attempts >= 5 then
   return 1105
 end
 return 1004
-)lua", {CODEPREFIX + email, "verify_attempt_" + email}, {entered, consume ? "1" : "0"});
-	const int error = reply && reply->type == REDIS_REPLY_INTEGER
-		? static_cast<int>(reply->integer) : ErrorCodes::ServiceUnavailable;
+)lua",
+	    {VerifyCodeKey(email), "verify_attempt_" + email}, {entered, consume ? "1" : "0"});
+	const int error = reply && reply->type == REDIS_REPLY_INTEGER ? static_cast<int>(reply->integer)
+	                                                              : ErrorCodes::ServiceUnavailable;
 	freeReplyObject(reply);
 	return error;
 }
@@ -213,10 +234,13 @@ redis.call('SET', KEYS[4], epoch, 'EX', 86400)
 redis.call('DEL', KEYS[1])
 if #KEYS == 6 then redis.call('DEL', KEYS[5], KEYS[6]) end
 return 1
-)lua", name.empty()
-		? std::vector<std::string>{UserTokenKey(uid), UserLeaseKey(uid), RevokedSessionKey(uid), UserEpochKey(uid)}
-		: std::vector<std::string>{UserTokenKey(uid), UserLeaseKey(uid), RevokedSessionKey(uid), UserEpochKey(uid),
-			"ubaseinfo_" + std::to_string(uid), "nameinfo_" + name}, {token});
+)lua",
+	    name.empty()
+	        ? std::vector<std::string>{UserTokenKey(uid), UserLeaseKey(uid), RevokedSessionKey(uid),
+	              UserEpochKey(uid)}
+	        : std::vector<std::string>{UserTokenKey(uid), UserLeaseKey(uid), RevokedSessionKey(uid),
+	              UserEpochKey(uid), "ubaseinfo_" + std::to_string(uid), "nameinfo_" + name},
+	    {token});
 	const bool revoked = reply && reply->type == REDIS_REPLY_INTEGER && reply->integer == 1;
 	freeReplyObject(reply);
 	return revoked;
@@ -224,7 +248,8 @@ return 1
 
 } // namespace
 
-LogicSystem::LogicSystem() {
+LogicSystem::LogicSystem()
+{
 	//健康检查：部署脚本与容器探针用，任一依赖不可用就回 503，
 	//响应体带上细分原因，排障时不用再登机器看日志
 	RegGet("/healthz", [](std::shared_ptr<HttpConnection> connection) {
@@ -236,9 +261,10 @@ LogicSystem::LogicSystem() {
 		root["status"] = healthy ? "ok" : "degraded";
 		root["redis"] = redis_ok;
 		root["mysql"] = mysql_ok;
-		root["uptime_seconds"] = static_cast<Json::Int64>(
-			std::chrono::duration_cast<std::chrono::seconds>(
-				std::chrono::steady_clock::now() - ProcessStartTime()).count());
+		root["uptime_seconds"] =
+		    static_cast<Json::Int64>(std::chrono::duration_cast<std::chrono::seconds>(
+		        std::chrono::steady_clock::now() - ProcessStartTime())
+		            .count());
 
 		connection->_response.set(http::field::content_type, "application/json");
 		connection->SetResult(healthy ? http::status::ok : http::status::service_unavailable);
@@ -248,7 +274,7 @@ LogicSystem::LogicSystem() {
 
 	RegPost("/get_verifycode", [](std::shared_ptr<HttpConnection> connection) {
 		Json::Value root;
-		if (!ReadJson(connection, root, { "email" })) {
+		if (!ReadJson(connection, root, {"email"})) {
 			Fail(connection, ErrorCodes::Error_Json);
 			return true;
 		}
@@ -261,12 +287,13 @@ LogicSystem::LogicSystem() {
 
 		//发送频控：先卡 60 秒冷却，再卡邮箱与 IP 的小时配额。
 		//Redis 不可用时按 RPC 失败返回，不能把限流器变成放行器
-		const long long hour_bucket = std::time(nullptr) / CODE_RATE_WINDOW_SECONDS;
+		const long long hour_bucket = std::time(nullptr) / kCodeRateWindowSeconds;
 		const int cooldown = RedisMgr::GetInstance()->SetNxEx(
-			COOLDOWNPREFIX + email, "1", CODE_COOLDOWN_SECONDS);
+		    kCodeCooldownPrefix + email, "1", kCodeCooldownSeconds);
 		if (cooldown <= 0) {
 			Json::Value response;
-			response["error"] = cooldown < 0 ? ErrorCodes::RPCFailed : ErrorCodes::VerifyTooFrequent;
+			response["error"] =
+			    cooldown < 0 ? ErrorCodes::RPCFailed : ErrorCodes::VerifyTooFrequent;
 			response["email"] = email;
 			WriteJson(connection, response);
 			return true;
@@ -274,21 +301,20 @@ LogicSystem::LogicSystem() {
 
 		int rate_error = 0;
 		const long long email_count = RedisMgr::GetInstance()->IncrWithTtl(
-			RATEEMAILPREFIX + email + "_" + std::to_string(hour_bucket),
-			CODE_RATE_WINDOW_SECONDS);
+		    kCodeEmailRatePrefix + email + "_" + std::to_string(hour_bucket),
+		    kCodeRateWindowSeconds);
 		if (email_count < 0)
 			rate_error = ErrorCodes::RPCFailed;
-		else if (email_count > CODE_EMAIL_HOURLY_LIMIT)
+		else if (email_count > kCodeEmailHourlyLimit)
 			rate_error = ErrorCodes::VerifyTooFrequent;
 
 		const std::string ip = ClientIp(connection);
 		if (rate_error == 0 && !ip.empty()) {
 			const long long ip_count = RedisMgr::GetInstance()->IncrWithTtl(
-				RATEIPPREFIX + ip + "_" + std::to_string(hour_bucket),
-				CODE_RATE_WINDOW_SECONDS);
+			    kCodeIpRatePrefix + ip + "_" + std::to_string(hour_bucket), kCodeRateWindowSeconds);
 			if (ip_count < 0)
 				rate_error = ErrorCodes::RPCFailed;
-			else if (ip_count > CODE_IP_HOURLY_LIMIT)
+			else if (ip_count > kCodeIpHourlyLimit)
 				rate_error = ErrorCodes::VerifyTooFrequent;
 		}
 		if (rate_error != 0) {
@@ -299,20 +325,22 @@ LogicSystem::LogicSystem() {
 			return true;
 		}
 
-		PostGatewayWork(connection, [email] {
-			const auto reply = VerifyGrpcClient::GetInstance()->GetVerifyCode(email);
-			Json::Value response;
-			response["error"] = reply.error();
-			response["email"] = email;
-			return response;
-		}, PasswordPool::Mail());
+		PostGatewayWork(
+		    connection,
+		    [email] {
+			    const auto reply = VerifyGrpcClient::GetInstance()->GetVerifyCode(email);
+			    Json::Value response;
+			    response["error"] = reply.error();
+			    response["email"] = email;
+			    return response;
+		    },
+		    PasswordPool::Mail());
 		return true;
 	});
 
 	RegPost("/user_register", [](std::shared_ptr<HttpConnection> connection) {
 		Json::Value root;
-		if (!ReadJson(connection, root,
-			{ "email", "user", "passwd", "confirm", "verifycode" })) {
+		if (!ReadJson(connection, root, {"email", "user", "passwd", "confirm", "verifycode"})) {
 			Fail(connection, ErrorCodes::Error_Json);
 			return true;
 		}
@@ -339,7 +367,7 @@ LogicSystem::LogicSystem() {
 			}
 			const int uid = MysqlDao::GetInstance()->RegUser(name, email, pwd);
 			if (uid == 0 || uid == -1) {
-				LOG_WARN << " account already exists: " << MaskEmail(email);
+				Log::Warn() << " account already exists: " << MaskEmail(email);
 				result["error"] = ErrorCodes::UserExist;
 				return result;
 			}
@@ -356,7 +384,7 @@ LogicSystem::LogicSystem() {
 
 	RegPost("/reset_pwd", [](std::shared_ptr<HttpConnection> connection) {
 		Json::Value root;
-		if (!ReadJson(connection, root, { "email", "user", "passwd", "verifycode" })) {
+		if (!ReadJson(connection, root, {"email", "user", "passwd", "verifycode"})) {
 			Fail(connection, ErrorCodes::Error_Json);
 			return true;
 		}
@@ -377,18 +405,20 @@ LogicSystem::LogicSystem() {
 				return result;
 			}
 			int uid = 0;
-			const auto updated = MysqlDao::GetInstance()->ResetPassword(name, email, pwd, uid, [&](int user) {
-				const int verified = CheckVerification(email, entered, true);
-				if (verified != ErrorCodes::Success)
-					return verified;
-				return RevokeAccountAccess(user) ? int(ErrorCodes::Success) : int(ErrorCodes::ServiceUnavailable);
-			});
+			const auto updated =
+			    MysqlDao::GetInstance()->ResetPassword(name, email, pwd, uid, [&](int user) {
+				    const int verified = CheckVerification(email, entered, true);
+				    if (verified != ErrorCodes::Success)
+					    return verified;
+				    return RevokeAccountAccess(user) ? int(ErrorCodes::Success)
+				                                     : int(ErrorCodes::ServiceUnavailable);
+			    });
 			result["error"] = updated;
 			if (updated != ErrorCodes::Success)
 				return result;
 			StatusGrpcClient::GetInstance()->DisconnectRevokedSession(uid, 2);
 			spdlog::info("password reset ok account={} name={} token revoked uid={}",
-				MaskEmail(email), name, uid);
+			    MaskEmail(email), name, uid);
 			result["error"] = 0;
 			result["email"] = email;
 			result["user"] = name;
@@ -399,8 +429,8 @@ LogicSystem::LogicSystem() {
 
 	RegPost("/resume_chat", [](std::shared_ptr<HttpConnection> connection) {
 		Json::Value root;
-		if (!ReadJson(connection, root, {"token"}) || !root["uid"].isInt()
-			|| root["uid"].asInt() <= 0 || root["token"].asString().empty()) {
+		if (!ReadJson(connection, root, {"token"}) || !root["uid"].isInt() ||
+		    root["uid"].asInt() <= 0 || root["token"].asString().empty()) {
 			Fail(connection, ErrorCodes::Error_Json);
 			return true;
 		}
@@ -422,53 +452,55 @@ LogicSystem::LogicSystem() {
 
 	RegPost("/close_account", [](std::shared_ptr<HttpConnection> connection) {
 		Json::Value root;
-		if (!ReadJson(connection, root, {"token", "passwd"})
-			|| !root["uid"].isInt() || !root["token"].isString() || !root["passwd"].isString()
-			|| root["uid"].asInt() <= 0 || !IsValidPasswordPayload(root["passwd"].asString())) {
+		if (!ReadJson(connection, root, {"token", "passwd"}) || !root["uid"].isInt() ||
+		    !root["token"].isString() || !root["passwd"].isString() || root["uid"].asInt() <= 0 ||
+		    !IsValidPasswordPayload(root["passwd"].asString())) {
 			Fail(connection, ErrorCodes::Error_Json);
 			return true;
 		}
 		const int uid = root["uid"].asInt();
-		PostGatewayWork(connection, [uid, token = root["token"].asString(), pwd = root["passwd"].asString()] {
-			Json::Value response;
-			auto redis = RedisMgr::GetInstance();
-			const std::string token_key = UserTokenKey(uid);
-			std::string stored;
-			if (token.empty() || !redis->Get(token_key, stored) || token != stored) {
-				response["error"] = ErrorCodes::TokenInvalid;
-				return response;
-			}
-			const std::string failures = "close_account_attempt_" + std::to_string(uid);
-			const auto attempts = redis->IncrWithTtl(failures, 300);
-			if (attempts < 0 || attempts > 5) {
-				response["error"] = attempts < 0 ? ErrorCodes::ServiceUnavailable : ErrorCodes::TooManyRequests;
-				return response;
-			}
+		PostGatewayWork(
+		    connection, [uid, token = root["token"].asString(), pwd = root["passwd"].asString()] {
+			    Json::Value response;
+			    auto redis = RedisMgr::GetInstance();
+			    const std::string token_key = UserTokenKey(uid);
+			    std::string stored;
+			    if (token.empty() || !redis->Get(token_key, stored) || token != stored) {
+				    response["error"] = ErrorCodes::TokenInvalid;
+				    return response;
+			    }
+			    const std::string failures = "close_account_attempt_" + std::to_string(uid);
+			    const auto attempts = redis->IncrWithTtl(failures, 300);
+			    if (attempts < 0 || attempts > 5) {
+				    response["error"] =
+				        attempts < 0 ? ErrorCodes::ServiceUnavailable : ErrorCodes::TooManyRequests;
+				    return response;
+			    }
 
-			std::vector<std::pair<long long, std::string>> groups;
-			const int result = MysqlDao::GetInstance()->CloseAccount(uid, pwd, groups,
-				[&](const std::string& name) { return RevokeAccountAccess(uid, token, name); });
-			response["error"] = result;
-			response["uid"] = uid;
-			if (result == ErrorCodes::Success) {
-				StatusGrpcClient::GetInstance()->DisconnectRevokedSession(uid, 4);
-			} else if (result == ErrorCodes::OwnsActiveGroups) {
-				response["groups"] = Json::arrayValue;
-				for (const auto& [id, name] : groups) {
-					Json::Value group;
-					group["thread_id"] = Json::Int64(id);
-					group["name"] = name;
-					response["groups"].append(group);
-				}
-			}
-			return response;
-		});
+			    std::vector<std::pair<long long, std::string>> groups;
+			    const int result = MysqlDao::GetInstance()->CloseAccount(uid, pwd, groups,
+			        [&](const std::string& name) { return RevokeAccountAccess(uid, token, name); });
+			    response["error"] = result;
+			    response["uid"] = uid;
+			    if (result == ErrorCodes::Success) {
+				    StatusGrpcClient::GetInstance()->DisconnectRevokedSession(uid, 4);
+			    } else if (result == ErrorCodes::OwnsActiveGroups) {
+				    response["groups"] = Json::arrayValue;
+				    for (const auto& [id, name] : groups) {
+					    Json::Value group;
+					    group["thread_id"] = Json::Int64(id);
+					    group["name"] = name;
+					    response["groups"].append(group);
+				    }
+			    }
+			    return response;
+		    });
 		return true;
 	});
 
 	RegPost("/user_login", [](std::shared_ptr<HttpConnection> connection) {
 		Json::Value root;
-		if (!ReadJson(connection, root, { "email", "passwd" })) {
+		if (!ReadJson(connection, root, {"email", "passwd"})) {
 			Fail(connection, ErrorCodes::Error_Json);
 			return true;
 		}
@@ -480,17 +512,17 @@ LogicSystem::LogicSystem() {
 			return true;
 		}
 
-		//登录失败限流：先查失败计数，超限时直接返回，不再做 256MB 的密码校验。
+		//先查失败次数，过限的登录请求直接返回，避免占用哈希线程。
 		//只统计失败、成功清零，正常用户偶发输错不会被长期锁住
 		const std::string account = ToLowerAscii(email);
-		const long long bucket = std::time(nullptr) / LOGIN_FAIL_WINDOW_SECONDS;
-		const std::string account_key = LOGIN_FAIL_PREFIX + account + "_" + std::to_string(bucket);
+		const long long bucket = std::time(nullptr) / kLoginFailWindowSeconds;
+		const std::string account_key = kLoginFailPrefix + account + "_" + std::to_string(bucket);
 		const std::string ip = ClientIp(connection);
-		const std::string ip_key = ip.empty() ? std::string()
-			: LOGIN_FAIL_IP_PREFIX + ip + "_" + std::to_string(bucket);
+		const std::string ip_key =
+		    ip.empty() ? std::string() : kLoginFailIpPrefix + ip + "_" + std::to_string(bucket);
 		const long long account_fails = ReadCounter(account_key);
 		const long long ip_fails = ip_key.empty() ? 0 : ReadCounter(ip_key);
-		if (account_fails >= LOGIN_ACCOUNT_FAIL_LIMIT || ip_fails >= LOGIN_IP_FAIL_LIMIT) {
+		if (account_fails >= kLoginAccountFailLimit || ip_fails >= kLoginIpFailLimit) {
 			Fail(connection, ErrorCodes::TooManyRequests);
 			return true;
 		}
@@ -500,16 +532,17 @@ LogicSystem::LogicSystem() {
 			Json::Value result;
 			UserInfo user_info;
 			bool db_error = false;
-			const bool pwd_valid = MysqlDao::GetInstance()->CheckPwd(email, pwd, user_info, db_error);
+			const bool pwd_valid =
+			    MysqlDao::GetInstance()->CheckPwd(email, pwd, user_info, db_error);
 			if (!pwd_valid) {
 				//数据库不可用是服务端故障，不能当成密码错误，也不能累加失败次数
 				if (db_error) {
 					result["error"] = ErrorCodes::RPCFailed;
 					return result;
 				}
-				RedisMgr::GetInstance()->IncrWithTtl(account_key, LOGIN_FAIL_WINDOW_SECONDS);
+				RedisMgr::GetInstance()->IncrWithTtl(account_key, kLoginFailWindowSeconds);
 				if (!ip_key.empty())
-					RedisMgr::GetInstance()->IncrWithTtl(ip_key, LOGIN_FAIL_WINDOW_SECONDS);
+					RedisMgr::GetInstance()->IncrWithTtl(ip_key, kLoginFailWindowSeconds);
 				spdlog::warn("login rejected account={} reason=bad_password", MaskEmail(email));
 				result["error"] = ErrorCodes::PasswdInvalid;
 				return result;
@@ -520,17 +553,16 @@ LogicSystem::LogicSystem() {
 				RedisMgr::GetInstance()->Del(ip_key);
 
 			message::GetChatServerRsp reply;
-			const bool current = MysqlDao::GetInstance()->WithCurrentCredential(user_info, [&] {
-				reply = StatusGrpcClient::GetInstance()->GetChatServer(user_info.uid);
-			});
+			const bool current = MysqlDao::GetInstance()->WithCurrentCredential(user_info,
+			    [&] { reply = StatusGrpcClient::GetInstance()->GetChatServer(user_info.uid); });
 			if (!current || reply.error()) {
-				LOG_ERROR << "grpc get chat server failed, error is " << reply.error();
+				Log::Error() << "grpc get chat server failed, error is " << reply.error();
 				result["error"] = ErrorCodes::RPCFailed;
 				return result;
 			}
 
-			spdlog::info("login ok uid={} account={} chat={}:{}",
-				user_info.uid, MaskEmail(email), reply.host(), reply.port());
+			spdlog::info("login ok uid={} account={} chat={}:{}", user_info.uid, MaskEmail(email),
+			    reply.host(), reply.port());
 			result["error"] = 0;
 			result["email"] = email;
 			result["uid"] = user_info.uid;
@@ -545,15 +577,18 @@ LogicSystem::LogicSystem() {
 	});
 }
 
-void LogicSystem::RegGet(std::string url, HttpHandler handler) {
+void LogicSystem::RegGet(std::string url, HttpHandler handler)
+{
 	_get_handlers.insert(make_pair(url, handler));
 }
 
-void LogicSystem::RegPost(std::string url, HttpHandler handler) {
+void LogicSystem::RegPost(std::string url, HttpHandler handler)
+{
 	_post_handlers.insert(make_pair(url, handler));
 }
 
-bool LogicSystem::HandleGet(std::string path, std::shared_ptr<HttpConnection> con) {
+bool LogicSystem::HandleGet(std::string path, std::shared_ptr<HttpConnection> con)
+{
 	//如果没有找到对应URL的处理函数, 返回false, 让网络层返回404错误
 	if (_get_handlers.find(path) == _get_handlers.end()) {
 		return false;
@@ -562,7 +597,8 @@ bool LogicSystem::HandleGet(std::string path, std::shared_ptr<HttpConnection> co
 	return true;
 }
 
-bool LogicSystem::HandlePost(std::string path, std::shared_ptr<HttpConnection> con) {
+bool LogicSystem::HandlePost(std::string path, std::shared_ptr<HttpConnection> con)
+{
 	if (_post_handlers.find(path) == _post_handlers.end()) {
 		return false;
 	}

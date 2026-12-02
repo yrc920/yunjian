@@ -25,5 +25,12 @@ Rectangle {
         font.pixelSize: Theme.fontSmall
         font.weight: Font.Medium
     }
-    MouseArea { id: area; anchors.fill: parent; enabled: root.usable; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.clicked() }
+    MouseArea {
+        id: area
+        anchors.fill: parent
+        enabled: root.usable
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.clicked()
+    }
 }

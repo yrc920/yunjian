@@ -1,4 +1,5 @@
 add_library(yunjian_common STATIC
+    cache/CacheKeys.h
     cache/RedisMgr.cpp
     cache/RedisMgr.h
     config/ConfigMgr.cpp

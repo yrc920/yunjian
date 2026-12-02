@@ -1,21 +1,22 @@
 #ifndef GROUPLISTMODEL_H
 #define GROUPLISTMODEL_H
 
-#include <QAbstractListModel>
-#include <QString>
-#include <QVector>
-#include <QtQml/qqmlregistration.h>
 #include <memory>
+#include <QAbstractListModel>
+#include <QByteArray>
+#include <QHash>
+#include <QObject>
+#include <QString>
+#include <QtQml/qqmlregistration.h>
+#include <QVariant>
+#include <QVector>
 
 struct GroupInfo;
 
-/**
- * @brief 联系人页的群聊列表
- *
- * 只读模型：从 UserMgr 的群列表取数据，不复制业务字段。
- * 只显示仍在群里的会话（被移出 / 已解散的不进联系人），按加入顺序排列。
- * 搜索只在本地按群名过滤，不触发服务端请求。
- */
+//联系人页的群聊列表
+//只读模型：从 UserMgr 的群列表取数据，不复制业务字段。
+//只显示仍在群里的会话（被移出 / 已解散的不进联系人），按加入顺序排列。
+//搜索只在本地按群名过滤，不触发服务端请求。
 class GroupListModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -30,7 +31,7 @@ public:
         NameRole,
         IconRole,
         MemberCountRole,
-        RoleRole,     // 0 成员 / 1 管理员 / 2 群主
+        RoleRole, //0 成员 / 1 管理员 / 2 群主
         MutedRole,
         LeftStateRole,
         InitialRole
@@ -55,7 +56,7 @@ private:
     void reload();
     std::shared_ptr<GroupInfo> groupAtRow(int row) const;
 
-    QVector<int> _view; // _group_list 的下标，按当前筛选
+    QVector<int> _view; //_group_list 的下标，按当前筛选
     QString _filter;
     int _total = 0;
 };

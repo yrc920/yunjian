@@ -1,26 +1,28 @@
 #ifndef FILETCPMGR_H
 #define FILETCPMGR_H
 
-#include <QSslSocket>
-#include <QQueue>
-#include <QThread>
-#include <QMap>
+#include "core/singleton.h"
+#include "network/types.h"
+
 #include <functional>
-#include "singleton.h"
-#include "global.h"
+#include <QByteArray>
+#include <QJsonObject>
+#include <QMap>
+#include <QObject>
+#include <QQueue>
+#include <QSslSocket>
+#include <QString>
+#include <QThread>
 
-/******************************************************************************
- * @file       filetcpmgr.h
- * @brief      资源服务器 TCP 连接：2 字节 ID + 4 字节长度，负责分片上传与下载
- *
- * 与聊天 TcpMgr 分开的原因：
- *   · 帧头长度不同，聊天帧的包体上限只有 2048 字节
- *   · 文件读写与等待回包不应占用聊天消息线程
- *   · 大文件传输需要独立的发送队列和暂停/续传状态
- *****************************************************************************/
+//资源服务器 TCP 连接：2 字节 ID + 4 字节长度，负责分片上传与下载
+//与聊天 TcpMgr 分开的原因：
+//· 帧头长度不同，聊天帧的包体上限只有 2048 字节
+//· 文件读写与等待回包不应占用聊天消息线程
+//· 大文件传输需要独立的发送队列和暂停/续传状态
 
-class FileTcpMgr : public QObject, public Singleton<FileTcpMgr>,
-    public std::enable_shared_from_this<FileTcpMgr>
+class FileTcpMgr : public QObject,
+                   public Singleton<FileTcpMgr>,
+                   public std::enable_shared_from_this<FileTcpMgr>
 {
     Q_OBJECT
 
@@ -84,7 +86,8 @@ signals:
     void sig_con_success(bool success);
     void sig_con_failed(const QString &message);
     void sig_connection_closed();
-    void sig_upload_progress(const QString &name, const QString &uniqueId, qint64 trans_size, qint64 total_size);
+    void sig_upload_progress(
+        const QString &name, const QString &uniqueId, qint64 trans_size, qint64 total_size);
     void sig_upload_finished(const QString &name, const QString &uniqueId);
     void sig_upload_failed(const QString &name, const QString &uniqueId, int error);
     void sig_download_progress(const QString &name, qint64 current_size, qint64 total_size);

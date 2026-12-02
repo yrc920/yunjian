@@ -1,11 +1,19 @@
-#include <chrono>
 #include "rpc/ChatGrpcClient.h"
-#include "cache/RedisMgr.h"
-#include "config/ConfigMgr.h"
-#include "session/UserMgr.h"
 
-#include "transport/CSession.h"
-#include "storage/MysqlDao.h"
+#include "config/ConfigMgr.h"
+#include "protocol/Protocol.h"
+#include "util/Defer.h"
+
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+constexpr int kDeliveryRpcDeadlineMs = 800;
+}
 
 ChatGrpcClient::ChatGrpcClient()
 {
@@ -28,17 +36,17 @@ ChatGrpcClient::ChatGrpcClient()
 			continue;
 		}
 		//为每个服务器地址创建一个ChatConPool对象，并将其存储在_pools映射表中
-		_pools[cfg[word]["Name"]] = std::make_unique<ChatConPool>(5,
-			cfg[word]["Host"], cfg[word]["Port"]);
+		_pools[cfg[word]["Name"]] =
+		    std::make_unique<ChatConPool>(5, cfg[word]["Host"], cfg[word]["Port"]);
 	}
 }
 
 AddFriendRsp ChatGrpcClient::NotifyAddFriend(std::string server_ip, const AddFriendReq& req)
 {
 	AddFriendRsp rsp; //创建AddFriendRsp消息对象，准备存储RPC调用的结果
-    rsp.set_error(ErrorCodes::RPCFailed); //默认失败，只有实际调用成功后才采用对端的业务结果
-    rsp.set_applyuid(req.applyuid());
-    rsp.set_touid(req.touid());
+	rsp.set_error(ErrorCodes::RPCFailed); //默认失败，只有实际调用成功后才采用对端的业务结果
+	rsp.set_applyuid(req.applyuid());
+	rsp.set_touid(req.touid());
 
 	auto find_iter = _pools.find(server_ip); //按实例名称查找RPC连接池，参数保存的是uip键中的值
 	//没有配置该实例的连接池时返回RPCFailed，不能把没有发出的通知当成成功
@@ -54,9 +62,7 @@ AddFriendRsp ChatGrpcClient::NotifyAddFriend(std::string server_ip, const AddFri
 	Status status = stub->NotifyAddFriend(&context, req, &rsp);
 
 	//使用Defer对象确保在函数结束时将Stub对象归还给连接池
-	Defer defercon([&stub, &pool]() {
-		pool->returnConnection(std::move(stub));
-		});
+	Defer defercon([&stub, &pool]() { pool->returnConnection(std::move(stub)); });
 
 	//如果RPC调用失败
 	if (!status.ok()) {
@@ -71,9 +77,9 @@ AuthFriendRsp ChatGrpcClient::NotifyAuthFriend(std::string server_ip, const Auth
 	AuthFriendRsp rsp;
 	rsp.set_error(ErrorCodes::RPCFailed);
 
-    rsp.set_fromuid(req.fromuid());
-    rsp.set_touid(req.touid());
-    rsp.set_thread_id(req.thread_id());
+	rsp.set_fromuid(req.fromuid());
+	rsp.set_touid(req.touid());
+	rsp.set_thread_id(req.thread_id());
 
 	auto find_iter = _pools.find(server_ip);
 	if (find_iter == _pools.end()) {
@@ -86,9 +92,7 @@ AuthFriendRsp ChatGrpcClient::NotifyAuthFriend(std::string server_ip, const Auth
 	context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds(5));
 	auto stub = pool->getConnection();
 	Status status = stub->NotifyAuthFriend(&context, req, &rsp);
-	Defer defercon([&stub, &pool]() {
-		pool->returnConnection(std::move(stub));
-		});
+	Defer defercon([&stub, &pool]() { pool->returnConnection(std::move(stub)); });
 
 	if (!status.ok()) {
 		rsp.set_error(ErrorCodes::RPCFailed);
@@ -100,8 +104,8 @@ AuthFriendRsp ChatGrpcClient::NotifyAuthFriend(std::string server_ip, const Auth
 
 //资料变更推送: 与其它跨实例通知一样按实例名找连接池, 找不到或失败都回 RPCFailed,
 //调用方只记日志不重试——好友下次登录会从 2002 回包拿到最新资料
-ProfileChangedRsp ChatGrpcClient::NotifyProfileChanged(std::string server_ip,
-	const ProfileChangedReq& req)
+ProfileChangedRsp ChatGrpcClient::NotifyProfileChanged(
+    std::string server_ip, const ProfileChangedReq& req)
 {
 	ProfileChangedRsp rsp;
 	rsp.set_error(ErrorCodes::RPCFailed);
@@ -116,9 +120,7 @@ ProfileChangedRsp ChatGrpcClient::NotifyProfileChanged(std::string server_ip,
 	context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds(3));
 	auto stub = pool->getConnection();
 	Status status = stub->NotifyProfileChanged(&context, req, &rsp);
-	Defer defercon([&stub, &pool]() {
-		pool->returnConnection(std::move(stub));
-		});
+	Defer defercon([&stub, &pool]() { pool->returnConnection(std::move(stub)); });
 
 	if (!status.ok()) {
 		rsp.set_error(ErrorCodes::RPCFailed);
@@ -141,12 +143,11 @@ ChatEventRsp ChatGrpcClient::NotifyChatEvent(std::string server_ip, const ChatEv
 
 	auto& pool = find_iter->second;
 	ClientContext context;
-	context.set_deadline(std::chrono::system_clock::now() + std::chrono::milliseconds(DELIVERY_RPC_DEADLINE_MS));
+	context.set_deadline(
+	    std::chrono::system_clock::now() + std::chrono::milliseconds(kDeliveryRpcDeadlineMs));
 	auto stub = pool->getConnection();
 	Status status = stub->NotifyChatEvent(&context, req, &rsp);
-	Defer defercon([&stub, &pool]() {
-		pool->returnConnection(std::move(stub));
-		});
+	Defer defercon([&stub, &pool]() { pool->returnConnection(std::move(stub)); });
 
 	if (!status.ok()) {
 		rsp.set_error(ErrorCodes::RPCFailed);
@@ -168,12 +169,11 @@ GroupEventRsp ChatGrpcClient::NotifyGroupEvent(std::string server_ip, const Grou
 
 	auto& pool = find_iter->second;
 	ClientContext context;
-	context.set_deadline(std::chrono::system_clock::now() + std::chrono::milliseconds(DELIVERY_RPC_DEADLINE_MS));
+	context.set_deadline(
+	    std::chrono::system_clock::now() + std::chrono::milliseconds(kDeliveryRpcDeadlineMs));
 	auto stub = pool->getConnection();
 	Status status = stub->NotifyGroupEvent(&context, req, &rsp);
-	Defer defercon([&stub, &pool]() {
-		pool->returnConnection(std::move(stub));
-		});
+	Defer defercon([&stub, &pool]() { pool->returnConnection(std::move(stub)); });
 
 	if (!status.ok()) {
 		rsp.set_error(ErrorCodes::RPCFailed);
@@ -182,15 +182,15 @@ GroupEventRsp ChatGrpcClient::NotifyGroupEvent(std::string server_ip, const Grou
 
 	return rsp;
 }
-TextChatMsgRsp ChatGrpcClient::NotifyTextChatMsg(std::string server_ip,
-	const TextChatMsgReq& req, const Json::Value& /*rtvalue*/)
+TextChatMsgRsp ChatGrpcClient::NotifyTextChatMsg(
+    std::string server_ip, const TextChatMsgReq& req, const Json::Value& /*rtvalue*/)
 {
 	TextChatMsgRsp rsp;
 	rsp.set_error(ErrorCodes::RPCFailed);
 
-    rsp.set_fromuid(req.fromuid());
-    rsp.set_touid(req.touid());
-    rsp.set_thread_id(req.thread_id());
+	rsp.set_fromuid(req.fromuid());
+	rsp.set_touid(req.touid());
+	rsp.set_thread_id(req.thread_id());
 
 	auto find_iter = _pools.find(server_ip);
 	if (find_iter == _pools.end()) {
@@ -200,25 +200,24 @@ TextChatMsgRsp ChatGrpcClient::NotifyTextChatMsg(std::string server_ip,
 	auto& pool = find_iter->second;
 	ClientContext context;
 	//为同步RPC设置5秒截止时间，避免对端无响应时业务线程一直等待；连接池等待本身仍由池管理
-	context.set_deadline(std::chrono::system_clock::now() + std::chrono::milliseconds(DELIVERY_RPC_DEADLINE_MS));
+	context.set_deadline(
+	    std::chrono::system_clock::now() + std::chrono::milliseconds(kDeliveryRpcDeadlineMs));
 	auto stub = pool->getConnection();
 	Status status = stub->NotifyTextChatMsg(&context, req, &rsp);
-    //回填本次请求的用户和消息标识，让调用方能关联原消息；这些字段不代表已经送达，结果仍看error
-    rsp.set_fromuid(req.fromuid());
-    rsp.set_touid(req.touid());
-    rsp.clear_textmsgs(); //统一从请求复制消息列表，避免与对端回包中的条目重复
-    for (const auto& text : req.textmsgs()) {
-        auto* message = rsp.add_textmsgs();
-        message->set_msgid(text.msgid());
-        message->set_msgcontent(text.msgcontent());
+	//回填本次请求的用户和消息标识，让调用方能关联原消息；这些字段不代表已经送达，结果仍看error
+	rsp.set_fromuid(req.fromuid());
+	rsp.set_touid(req.touid());
+	rsp.clear_textmsgs(); //统一从请求复制消息列表，避免与对端回包中的条目重复
+	for (const auto& text : req.textmsgs()) {
+		auto* message = rsp.add_textmsgs();
+		message->set_msgid(text.msgid());
+		message->set_msgcontent(text.msgcontent());
 		message->set_message_id(text.message_id());
 		message->set_status(text.status());
 		message->set_fromuid(text.fromuid());
 		message->set_touid(text.touid());
-    }
-	Defer defercon([&stub, &pool]() {
-		pool->returnConnection(std::move(stub));
-		});
+	}
+	Defer defercon([&stub, &pool]() { pool->returnConnection(std::move(stub)); });
 
 	if (!status.ok()) {
 		rsp.set_error(ErrorCodes::RPCFailed);
@@ -228,16 +227,13 @@ TextChatMsgRsp ChatGrpcClient::NotifyTextChatMsg(std::string server_ip,
 	return rsp;
 }
 
-
-
 ChatConPool::ChatConPool(size_t poolSize, std::string host, std::string port)
-	: b_stop_(false), poolSize_(poolSize), host_(host), port_(port)
+    : b_stop_(false), poolSize_(poolSize), host_(host), port_(port)
 {
-	for (size_t i = 0; i < poolSize_; ++i)
-	{
+	for (size_t i = 0; i < poolSize_; ++i) {
 		//创建一个gRPC通道，使用不安全的凭据
-		std::shared_ptr<Channel> channel = grpc::CreateChannel(host + ":" + port,
-			grpc::InsecureChannelCredentials());
+		std::shared_ptr<Channel> channel =
+		    grpc::CreateChannel(host + ":" + port, grpc::InsecureChannelCredentials());
 		//创建一个ChatService的Stub对象，并将其添加到连接池中
 		connections_.push(ChatService::NewStub(channel));
 	}
@@ -255,15 +251,15 @@ std::unique_ptr<ChatService::Stub> ChatConPool::getConnection()
 		//如果没有可用连接, 返回false, 解锁并进入等待状态
 		//如果有可用连接, 返回true, 保持锁定状态并继续执行
 		return !connections_.empty();
-		});
+	});
 	//如果停止则直接返回空指针
 	if (b_stop_) {
-		return  nullptr;
+		return nullptr;
 	}
 
 	//从连接池中获取一个可用连接对象(Stub)
 	auto context = std::move(connections_.front());
-	connections_.pop(); //从连接池中移除获取的连接对象
+	connections_.pop();
 	return context;
 }
 

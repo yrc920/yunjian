@@ -1,16 +1,20 @@
 #pragma once
-// 资源服务器会话：处理 2+4 字节协议、发送队列与连接清理
+//资源服务器会话：处理 2+4 字节协议、发送队列与连接清理
 //
 
-#include <boost/asio.hpp>
-#include <boost/uuid/uuid_io.hpp>
-#include <boost/uuid/uuid_generators.hpp>
-#include <queue>
-#include <atomic>
-#include <memory>
-#include "protocol/const.h"
-#include "protocol/MsgNode.h"
 #include "network/TlsSocket.h"
+#include "protocol/MsgNode.h"
+
+#include <atomic>
+#include <boost/asio.hpp>
+#include <boost/uuid/uuid_generators.hpp>
+#include <boost/uuid/uuid_io.hpp>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <queue>
+#include <string>
 
 namespace net = boost::asio;
 using tcp = boost::asio::ip::tcp;
@@ -42,10 +46,10 @@ private:
 	void SendOnIO(std::string msg, std::uint16_t msgid); //只在socket所属IO线程执行
 	//循环补齐到指定长度，处理TCP拆包；直接读进 out，不经过会话级中转缓冲
 	void asyncReadFull(char* out, std::size_t max_length,
-		std::function<void(const boost::system::error_code&, std::size_t)> handler);
+	    std::function<void(const boost::system::error_code&, std::size_t)> handler);
 	//递归读取剩余字节
 	void asyncReadLen(char* out, std::size_t read_len, std::size_t total_len,
-		std::function<void(const boost::system::error_code&, std::size_t)> handler);
+	    std::function<void(const boost::system::error_code&, std::size_t)> handler);
 	//异步写完成：继续队首或清理失败队列
 	void HandleWrite(const boost::system::error_code& error, std::shared_ptr<CSession> shared_self);
 
@@ -61,11 +65,14 @@ private:
 	std::atomic<bool> _cleanup_started{false}; //保证只从会话表删除一次
 };
 
-class LogicNode {
+class LogicNode
+{
 	friend class LogicSystem;
 	friend class LogicWorker;
+
 public:
-	LogicNode(std::shared_ptr<CSession> session, std::shared_ptr<RecvNode> recvnode); //把一帧和它的会话一起入队
+	//把一帧和它的会话一起入队
+	LogicNode(std::shared_ptr<CSession> session, std::shared_ptr<RecvNode> recvnode);
 
 private:
 	std::shared_ptr<CSession> _session; //持有会话，保证处理期间不被销毁

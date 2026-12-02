@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import YunJian
 
-//转发先选择收件人，确认后再发送，避免列表误点直接投递。
+// 转发先选择收件人，确认后再发送，避免列表误点直接投递。
 // 过滤只在前端做，不触发服务端搜索。
 FocusScope {
     id: root
@@ -13,7 +13,7 @@ FocusScope {
 
     property var controller: null
     property bool open: false
-    //true 时标题改成"合并转发"，目标选择后的动作由调用方决定
+    // true 时标题改成"合并转发"，目标选择后的动作由调用方决定
     property bool mergeMode: false
     property int count: 0
     property var recipient: null
@@ -86,7 +86,7 @@ FocusScope {
         border.width: 1
         border.color: Theme.line
 
-        //吞掉面板内的点击，避免点到空白处关闭
+        // 吞掉面板内的点击，避免点到空白处关闭
         MouseArea { anchors.fill: parent }
 
         Item {

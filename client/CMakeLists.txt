@@ -1,4 +1,3 @@
-# ============================================================
 #  YunJian Client — 聊天客户端（Qt6 桌面程序）
 #
 #  技术栈: Qt 6.5 (Core / Gui / Network / Quick / QuickControls2 / QuickDialogs2) + C++17
@@ -6,7 +5,7 @@
 #  目标划分（库边界由链接器强制，不靠自觉）:
 #    yunjian_core  静态库：core/ 业务与数据 + network/ HTTP/TCP 传输
 #                   包含 SQLite、图片与视频处理，不链接 QML 或窗口组件
-#    yunjian       可执行：app/main.cpp + bridge/ + qml/ 界面层
+#    yunjian       可执行：main.cpp + bridge/ + qml/ 界面层
 #
 #  界面用 QML 描述：qml/ 放页面与组件，bridge/ 是 QML 与 core 的唯一通道
 #  （Q_PROPERTY / Q_INVOKABLE / QAbstractListModel）。
@@ -15,7 +14,6 @@
 #    1) Qt Creator：选择 Qt 6.5 Kit 打开工程，Kit 自动注入编译器与 Qt 路径
 #    2) 命令行：cmake --preset <平台预设> && cmake --build --preset <平台预设>
 #       三平台均为单配置生成器（Ninja），Debug/Release 由预设区分
-# ============================================================
 cmake_minimum_required(VERSION 3.16)
 
 # 编译器（跨平台统一由 Kit 或系统提供）：macOS/Linux 使用系统 clang/gcc，
@@ -52,12 +50,12 @@ if(APPLE)
     enable_language(OBJCXX)
 endif()
 
-# ---------- C++ 标准 ----------
+# C++ 标准
 # 项目统一使用 C++17，编译期强制（不满足则报错）
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# ---------- Qt 自动工具 ----------
+# Qt 自动工具
 # moc（元对象编译）与 rcc（资源编译）由 CMake 自动处理：
 # 源码中出现的 Q_OBJECT 类、.qrc 文件都不用手写额外步骤。
 # 静态库与可执行目标共用这些开关，yunjian_core 中的 Q_OBJECT 类同样会被 moc。
@@ -66,7 +64,7 @@ set(CMAKE_AUTORCC ON)
 # 让编译器默认在当前目录找头文件（配合下方 include 目录使用）
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
-# ---------- 源码编码 ----------
+# 源码编码
 # 源码统一 UTF-8（无 BOM）；显式固定输入与执行字符集，
 # 避免 MinGW 在中文 Windows 上按系统代码页解析中文注释与字符串
 if(MSVC)

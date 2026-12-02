@@ -1,8 +1,9 @@
 #include "tcpthread.h"
 
-#include <QMetaObject>
-
 #include "tcpmgr.h"
+
+#include <QMetaObject>
+#include <QThread>
 
 TcpThread::TcpThread()
 {
@@ -23,10 +24,13 @@ TcpThread::~TcpThread()
         auto mgr = TcpMgr::GetInstance();
         //在主线程之外关闭socket，再把对象迁回主线程，避免QThread销毁后对象仍指向旧线程。
         //必须用 BlockingQueuedConnection：要等网络线程真正执行完关闭和迁移才能退出事件循环。
-        QMetaObject::invokeMethod(mgr.get(), [mgr]() {
-            mgr->CloseConnection(); //在socket所属线程关闭
-            mgr->MoveToThread(QThread::currentThread()); //迁回主线程
-        }, Qt::BlockingQueuedConnection);
+        QMetaObject::invokeMethod(
+            mgr.get(),
+            [mgr]() {
+                mgr->CloseConnection(); //在socket所属线程关闭
+                mgr->MoveToThread(QThread::currentThread()); //迁回主线程
+            },
+            Qt::BlockingQueuedConnection);
         _thread->quit(); //退出事件循环
         _thread->wait(); //等线程结束
     }

@@ -1,14 +1,21 @@
 #include "storage/DownloadWorker.h"
+
 #include "config/ConfigMgr.h"
-#include "protocol/const.h"
-#include <boost/filesystem.hpp>
-#include <json/json.h>
-#include <fstream>
-#include <vector>
-#include <iostream>
+#include "protocol/Protocol.h"
+
 #include <algorithm>
+#include <boost/filesystem.hpp>
 #include <charconv>
 #include <chrono>
+#include <cstddef>
+#include <fstream>
+#include <iostream>
+#include <json/json.h>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
 
 namespace {
 
@@ -38,8 +45,8 @@ void PaceDownload(std::size_t bytes)
 
 //下载结果：头部字段放 Json，分片原始字节单独传，由逻辑层拼成二进制帧
 void FinishDownload(const std::shared_ptr<DownloadTask>& task, int error,
-	const std::string& data = std::string(), long long current_size = 0,
-	long long total_size = 0, bool last = false)
+    const std::string& data = std::string(), long long current_size = 0, long long total_size = 0,
+    bool last = false)
 {
 	Json::Value result;
 	result["error"] = error;
@@ -67,7 +74,7 @@ DownloadWorker::DownloadWorker()
 				break;
 
 			auto selected = std::find_if(_task_que.begin(), _task_que.end(),
-				[this](const auto& task) { return task->_small != _last_small; });
+			    [this](const auto& task) { return task->_small != _last_small; });
 			if (selected == _task_que.end())
 				selected = _task_que.begin();
 			auto task = std::move(*selected);
@@ -116,7 +123,7 @@ void DownloadWorker::TaskCallback(std::shared_ptr<DownloadTask> task)
 	}
 
 	//seq从1开始；offset已经到文件尾说明客户端请求越界
-	const long long offset = static_cast<long long>(task->_seq - 1) * MAX_FILE_LEN;
+	const long long offset = static_cast<long long>(task->_seq - 1) * wire::fileChunkBytes;
 	if (task->_seq < 1 || offset >= total_size) {
 		FinishDownload(task, ResourceError::FileOffsetInvalid); //偏移不合法，重试同一seq也不会成功
 		return;
@@ -124,12 +131,13 @@ void DownloadWorker::TaskCallback(std::shared_ptr<DownloadTask> task)
 
 	//最后一片可能不足 64KB，读取长度取剩余字节数
 	const long long remain = total_size - offset;
-	const std::size_t read_len = static_cast<std::size_t>(
-		std::min<long long>(MAX_FILE_LEN, remain));
+	const std::size_t read_len =
+	    static_cast<std::size_t>(std::min<long long>(wire::fileChunkBytes, remain));
 
 	std::ifstream infile(task->_path, std::ios::binary); //只读打开，不改变文件
 	if (!infile) {
-		FinishDownload(task, ResourceError::FileReadPermissionFailed); //存在但打不开，属于读权限问题
+		FinishDownload(
+		    task, ResourceError::FileReadPermissionFailed); //存在但打不开，属于读权限问题
 		return;
 	}
 
@@ -143,6 +151,6 @@ void DownloadWorker::TaskCallback(std::shared_ptr<DownloadTask> task)
 
 	const bool last = offset + static_cast<long long>(read_len) >= total_size; //是否读到文件尾
 	PaceDownload(read_len);
-	FinishDownload(task, ErrorCodes::Success, data,
-		offset + static_cast<long long>(read_len), total_size, last); //原始字节与偏移一起回给逻辑线程
+	FinishDownload(task, ErrorCodes::Success, data, offset + static_cast<long long>(read_len),
+	    total_size, last); //原始字节与偏移一起回给逻辑线程
 }

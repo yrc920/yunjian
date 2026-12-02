@@ -1,4 +1,3 @@
-# ============================================================
 #  ResourceServer — 头像/文件断点续传服务（boost::asio）
 #
 #  与 ChatServer 的差异：
@@ -8,16 +7,15 @@
 #
 #  依赖: Boost + hiredis + jsoncpp + yunjian_proto(gRPC) + Threads（MySQL 走 yunjian_common）
 #  产物: 单配置为 bin/ResourceServer/，多配置为 bin/ResourceServer/<配置名>/
-# ============================================================
 
 set(SERVER_NAME ResourceServer)
 
 # 客户端连接的 TLS 与证书解析依赖 OpenSSL；静态链接时需要显式查找
 find_package(OpenSSL REQUIRED)
 
-# ---------- 源文件清单 ----------
+# 源文件清单
 set(SERVER_SOURCES
-    app/main.cpp     # 主入口：监听、信号与停服顺序
+    main.cpp     # 主入口：监听、信号与停服顺序
     storage/StorageJanitor.cpp     # 残留 .part 的定期清理
     transport/CServer.cpp            # TCP 监听器
     transport/CSession.cpp           # 2+4 协议收发与连接清理
@@ -42,6 +40,7 @@ set(SERVER_HEADERS
     transfer/ResourceHandler.h
     protocol/ResourceFrame.h    # 帧编码与文件名约束（纯函数，单元测试直接覆盖）
     storage/StorageJanitor.h   # 清理线程
+    storage/StoragePath.h
     storage/FileSystem.h
     storage/FileWorker.h
     storage/DownloadWorker.h
@@ -49,11 +48,10 @@ set(SERVER_HEADERS
     storage/MysqlDao.h
     rpc/ChatGrpcClient.h
     rpc/StatusGrpcClient.h
-    protocol/const.h
-    protocol/data.h
+    protocol/ResourceData.h
 )
 
-# ---------- 可执行目标 ----------
+# 可执行目标
 add_executable(${SERVER_NAME} ${SERVER_SOURCES} ${SERVER_HEADERS})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${SERVER_SOURCES} ${SERVER_HEADERS})
 target_include_directories(${SERVER_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

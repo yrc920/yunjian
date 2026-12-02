@@ -9,7 +9,7 @@ Item {
     id: root
     onEnabledChanged: if (!enabled) avatarEditor.dismiss()
 
-    //系统通知点击时由 Main.qml 调进来，避免再复制一份导航状态
+    // 系统通知点击时由 Main.qml 调进来，避免再复制一份导航状态
     readonly property var chatBridge: bridge
     function closeAccountDialog() { userInfoPage.closeAccountConfirmation() }
 
@@ -119,7 +119,8 @@ Item {
     property bool localLookupActive: false
     readonly property bool localLookupFloating: compactIndex && localLookupActive
     readonly property bool lookupForGroups: bridge.mode === ChatBridge.ContactMode && groupTab
-    readonly property bool lookupAvailable: bridge.mode === ChatBridge.ChatMode || bridge.mode === ChatBridge.ContactMode
+    readonly property bool lookupAvailable: bridge.mode === ChatBridge.ChatMode
+        || bridge.mode === ChatBridge.ContactMode
     readonly property int listSearchInset: 20
     readonly property real lookupLeft: sidebarWidth
         + (indexDragging ? indexPanelWidth : Theme.compactIndexWidth) + 10
@@ -184,7 +185,7 @@ Item {
         && contactTab === 0 && bridge.tagOptions.length > 0 && !compactIndex
     readonly property bool tagEmptyVisible: tagBarVisible && bridge.tagFilter.length > 0
         && visibleFriendCount === 0
-    property bool tagFilterOpen: false //标签「更多」浮层是否展开
+    property bool tagFilterOpen: false // 标签「更多」浮层是否展开
     // 联系人页两个页签：0 好友 / 1 群聊。群聊只做本地筛选，不触发服务端搜索
     property int contactTab: 0
     readonly property bool groupTab: contactTab === 1
@@ -261,8 +262,8 @@ Item {
         }
     }
 
-    //右栏实际可显示的页面：区域与页面不匹配、或资料/会话数据已失效时统一落占位页，
-    //避免出现"左边已经切走、右边还停着旧页面"的割裂状态
+    // 右栏实际可显示的页面：区域与页面不匹配、或资料/会话数据已失效时统一落占位页，
+    // 避免出现"左边已经切走、右边还停着旧页面"的割裂状态
     readonly property int visiblePane: {
         const pane = bridge.pane
         if (bridge.mode === ChatBridge.ChatMode) {
@@ -1211,7 +1212,7 @@ Item {
             }
         }
 
-        //设置栏与列表栏同宽，切换模式时左侧不跳动
+        // 设置栏与列表栏同宽，切换模式时左侧不跳动
         SettingsPanel {
             width: root.indexPanelAnimatedWidth
             compact: root.compactIndex
@@ -1474,7 +1475,8 @@ Item {
         x: root.lookupLeft
         y: Math.min(64, root.height / 5)
         width: root.lookupWidth
-        readonly property int matchCount: root.lookupForGroups ? bridge.groups.count : bridge.filteredConversations.count
+        readonly property int matchCount: root.lookupForGroups
+            ? bridge.groups.count : bridge.filteredConversations.count
         readonly property real resultsHeight: matchCount * (Theme.listRowHeight + 2)
             + (root.lookupForGroups ? 34 * Math.min(2, matchCount) : 0)
         height: Math.min(352, root.height - y - 18,
@@ -1573,7 +1575,7 @@ Item {
         onAvatarSaved: userInfoPage.avatarSaved = true
     }
 
-    //图片/视频查看器覆盖整个聊天区，打开时压在页面与弹层之上
+    // 图片/视频查看器覆盖整个聊天区，打开时压在页面与弹层之上
     ViewerOverlay {
         id: viewer
         anchors.fill: parent

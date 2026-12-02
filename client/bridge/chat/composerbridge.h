@@ -1,21 +1,24 @@
 #ifndef COMPOSERBRIDGE_H
 #define COMPOSERBRIDGE_H
 
-#include <QObject>
 #include <QHash>
 #include <QImage>
+#include <QObject>
 #include <QPointer>
 #include <QQuickTextDocument>
 #include <QSize>
-#include <QTimer>
+#include <QString>
+#include <QTextDocument>
 #include <QThreadPool>
+#include <QTimer>
+#include <QtQml/qqmlregistration.h>
 #include <QUrl>
+#include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
-#include <QtQml/qqmlregistration.h>
 
-// 富文本输入边界：插入本地图片、粘贴纯文本、按文档顺序读取内容。
-// 图片分成两份：输入区与气泡用缩略图显示，真正上传的是长边 1600 的压缩图。
+//富文本输入边界：插入本地图片、粘贴纯文本、按文档顺序读取内容。
+//图片分成两份：输入区与气泡用缩略图显示，真正上传的是长边 1600 的压缩图。
 class ComposerBridge : public QObject
 {
     Q_OBJECT
@@ -41,12 +44,12 @@ public:
     //草稿按会话保存：thread_id 是单聊与群聊共用的键，切换会话不丢未发送内容
     Q_INVOKABLE void switchConversation(QQuickTextDocument *document, qint64 threadId, int peerUid);
     //在光标处插入 @名字，并记下名字对应的 uid；发送时按纯文本里是否还含有这个名字过滤
-    Q_INVOKABLE bool insertMention(QQuickTextDocument *document, int position,
-                                   const QString &name, int uid);
+    Q_INVOKABLE bool insertMention(
+        QQuickTextDocument *document, int position, const QString &name, int uid);
     //在光标处插入一个内置表情：编辑器里显示图片，取文本时还原成 token。
     //size 是显示宽高（按素材比例，不是正方形），避免富文本拉伸变形
-    Q_INVOKABLE int insertEmoji(QQuickTextDocument *document, int position,
-                                const QString &token, const QUrl &url, int width, int height);
+    Q_INVOKABLE int insertEmoji(QQuickTextDocument *document, int position, const QString &token,
+        const QUrl &url, int width, int height);
     Q_INVOKABLE QVariantList parts(QQuickTextDocument *document) const;
     Q_INVOKABLE void consumeSent(const QVariantList &parts, int count);
     //发送成功后立即清掉当前会话草稿：不等 600ms 防抖，列表不会短暂显示"未寄出"
@@ -73,9 +76,10 @@ private:
         QSize pixelSize;
     };
 
-    int prepareImage(QQuickTextDocument *document, int position, const QString &file, const QImage &image);
-    void completeImage(const QString &marker, const QString &source,
-                       const QString &uploadPath, const QSize &pixels, const QString &error);
+    int prepareImage(
+        QQuickTextDocument *document, int position, const QString &file, const QImage &image);
+    void completeImage(const QString &marker, const QString &source, const QString &uploadPath,
+        const QSize &pixels, const QString &error);
     void setError(const QString &message);
     static QString imageKey(const QString &source); //缩略图 data URL 的短哈希
     //草稿从 HTML 恢复后，给每个表情重新发一个唯一格式号，避免相邻同款表情被合并
@@ -89,7 +93,7 @@ private:
     int _emojiSerial = 0; //表情格式序号：每个表情一个，仅用于拆开相邻 fragment
     QHash<qint64, QVariantMap> _drafts;
     QPointer<QTextDocument> _document; //当前绑定的输入文档，切会话复用同一个对象
-    QTimer _draftTimer;                 //停止输入 600ms 后落库，避免每敲一个字写一次盘
+    QTimer _draftTimer; //停止输入 600ms 后落库，避免每敲一个字写一次盘
     QHash<QString, int> _mentions; //@显示名 -> uid，发送时按正文里是否还有该名字过滤
     QHash<QString, InsertedImage> _images; //缩略图哈希 -> 上传文件与尺寸
     QVariantList _attachments; //待发送的视频/文件，每项含 kind/path/name/size

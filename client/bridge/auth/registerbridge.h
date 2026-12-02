@@ -1,18 +1,15 @@
 #ifndef REGISTERBRIDGE_H
 #define REGISTERBRIDGE_H
 
+#include "bridge/app/pagebridge.h"
+
 #include <QObject>
 #include <QString>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
-#include "pagebridge.h"
-
-/**
- * @brief 注册页桥接对象
- *
- * 校验规则与接口调用都在这里，QML 只负责布局与绑定。
- */
+//注册页桥接对象
+//校验规则与接口调用都在这里，QML 只负责布局与绑定。
 class RegisterBridge : public PageBridge
 {
     Q_OBJECT

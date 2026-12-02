@@ -10,9 +10,9 @@ Item {
     property string avatar: ""
     property string name: ""
     property bool showAvatar: true
-    property string senderName: "" //群聊里别人发的消息：卡片上方显示成员名""
+    property string senderName: "" // 群聊里别人发的消息：卡片上方显示成员名""
     property bool isSelf: false
-    property int msgType: 3 //2 视频 / 3 文件
+    property int msgType: 3 // 2 视频 / 3 文件
     property int status: 1
     property string fileName: ""
     property double fileSize: 0
@@ -20,7 +20,7 @@ Item {
     property int transferState: 0
     property int transferProgress: -1
 
-    //与 ResourceTransferState 保持一致，QML 侧不直接依赖 C++ 枚举
+    // 与 ResourceTransferState 保持一致，QML 侧不直接依赖 C++ 枚举
     readonly property int stateNone: 0
     readonly property int statePreparing: 1
     readonly property int stateUploading: 2
@@ -53,7 +53,7 @@ Item {
         if (uploading || downloading) return "toggle"
         if (uploadPaused || downloadPaused) return "toggle"
         if (failed) return isSelf ? "retryUpload" : "download"
-        if (isSelf) return "download" //本机文件被清理后可从服务器重新拉取
+        if (isSelf) return "download" // 本机文件被清理后可从服务器重新拉取
         return "download"
     }
 
@@ -69,11 +69,11 @@ Item {
         return isSelf ? "待发送" : "未下载"
     }
 
-    //进度条只在真正传输或准备时出现，完成后整条隐藏
+    // 进度条只在真正传输或准备时出现，完成后整条隐藏
     readonly property bool showProgress: preparing || uploading || uploadPaused
         || downloading || downloadPaused
 
-    //群聊里要在卡片上方让出一行名字；单聊保持原来的紧凑高度
+    // 群聊中的媒体卡片为发送者名称预留一行。
     readonly property real nameOffset: senderName.length > 0 ? 18 : 0
     implicitHeight: nameOffset + Math.max(34, card.height)
 
@@ -125,7 +125,7 @@ Item {
         border.color: Theme.line
         clip: true
 
-        //视频：首帧预览 + 中央操作按钮
+        // 视频：首帧预览 + 中央操作按钮
         Item {
             id: preview
             visible: root.video
@@ -150,8 +150,8 @@ Item {
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 cache: true
-                //卡片圆角不会自动裁切子项，用同尺寸圆角蒙版把首帧一起裁掉，
-                //否则方形视频的截图会露出四个直角
+                // 卡片圆角不会自动裁切子项，用同尺寸圆角蒙版把首帧一起裁掉，
+                // 否则方形视频的截图会露出四个直角
                 layer.enabled: true
                 layer.effect: MultiEffect {
                     maskEnabled: true
@@ -168,7 +168,7 @@ Item {
                 layer.enabled: true
             }
 
-            //没有首帧时用视频图标和文件名占位
+            // 没有首帧时用视频图标和文件名占位
             Column {
                 visible: root.thumbSource.length === 0
                 anchors.centerIn: parent
@@ -190,7 +190,7 @@ Item {
                 }
             }
 
-            //中央操作：播放、下载、暂停/继续
+            // 中央操作：播放、下载、暂停/继续
             Rectangle {
                 id: playCircle
                 visible: root.actionName !== "noop"
@@ -233,7 +233,7 @@ Item {
             }
         }
 
-        //视频文件名与状态，放在预览下方
+        // 视频文件名与状态，放在预览下方
         Column {
             visible: root.video
             x: 10
@@ -258,7 +258,7 @@ Item {
             }
         }
 
-        //文件：扩展名图标 + 文件名/大小 + 右侧操作
+        // 文件：扩展名图标 + 文件名/大小 + 右侧操作
         Item {
             id: fileBody
             visible: !root.video
@@ -321,7 +321,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 4
 
-                //打开：下载完成后才出现
+                // 打开：下载完成后才出现
                 Rectangle {
                     visible: root.done
                     width: 54
@@ -344,7 +344,7 @@ Item {
                     }
                 }
 
-                //打开文件夹：下载完成后直接定位到本地文件
+                // 打开文件夹：下载完成后直接定位到本地文件
                 Rectangle {
                     visible: root.done
                     width: 54
@@ -369,7 +369,7 @@ Item {
                     }
                 }
 
-                //另存为：未下载时也可以先选目标，下载完成后自动复制
+                // 另存为：未下载时也可以先选目标，下载完成后自动复制
                 Rectangle {
                     visible: !root.done
                     width: 54
@@ -394,7 +394,7 @@ Item {
                     }
                 }
 
-                //下载/暂停/继续/重试：没有完成时只显示这一颗按钮
+                // 下载/暂停/继续/重试：没有完成时只显示这一颗按钮
                 Rectangle {
                     visible: !root.done
                     width: 54
@@ -428,7 +428,7 @@ Item {
             }
         }
 
-        //底部细进度条：上传和下载共用，不显示百分比文字
+        // 底部细进度条：上传和下载共用，不显示百分比文字
         Rectangle {
             visible: root.showProgress
             anchors.left: parent.left
@@ -451,7 +451,7 @@ Item {
         }
     }
 
-    //自己发送的消息在卡片左侧显示状态：转圈/暂停/对勾/失败
+    // 自己发送的消息在卡片左侧显示状态：转圈/暂停/对勾/失败
     Row {
         visible: root.isSelf
         spacing: 3
@@ -490,7 +490,7 @@ Item {
         }
     }
 
-    //卡片整体右键：只接管右键，左键仍落到播放/下载/文件按钮
+    // 卡片整体右键：只接管右键，左键仍落到播放/下载/文件按钮
     MouseArea {
         anchors.fill: card
         acceptedButtons: Qt.RightButton

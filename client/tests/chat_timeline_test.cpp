@@ -1,12 +1,19 @@
+#include <memory>
 #include <QAbstractListModel>
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QHash>
+#include <QMetaObject>
+#include <QObject>
 #include <QQmlComponent>
 #include <QQuickItem>
 #include <QQuickView>
 #include <QSignalSpy>
 #include <QtTest>
+#include <QUrl>
+#include <QVariant>
+#include <QVector>
 #include <QWheelEvent>
-
-#include <memory>
 
 namespace {
 
@@ -76,16 +83,20 @@ void ChatTimelineTest::init()
         component->setData(source, QUrl());
         return component;
     };
-    // 测试模型提供序号，轻量委托模拟不同高度的消息。
+    //测试模型提供序号，轻量委托模拟不同高度的消息。
     auto *delegate = makeComponent(
         "import QtQuick\nItem { required property int serial; width: 600; height: 25 + serial % 7 * 11 }");
     auto *header = makeComponent("import QtQuick\nItem { height: 24 }");
     auto *footer = makeComponent("import QtQuick\nItem { height: 18 }");
     QVERIFY2(delegate->isReady(), qPrintable(delegate->errorString()));
     view->setInitialProperties({
-        {"width", 600}, {"height", 420}, {"spacing", 14},
-        {"delegate", QVariant::fromValue(delegate)}, {"header", QVariant::fromValue(header)},
-        {"footer", QVariant::fromValue(footer)}, {"model", QVariant::fromValue(messages.get())},
+        {"width", 600},
+        {"height", 420},
+        {"spacing", 14},
+        {"delegate", QVariant::fromValue(delegate)},
+        {"header", QVariant::fromValue(header)},
+        {"footer", QVariant::fromValue(footer)},
+        {"model", QVariant::fromValue(messages.get())},
     });
     view->setSource(QUrl::fromLocalFile(QStringLiteral(YUNJIAN_TIMELINE_FILE)));
     QVERIFY2(view->rootObject(), qPrintable(view->errors().value(0).toString()));
@@ -109,14 +120,15 @@ void ChatTimelineTest::cleanup()
 bool ChatTimelineTest::atHistoryEnd() const
 {
     QVariant result;
-    return QMetaObject::invokeMethod(timeline, "atHistoryEnd", Q_RETURN_ARG(QVariant, result))
-        && result.toBool();
+    return QMetaObject::invokeMethod(timeline, "atHistoryEnd", Q_RETURN_ARG(QVariant, result)) &&
+           result.toBool();
 }
 
 QQuickItem *ChatTimelineTest::rowAt(int row) const
 {
     QQuickItem *item = nullptr;
-    QMetaObject::invokeMethod(timeline, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, item), Q_ARG(int, row));
+    QMetaObject::invokeMethod(
+        timeline, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, item), Q_ARG(int, row));
     return item;
 }
 
@@ -124,7 +136,7 @@ void ChatTimelineTest::scroll(int delta)
 {
     const QPointF position(300, 100);
     QWheelEvent event(position, view->mapToGlobal(position.toPoint()), {}, QPoint(0, delta),
-                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
     QCoreApplication::sendEvent(view.get(), &event);
 }
 
@@ -186,7 +198,7 @@ void ChatTimelineTest::searchResultCanContinueToNewerPages()
 
 void ChatTimelineTest::providePage(bool older)
 {
-    // 分页信号同步返回后，列表立即校正锚点。
+    //分页信号同步返回后，列表立即校正锚点。
     messages->insert(older ? 0 : messages->rowCount(), older ? 0 : 500, 20);
     timeline->setProperty(older ? "hasOlder" : "hasNewer", false);
 }

@@ -1,20 +1,24 @@
 #include "storage/StorageJanitor.h"
 
 #include "config/ConfigMgr.h"
-#include "protocol/const.h"
+#include "logging/Log.h"
 #include "protocol/ResourceFrame.h"
 #include "storage/MysqlDao.h"
-#include "storage/StoragePathLock.h"
+#include "storage/StoragePath.h"
 
 #include <boost/filesystem.hpp>
 #include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
-#include <iostream>
-#include "logging/Log.h"
+#include <exception>
+#include <mutex>
+#include <string>
+#include <thread>
 
 namespace {
+constexpr int kDefaultStaleHours = 24;
+constexpr int kDefaultSweepMinutes = 60;
 
 int ReadPositive(const char* key, int fallback)
 {
@@ -27,7 +31,7 @@ int ReadPositive(const char* key, int fallback)
 
 //每轮限制目录步数和数据库查询量；下一轮从迭代器的位置继续。
 void Sweep(const boost::filesystem::path& root,
-	boost::filesystem::recursive_directory_iterator& cursor, int stale_hours, int orphan_hours)
+    boost::filesystem::recursive_directory_iterator& cursor, int stale_hours, int orphan_hours)
 {
 	boost::system::error_code ec;
 	const boost::filesystem::recursive_directory_iterator end;
@@ -50,12 +54,14 @@ void Sweep(const boost::filesystem::path& root,
 			continue;
 
 		boost::system::error_code error;
-		if (!boost::filesystem::is_regular_file(boost::filesystem::symlink_status(path, error)) || error)
+		if (!boost::filesystem::is_regular_file(boost::filesystem::symlink_status(path, error)) ||
+		    error)
 			continue;
 		const auto name = path.filename().string();
 		const auto suffix = name.size() > 38 ? name.size() - 5 : 0;
-		const bool partial = suffix > 33 && name.compare(suffix, 5, UPLOAD_PART_SUFFIX) == 0
-			&& name[suffix - 33] == '.' && resource_frame::IsMd5(name.substr(suffix - 32, 32));
+		const bool partial = suffix > 33 && name.compare(suffix, 5, kUploadPartSuffix) == 0 &&
+		                     name[suffix - 33] == '.' &&
+		                     resource_frame::IsMd5(name.substr(suffix - 32, 32));
 		const auto final_name = partial ? name.substr(0, suffix - 33) : name;
 		if (!resource_frame::IsSafeName(final_name))
 			continue;
@@ -75,7 +81,8 @@ void Sweep(const boost::filesystem::path& root,
 		if (MysqlDao::GetInstance()->HasResourceReference(owner, name))
 			continue;
 		if (boost::filesystem::remove(path, error))
-			LOG_INFO << "[janitor] removed " << (partial ? "partial" : "unreferenced") << " resource " << path.string();
+			Log::Info() << "[janitor] removed " << (partial ? "partial" : "unreferenced")
+			            << " resource " << path.string();
 	}
 }
 
@@ -107,11 +114,12 @@ void StorageJanitor::Stop()
 
 void StorageJanitor::Loop()
 {
-	const int stale_hours = ReadPositive("StaleUploadHours", DEFAULT_STALE_HOURS);
+	const int stale_hours = ReadPositive("StaleUploadHours", kDefaultStaleHours);
 	const int orphan_hours = ReadPositive("OrphanGraceHours", 48);
-	const auto storage = boost::filesystem::absolute(ConfigMgr::Inst().GetStoragePath()).lexically_normal();
+	const auto storage =
+	    boost::filesystem::absolute(ConfigMgr::Inst().GetStoragePath()).lexically_normal();
 	boost::filesystem::recursive_directory_iterator cursor;
-	const int sweep_minutes = ReadPositive("SweepMinutes", DEFAULT_SWEEP_MINUTES);
+	const int sweep_minutes = ReadPositive("SweepMinutes", kDefaultSweepMinutes);
 
 	//首次很快扫一遍：把上次进程崩溃留下的半成品清掉，之后按配置间隔巡检
 	auto interval = std::chrono::seconds(30);
@@ -125,9 +133,8 @@ void StorageJanitor::Loop()
 		lock.unlock(); //扫描可能很慢，不能占着锁阻塞 Stop
 		try {
 			Sweep(storage, cursor, stale_hours, orphan_hours);
-		}
-		catch (std::exception& e) {
-			LOG_ERROR << "[janitor] sweep failed: " << e.what();
+		} catch (std::exception& e) {
+			Log::Error() << "[janitor] sweep failed: " << e.what();
 		}
 		lock.lock();
 

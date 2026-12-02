@@ -1,13 +1,22 @@
 #include "localstore.h"
-#include "log.h"
+
+#include "core/log.h"
+
+#include <QByteArray>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QIODevice>
+#include <QLoggingCategory>
 #include <QSettings>
+#include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QStandardPaths>
+#include <QString>
+#include <QStringList>
+#include <QVariant>
 
 namespace {
 constexpr int kSchemaVersion = 7;
@@ -28,22 +37,22 @@ void RestrictPermissions(const QString &path, bool directory)
 #endif
 }
 
-//SQLite 文件头固定 16 字节。带口令的库（SQLCipher）头部是随机盐，
-//这里只用于启动时如实记录"当前是明文库"，不做任何推断
-//共享电脑或合规要求"不留痕"时可以在配置里关掉本地缓存：
-//关掉后所有读写都按"库没打开"处理，界面仍可用，只是重启不再恢复历史
+//关闭本地缓存时跳过持久化，当前会话仍可使用内存状态。
 bool CacheEnabled()
 {
-    QSettings settings(QDir(QCoreApplication::applicationDirPath())
-                           .filePath(QStringLiteral("config.ini")),
-                       QSettings::IniFormat);
-    const QString text = settings.value(QStringLiteral("Storage/localCache"),
-                                        QStringLiteral("true"))
-                             .toString().trimmed().toLower();
-    return !(text == QStringLiteral("false") || text == QStringLiteral("0")
-             || text == QStringLiteral("no") || text == QStringLiteral("off"));
+    QSettings settings(
+        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("config.ini")),
+        QSettings::IniFormat);
+    const QString text =
+        settings.value(QStringLiteral("Storage/localCache"), QStringLiteral("true"))
+            .toString()
+            .trimmed()
+            .toLower();
+    return !(text == QStringLiteral("false") || text == QStringLiteral("0") ||
+             text == QStringLiteral("no") || text == QStringLiteral("off"));
 }
 
+//SQLite 的明文文件有固定的 16 字节标识。
 bool IsPlaintextDatabase(const QString &path)
 {
     QFile file(path);
@@ -62,8 +71,8 @@ LocalStore::~LocalStore()
     Close();
 }
 
-//按账号打开库。迁移失败说明库结构不兼容或已损坏：缓存不是权威数据，
-//把旧文件挪到 .bak 后重建一份，服务端会在下次登录把历史补齐
+//每个账号使用独立的缓存库。库结构无法使用时，保留备份并重建，
+//聊天记录由服务端同步。
 bool LocalStore::Open(int uid)
 {
     if (uid <= 0 || !CacheEnabled())
@@ -119,8 +128,8 @@ bool LocalStore::openAt(int uid)
 
     _path = QDir(dir).filePath(QStringLiteral("chat.db"));
     _uid = uid;
-    _db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
-                                    QString::fromLatin1(kConnectionName));
+    _db =
+        QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QString::fromLatin1(kConnectionName));
     _db.setDatabaseName(_path);
     if (!_db.open()) {
         qCWarning(lcStore) << "[store] 打开数据库失败" << _path << _db.lastError().text();
@@ -136,8 +145,9 @@ bool LocalStore::openAt(int uid)
     RestrictPermissions(_path + QStringLiteral("-wal"), false);
     RestrictPermissions(_path + QStringLiteral("-shm"), false);
     if (IsPlaintextDatabase(_path))
-        qCInfo(lcStore, "local cache=%s (plain sqlite, protected by disk encryption and owner-only permissions)",
-               _path.toUtf8().constData());
+        qCInfo(lcStore,
+            "local cache=%s (plain sqlite, protected by disk encryption and owner-only permissions)",
+            _path.toUtf8().constData());
     return true;
 }
 
@@ -184,7 +194,7 @@ void LocalStore::applyPragmas()
     query.exec(QStringLiteral("PRAGMA secure_delete = ON"));
 }
 
-//user_version 阶梯：新库从 0 一级级走到当前版本，升级只加步骤不改历史
+//每步结构变更成功后再推进 user_version，失败交给 Open() 备份并重建。
 bool LocalStore::migrate()
 {
     QSqlQuery query(_db);
@@ -203,18 +213,34 @@ bool LocalStore::migrate()
         ++version;
         bool ok = false;
         switch (version) {
-        case 1: ok = createSchemaV1(); break;
-        case 2: ok = upgradeSchemaV2(); break;
-        case 3: ok = upgradeSchemaV3(); break;
-        case 4: ok = upgradeSchemaV4(); break;
-        case 5: ok = QSqlQuery(_db).exec(QStringLiteral(
-            "ALTER TABLE thread ADD COLUMN change_cursor INTEGER NOT NULL DEFAULT 0")); break;
-        case 6: ok = QSqlQuery(_db).exec(QStringLiteral(
-            "ALTER TABLE message ADD COLUMN resource_ready INTEGER NOT NULL DEFAULT 1")); break;
-        case 7: ok = QSqlQuery(_db).exec(QStringLiteral(
-            "CREATE TABLE hidden_message (thread_id INTEGER NOT NULL, client_msg_id TEXT NOT NULL, "
-            "PRIMARY KEY(thread_id, client_msg_id))")); break;
-        default: ok = false; break;
+        case 1:
+            ok = createSchemaV1();
+            break;
+        case 2:
+            ok = upgradeSchemaV2();
+            break;
+        case 3:
+            ok = upgradeSchemaV3();
+            break;
+        case 4:
+            ok = upgradeSchemaV4();
+            break;
+        case 5:
+            ok = QSqlQuery(_db).exec(QStringLiteral(
+                "ALTER TABLE thread ADD COLUMN change_cursor INTEGER NOT NULL DEFAULT 0"));
+            break;
+        case 6:
+            ok = QSqlQuery(_db).exec(QStringLiteral(
+                "ALTER TABLE message ADD COLUMN resource_ready INTEGER NOT NULL DEFAULT 1"));
+            break;
+        case 7:
+            ok = QSqlQuery(_db).exec(QStringLiteral(
+                "CREATE TABLE hidden_message (thread_id INTEGER NOT NULL, client_msg_id TEXT NOT NULL, "
+                "PRIMARY KEY(thread_id, client_msg_id))"));
+            break;
+        default:
+            ok = false;
+            break;
         }
         if (!ok)
             return false;
@@ -230,22 +256,20 @@ bool LocalStore::migrate()
 bool LocalStore::createSchemaV1()
 {
     //字段命名避开 SQL 保留字：签名用 signature，群用 grp
-    const QStringList statements = {
-        QStringLiteral(
-            "CREATE TABLE IF NOT EXISTS thread ("
-            " thread_id   INTEGER PRIMARY KEY,"
-            " thread_type INTEGER NOT NULL DEFAULT 1,"
-            " peer_uid    INTEGER NOT NULL DEFAULT 0,"
-            " last_time   INTEGER NOT NULL DEFAULT 0,"
-            " last_text   TEXT    NOT NULL DEFAULT '',"
-            " last_type   INTEGER NOT NULL DEFAULT 0,"
-            " last_sender INTEGER NOT NULL DEFAULT 0,"
-            " last_name   TEXT    NOT NULL DEFAULT '',"
-            " unread      INTEGER NOT NULL DEFAULT 0,"
-            " at_me       INTEGER NOT NULL DEFAULT 0,"
-            " draft       TEXT    NOT NULL DEFAULT '',"
-            " sync_cursor INTEGER NOT NULL DEFAULT 0,"
-            " synced_at   INTEGER NOT NULL DEFAULT 0)"),
+    const QStringList statements = {QStringLiteral("CREATE TABLE IF NOT EXISTS thread ("
+                                                   " thread_id   INTEGER PRIMARY KEY,"
+                                                   " thread_type INTEGER NOT NULL DEFAULT 1,"
+                                                   " peer_uid    INTEGER NOT NULL DEFAULT 0,"
+                                                   " last_time   INTEGER NOT NULL DEFAULT 0,"
+                                                   " last_text   TEXT    NOT NULL DEFAULT '',"
+                                                   " last_type   INTEGER NOT NULL DEFAULT 0,"
+                                                   " last_sender INTEGER NOT NULL DEFAULT 0,"
+                                                   " last_name   TEXT    NOT NULL DEFAULT '',"
+                                                   " unread      INTEGER NOT NULL DEFAULT 0,"
+                                                   " at_me       INTEGER NOT NULL DEFAULT 0,"
+                                                   " draft       TEXT    NOT NULL DEFAULT '',"
+                                                   " sync_cursor INTEGER NOT NULL DEFAULT 0,"
+                                                   " synced_at   INTEGER NOT NULL DEFAULT 0)"),
         QStringLiteral(
             "CREATE TABLE IF NOT EXISTS message ("
             " id            INTEGER PRIMARY KEY,"
@@ -268,52 +292,45 @@ bool LocalStore::createSchemaV1()
             " file_size     INTEGER NOT NULL DEFAULT 0,"
             " thumb_name    TEXT    NOT NULL DEFAULT '')"),
         //群系统消息没有客户端消息号，只能约束真正由客户端产生的消息
-        QStringLiteral(
-            "CREATE UNIQUE INDEX IF NOT EXISTS uk_message_client "
-            "ON message(thread_id, sender_id, client_msg_id) WHERE client_msg_id <> ''"),
-        QStringLiteral(
-            "CREATE INDEX IF NOT EXISTS idx_message_thread_server "
-            "ON message(thread_id, server_id)"),
-        QStringLiteral(
-            "CREATE TABLE IF NOT EXISTS friend ("
-            " uid       INTEGER PRIMARY KEY,"
-            " name      TEXT    NOT NULL DEFAULT '',"
-            " nick      TEXT    NOT NULL DEFAULT '',"
-            " remark    TEXT    NOT NULL DEFAULT '',"
-            " icon      TEXT    NOT NULL DEFAULT '',"
-            " sex       INTEGER NOT NULL DEFAULT 0,"
-            " signature TEXT    NOT NULL DEFAULT '',"
-            " is_friend INTEGER NOT NULL DEFAULT 1,"
-            " added_at  INTEGER NOT NULL DEFAULT 0)"),
-        QStringLiteral(
-            "CREATE TABLE IF NOT EXISTS friend_tag ("
-            " uid INTEGER NOT NULL REFERENCES friend(uid) ON DELETE CASCADE,"
-            " tag TEXT    NOT NULL,"
-            " PRIMARY KEY (uid, tag))"),
-        QStringLiteral(
-            "CREATE TABLE IF NOT EXISTS grp ("
-            " thread_id    INTEGER PRIMARY KEY,"
-            " name         TEXT    NOT NULL DEFAULT '',"
-            " notice       TEXT    NOT NULL DEFAULT '',"
-            " owner_id     INTEGER NOT NULL DEFAULT 0,"
-            " my_role      INTEGER NOT NULL DEFAULT 0,"
-            " my_nick      TEXT    NOT NULL DEFAULT '',"
-            " muted        INTEGER NOT NULL DEFAULT 0,"
-            " member_count INTEGER NOT NULL DEFAULT 0,"
-            " created_at   INTEGER NOT NULL DEFAULT 0)"),
-        QStringLiteral(
-            "CREATE TABLE IF NOT EXISTS group_member ("
-            " thread_id  INTEGER NOT NULL REFERENCES grp(thread_id) ON DELETE CASCADE,"
-            " uid        INTEGER NOT NULL,"
-            " role       INTEGER NOT NULL DEFAULT 0,"
-            " group_nick TEXT    NOT NULL DEFAULT '',"
-            " joined_at  INTEGER NOT NULL DEFAULT 0,"
-            " name       TEXT    NOT NULL DEFAULT '',"
-            " nick       TEXT    NOT NULL DEFAULT '',"
-            " icon       TEXT    NOT NULL DEFAULT '',"
-            " sex        INTEGER NOT NULL DEFAULT 0,"
-            " PRIMARY KEY (thread_id, uid))")
-    };
+        QStringLiteral("CREATE UNIQUE INDEX IF NOT EXISTS uk_message_client "
+                       "ON message(thread_id, sender_id, client_msg_id) WHERE client_msg_id <> ''"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_message_thread_server "
+                       "ON message(thread_id, server_id)"),
+        QStringLiteral("CREATE TABLE IF NOT EXISTS friend ("
+                       " uid       INTEGER PRIMARY KEY,"
+                       " name      TEXT    NOT NULL DEFAULT '',"
+                       " nick      TEXT    NOT NULL DEFAULT '',"
+                       " remark    TEXT    NOT NULL DEFAULT '',"
+                       " icon      TEXT    NOT NULL DEFAULT '',"
+                       " sex       INTEGER NOT NULL DEFAULT 0,"
+                       " signature TEXT    NOT NULL DEFAULT '',"
+                       " is_friend INTEGER NOT NULL DEFAULT 1,"
+                       " added_at  INTEGER NOT NULL DEFAULT 0)"),
+        QStringLiteral("CREATE TABLE IF NOT EXISTS friend_tag ("
+                       " uid INTEGER NOT NULL REFERENCES friend(uid) ON DELETE CASCADE,"
+                       " tag TEXT    NOT NULL,"
+                       " PRIMARY KEY (uid, tag))"),
+        QStringLiteral("CREATE TABLE IF NOT EXISTS grp ("
+                       " thread_id    INTEGER PRIMARY KEY,"
+                       " name         TEXT    NOT NULL DEFAULT '',"
+                       " notice       TEXT    NOT NULL DEFAULT '',"
+                       " owner_id     INTEGER NOT NULL DEFAULT 0,"
+                       " my_role      INTEGER NOT NULL DEFAULT 0,"
+                       " my_nick      TEXT    NOT NULL DEFAULT '',"
+                       " muted        INTEGER NOT NULL DEFAULT 0,"
+                       " member_count INTEGER NOT NULL DEFAULT 0,"
+                       " created_at   INTEGER NOT NULL DEFAULT 0)"),
+        QStringLiteral("CREATE TABLE IF NOT EXISTS group_member ("
+                       " thread_id  INTEGER NOT NULL REFERENCES grp(thread_id) ON DELETE CASCADE,"
+                       " uid        INTEGER NOT NULL,"
+                       " role       INTEGER NOT NULL DEFAULT 0,"
+                       " group_nick TEXT    NOT NULL DEFAULT '',"
+                       " joined_at  INTEGER NOT NULL DEFAULT 0,"
+                       " name       TEXT    NOT NULL DEFAULT '',"
+                       " nick       TEXT    NOT NULL DEFAULT '',"
+                       " icon       TEXT    NOT NULL DEFAULT '',"
+                       " sex        INTEGER NOT NULL DEFAULT 0,"
+                       " PRIMARY KEY (thread_id, uid))")};
 
     for (const QString &sql : statements) {
         QSqlQuery query(_db);
@@ -325,12 +342,12 @@ bool LocalStore::createSchemaV1()
     return true;
 }
 
-//v2：撤回后的会话预览要能显示"撤回了一条消息"，只靠正文清空区分不出来
+//会话预览需要单独记录撤回状态，空正文也可能是有效消息。
 bool LocalStore::upgradeSchemaV2()
 {
     QSqlQuery query(_db);
-    const QString sql = QStringLiteral(
-        "ALTER TABLE thread ADD COLUMN last_recalled INTEGER NOT NULL DEFAULT 0");
+    const QString sql =
+        QStringLiteral("ALTER TABLE thread ADD COLUMN last_recalled INTEGER NOT NULL DEFAULT 0");
     if (!query.exec(sql)) {
         logError(sql);
         return false;
@@ -338,12 +355,12 @@ bool LocalStore::upgradeSchemaV2()
     return true;
 }
 
-//v3：群离开状态。被移出或解散后仍要能打开历史，只靠"群不存在"区分不出来
+//群的离开状态与消息历史分开保存，离群后仍可查看本机消息。
 bool LocalStore::upgradeSchemaV3()
 {
     QSqlQuery query(_db);
-    const QString sql = QStringLiteral(
-        "ALTER TABLE grp ADD COLUMN left_state INTEGER NOT NULL DEFAULT 0");
+    const QString sql =
+        QStringLiteral("ALTER TABLE grp ADD COLUMN left_state INTEGER NOT NULL DEFAULT 0");
     if (!query.exec(sql)) {
         logError(sql);
         return false;
@@ -351,15 +368,13 @@ bool LocalStore::upgradeSchemaV3()
     return true;
 }
 
-//v4：会话整理状态。置顶与隐藏属于本机整理，不参与服务端同步；
-//muted 只用于单聊，群免打扰仍以 grp.muted 为准
+//置顶和隐藏只在本机生效，群免打扰从群资料读取。
 bool LocalStore::upgradeSchemaV4()
 {
     const QStringList statements = {
         QStringLiteral("ALTER TABLE thread ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"),
         QStringLiteral("ALTER TABLE thread ADD COLUMN muted INTEGER NOT NULL DEFAULT 0"),
-        QStringLiteral("ALTER TABLE thread ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
-    };
+        QStringLiteral("ALTER TABLE thread ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")};
     for (const QString &sql : statements) {
         QSqlQuery query(_db);
         if (!query.exec(sql)) {
@@ -372,8 +387,7 @@ bool LocalStore::upgradeSchemaV4()
 
 void LocalStore::logError(const QString &sql) const
 {
-    qCWarning(lcStore) << "[store]" << (_db.isValid() ? _db.lastError().text() : QString())
-               << sql;
+    qCWarning(lcStore) << "[store]" << (_db.isValid() ? _db.lastError().text() : QString()) << sql;
 }
 
 void LocalStore::logError(const QSqlQuery &query) const

@@ -1,14 +1,15 @@
 #pragma once
-// 用户资料与资源访问（MySQL 经典协议，见 common/MysqlPool.h）
+//用户资料与资源访问（MySQL 经典协议，见 common/MysqlPool.h）
 //
 
 #include "database/MysqlPool.h"
+#include "protocol/ResourceData.h"
 #include "util/Singleton.h"
+
 #include <memory>
 #include <mutex>
-#include <thread>
 #include <string>
-#include "protocol/data.h"
+#include <thread>
 
 class MysqlSession;
 class MysqlPool;

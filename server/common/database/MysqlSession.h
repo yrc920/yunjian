@@ -1,18 +1,18 @@
 #pragma once
-// MySQL 会话层：Boost.MySQL（经典协议 3306）之上的同步门面
+//MySQL 会话层：Boost.MySQL（经典协议 3306）之上的同步门面
 //
-// 每次查询都带 deadline：到点用 Asio 的操作级取消中断当前操作，而不是判死连接。
-// 被取消的连接协议状态未知，标记为污染，归还时由池丢弃并补建新的；其余连接不受影响，
-// 因此数据库卡住时最多损失一个 deadline 的等待。
+//每次查询都带 deadline：到点用 Asio 的操作级取消中断当前操作，而不是判死连接。
+//被取消的连接协议状态未知，标记为污染，归还时由池丢弃并补建新的；其余连接不受影响，
+//因此数据库卡住时最多损失一个 deadline 的等待。
 //
-// 接口形状：sql / bind / execute / fetchOne / get<T> / isNull /
-// startTransaction / commit / rollback。
+//接口形状：sql / bind / execute / fetchOne / get<T> / isNull /
+//startTransaction / commit / rollback。
 
 #include <boost/asio/cancellation_signal.hpp>
 #include <boost/asio/steady_timer.hpp>
 #include <boost/mysql.hpp>
-
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -20,26 +20,32 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 //所有数据库错误统一抛这个，DAO 只需捕获这一种
-class MysqlError : public std::runtime_error {
+class MysqlError : public std::runtime_error
+{
 public:
 	explicit MysqlError(const std::string& message) : std::runtime_error(message) {}
 };
 
 //绑定参数：现有 SQL 只用到整型与字符串
-class MysqlParam {
+class MysqlParam
+{
 public:
 	//非 explicit：bind() 直接收 std::string / int 等，DAO 里不用写 MysqlParam{}
 	template <typename T, std::enable_if_t<std::is_integral_v<std::decay_t<T>>, int> = 0>
-	MysqlParam(T value) : _int(static_cast<std::int64_t>(value)) {}
+	MysqlParam(T value) : _int(static_cast<std::int64_t>(value))
+	{
+	}
 	MysqlParam(const std::string& value) : _text(value) {}
 	MysqlParam(std::string_view value) : _text(std::string(value)) {}
 	MysqlParam(const char* value) : _text(value ? value : "") {}
 
 	//field 里的字符串是视图，指向 _text；调用方保证在执行期间持有本对象
-	boost::mysql::field ToField() const {
+	boost::mysql::field ToField() const
+	{
 		if (_text)
 			return boost::mysql::field(std::string_view(*_text));
 		return boost::mysql::field(_int);
@@ -51,15 +57,15 @@ private:
 };
 
 //单元格：isNull 判断空值，get<T> 按类型取值
-class MysqlValue {
+class MysqlValue
+{
 public:
 	MysqlValue() = default;
 	explicit MysqlValue(boost::mysql::field_view value) : _value(value) {}
 
 	bool isNull() const { return _value.is_null(); }
 
-	template <typename T>
-	T get() const;
+	template <typename T> T get() const;
 
 private:
 	boost::mysql::field_view _value{};
@@ -69,7 +75,8 @@ private:
 //刻意持有 boost::mysql::row 而不是 row_view：DAO 里常见
 //auto row = session.sql(...).execute().fetchOne(); 这种写法，
 //结果是临时对象，视图会在表达式结束时悬空
-class MysqlRow {
+class MysqlRow
+{
 public:
 	MysqlRow() = default;
 	explicit MysqlRow(boost::mysql::row_view row) : _row(row), _null(false) {}
@@ -83,7 +90,8 @@ private:
 };
 
 //结果集：fetchOne 逐行读取，另带影响行数
-class MysqlResult {
+class MysqlResult
+{
 public:
 	explicit MysqlResult(boost::mysql::results results) : _results(std::move(results)) {}
 
@@ -98,12 +106,16 @@ private:
 class MysqlSession;
 
 //一条待执行语句：sql(...).bind(a).bind(b).execute()
-class MysqlStatement {
+class MysqlStatement
+{
 public:
 	MysqlStatement(MysqlSession& session, std::string text)
-		: _session(session), _text(std::move(text)) {}
+	    : _session(session), _text(std::move(text))
+	{
+	}
 
-	MysqlStatement& bind(MysqlParam value) {
+	MysqlStatement& bind(MysqlParam value)
+	{
 		_params.push_back(std::move(value));
 		return *this;
 	}
@@ -123,11 +135,12 @@ struct MysqlConnectOptions {
 	std::string user = "root";
 	std::string password;
 	std::string schema;
-	std::chrono::milliseconds query_timeout{ 5000 };
+	std::chrono::milliseconds query_timeout{5000};
 };
 
 //一条到 MySQL 的会话：持有自己的 io_context，deadline 用操作级取消实现
-class MysqlSession {
+class MysqlSession
+{
 public:
 	explicit MysqlSession(MysqlConnectOptions options);
 	~MysqlSession();
@@ -162,9 +175,15 @@ private:
 std::int64_t MysqlFieldToInt64(const boost::mysql::field_view& value);
 std::string MysqlFieldToString(const boost::mysql::field_view& value);
 
-template <>
-inline int MysqlValue::get<int>() const { return static_cast<int>(MysqlFieldToInt64(_value)); }
-template <>
-inline std::int64_t MysqlValue::get<std::int64_t>() const { return MysqlFieldToInt64(_value); }
-template <>
-inline std::string MysqlValue::get<std::string>() const { return MysqlFieldToString(_value); }
+template <> inline int MysqlValue::get<int>() const
+{
+	return static_cast<int>(MysqlFieldToInt64(_value));
+}
+template <> inline std::int64_t MysqlValue::get<std::int64_t>() const
+{
+	return MysqlFieldToInt64(_value);
+}
+template <> inline std::string MysqlValue::get<std::string>() const
+{
+	return MysqlFieldToString(_value);
+}

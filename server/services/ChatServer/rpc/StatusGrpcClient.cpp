@@ -1,14 +1,23 @@
 #include "rpc/StatusGrpcClient.h"
+
 #include "config/ConfigMgr.h"
-#include <chrono>
-#include <iostream>
 #include "logging/Log.h"
+#include "protocol/Protocol.h"
+
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace {
 
 void SetDeadline(grpc::ClientContext& context, int milliseconds)
 {
-	context.set_deadline(std::chrono::system_clock::now() + std::chrono::milliseconds(milliseconds));
+	context.set_deadline(
+	    std::chrono::system_clock::now() + std::chrono::milliseconds(milliseconds));
 }
 
 } // namespace
@@ -41,7 +50,7 @@ void StatusGrpcClient::ReleaseAsync(int uid, const std::string& session_id, long
 		return;
 	{
 		std::lock_guard<std::mutex> guard(_queue_mutex);
-		_release_tasks.push_back(ReleaseTask{ uid, session_id, epoch });
+		_release_tasks.push_back(ReleaseTask{uid, session_id, epoch});
 	}
 	_queue_cv.notify_one();
 }
@@ -78,8 +87,8 @@ void StatusGrpcClient::ReleaseLoop()
 	}
 }
 
-message::AllocateSessionRsp StatusGrpcClient::AllocateSession(int uid, const std::string& token,
-	const std::string& session_id, const std::string& instance)
+message::AllocateSessionRsp StatusGrpcClient::AllocateSession(
+    int uid, const std::string& token, const std::string& session_id, const std::string& instance)
 {
 	message::AllocateSessionRsp reply;
 	reply.set_error(ErrorCodes::ServiceUnavailable);
@@ -102,14 +111,14 @@ message::AllocateSessionRsp StatusGrpcClient::AllocateSession(int uid, const std
 
 	if (!status.ok()) {
 		reply.set_error(ErrorCodes::ServiceUnavailable);
-		LOG_ERROR << "[login] allocate rpc failed uid=" << uid
-			<< " err=" << status.error_message();
+		Log::Error() << "[login] allocate rpc failed uid=" << uid
+		             << " err=" << status.error_message();
 	}
 	return reply;
 }
 
 message::RenewSessionsRsp StatusGrpcClient::RenewSessions(const std::string& instance,
-	const std::vector<message::SessionLeaseRef>& leases, int conn_count, int session_count)
+    const std::vector<message::SessionLeaseRef>& leases, int conn_count, int session_count)
 {
 	message::RenewSessionsRsp reply;
 	reply.set_error(ErrorCodes::ServiceUnavailable);
@@ -132,14 +141,14 @@ message::RenewSessionsRsp StatusGrpcClient::RenewSessions(const std::string& ins
 
 	if (!status.ok()) {
 		reply.set_error(ErrorCodes::ServiceUnavailable);
-		LOG_WARN << "[lease] renew rpc failed inst=" << instance
-			<< " err=" << status.error_message();
+		Log::Warn() << "[lease] renew rpc failed inst=" << instance
+		            << " err=" << status.error_message();
 	}
 	return reply;
 }
 
-message::ReleaseSessionRsp StatusGrpcClient::ReleaseSession(int uid,
-	const std::string& session_id, long long epoch)
+message::ReleaseSessionRsp StatusGrpcClient::ReleaseSession(
+    int uid, const std::string& session_id, long long epoch)
 {
 	message::ReleaseSessionRsp reply;
 	reply.set_error(ErrorCodes::ServiceUnavailable);
@@ -164,13 +173,13 @@ message::ReleaseSessionRsp StatusGrpcClient::ReleaseSession(int uid,
 	}
 	//被顶替或已经过期都不算错误，日志里保留区分便于排查"为什么没下线"
 	if (!reply.released()) {
-		LOG_DEBUG << "[lease] release ignored uid=" << uid << " epoch=" << epoch;
+		Log::Debug() << "[lease] release ignored uid=" << uid << " epoch=" << epoch;
 	}
 	return reply;
 }
 
-message::LogoutSessionRsp StatusGrpcClient::LogoutSession(int uid,
-	const std::string& session_id, long long epoch)
+message::LogoutSessionRsp StatusGrpcClient::LogoutSession(
+    int uid, const std::string& session_id, long long epoch)
 {
 	message::LogoutSessionRsp reply;
 	reply.set_error(ErrorCodes::ServiceUnavailable);
@@ -248,7 +257,8 @@ message::BatchLookupRouteRsp StatusGrpcClient::BatchLookupRoute(const std::vecto
 }
 
 message::RegisterInstanceRsp StatusGrpcClient::RegisterInstance(const std::string& name,
-	const std::string& host, const std::string& rpc_host, int client_port, int rpc_port, int capacity)
+    const std::string& host, const std::string& rpc_host, int client_port, int rpc_port,
+    int capacity)
 {
 	message::RegisterInstanceRsp reply;
 	reply.set_error(ErrorCodes::ServiceUnavailable);
@@ -300,7 +310,7 @@ message::UnregisterInstanceRsp StatusGrpcClient::UnregisterInstance(const std::s
 }
 
 StatusConPool::StatusConPool(size_t poolSize, const std::string& host, const std::string& port)
-	: poolSize_(poolSize), host_(host), port_(port), b_stop_(false)
+    : poolSize_(poolSize), host_(host), port_(port), b_stop_(false)
 {
 	for (size_t i = 0; i < poolSize_; ++i) {
 		auto channel = grpc::CreateChannel(host + ":" + port, grpc::InsecureChannelCredentials());
@@ -312,9 +322,8 @@ std::unique_ptr<message::StatusService::Stub> StatusConPool::getConnection(int t
 {
 	std::unique_lock<std::mutex> lock(mutex_);
 	//有界等待：状态服务变慢时不能把调用线程永久挂住
-	const bool ready = cond_.wait_for(lock, std::chrono::milliseconds(timeout_ms), [this] {
-		return b_stop_.load() || !connections_.empty();
-	});
+	const bool ready = cond_.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+	    [this] { return b_stop_.load() || !connections_.empty(); });
 	if (b_stop_ || !ready)
 		return nullptr;
 

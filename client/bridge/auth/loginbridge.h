@@ -1,20 +1,16 @@
 #ifndef LOGINBRIDGE_H
 #define LOGINBRIDGE_H
 
+#include "bridge/app/pagebridge.h"
+#include "network/types.h"
+
 #include <QObject>
 #include <QString>
 #include <QtQml/qqmlregistration.h>
 
-#include "pagebridge.h"
-#include "global.h"
-
-/******************************************************************************
- * @file       loginbridge.h
- * @brief      登录页与 C++ 之间的唯一边界
- *
- * QML 只声明结构：绑定 email / password 属性，点按钮调 login()。
- * 校验、请求、错误文案全部在这里，界面不出现任何协议字段。
- *****************************************************************************/
+//登录页与 C++ 之间的唯一边界
+//QML 只声明结构：绑定 email / password 属性，点按钮调 login()。
+//校验、请求、错误文案全部在这里，界面不出现任何协议字段。
 
 class LoginBridge : public PageBridge
 {
@@ -44,11 +40,11 @@ public:
     bool remember() const { return _remember; }
     void setRemember(bool value);
 
-    // 提交登录：先做本地校验，再走 HTTP 登录 + 长连接登录
+    //提交登录：先做本地校验，再走 HTTP 登录 + 长连接登录
     Q_INVOKABLE void login();
     Q_INVOKABLE void togglePasswordVisible();
     Q_INVOKABLE void clearError();
-    // 有可用凭据时直接用令牌恢复会话；返回 false 表示需要手工登录
+    //有可用凭据时直接用令牌恢复会话；返回 false 表示需要手工登录
     Q_INVOKABLE bool tryAutoLogin();
 
 signals:
@@ -59,7 +55,7 @@ signals:
     void busyTextChanged();
     void errorTextChanged();
     void rememberChanged();
-    // 自动登录失败：凭据已清除，界面应把焦点交给密码框
+    //自动登录失败：凭据已清除，界面应把焦点交给密码框
     void autoLoginExpired();
 
 private:
@@ -77,10 +73,10 @@ private:
     QString _errorText;
     bool _passwordVisible = false;
     bool _busy = false;
-    bool _remember = true;   // 默认记住，用户可在登录页取消
-    bool _autoLogin = false; // 当前这次忙状态是否由自动登录触发
+    bool _remember = true; //默认记住，用户可在登录页取消
+    bool _autoLogin = false; //当前这次忙状态是否由自动登录触发
     bool _waitingAutoRoute = false;
-    ServerInfo _session;     // 登录成功后待落盘的会话信息
+    ServerInfo _session; //登录成功后待落盘的会话信息
     QString _sessionEmail;
 };
 

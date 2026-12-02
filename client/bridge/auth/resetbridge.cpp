@@ -1,16 +1,19 @@
 #include "resetbridge.h"
 
-#include <QRegularExpression>
+#include "core/service/authservice.h"
+#include "network/types.h"
 
-#include "authservice.h"
+#include <QObject>
+#include <QRegularExpression>
+#include <QString>
+#include <QTimer>
 
 namespace {
 constexpr int kResendSeconds = 60;
 
 bool validEmail(const QString &email)
 {
-    static const QRegularExpression regex(
-        QStringLiteral(R"((\w+)(\.|_)?(\w*)@(\w+)(\.(\w+))+)"));
+    static const QRegularExpression regex(QStringLiteral(R"((\w+)(\.|_)?(\w*)@(\w+)(\.(\w+))+)"));
     return regex.match(email).hasMatch();
 }
 
@@ -37,25 +40,24 @@ ResetBridge::ResetBridge(QObject *parent) : PageBridge(parent)
     });
 
     auto *auth = AuthService::GetInstance().get();
-    connect(auth, &AuthService::verifyCodeSent, this,
-            [this](const QString &, Modules module) {
-                if (module != Modules::RESETMOD || !_codeBusy)
-                    return;
-                _codeBusy = false;
-                emit codeBusyChanged();
-                setTip(QStringLiteral("验证码已发送到邮箱，注意查收"), true);
-                _countdown = kResendSeconds;
-                _countdownTimer.start();
-                emit countdownChanged();
-            });
-    connect(auth, &AuthService::verifyCodeFailed, this,
-            [this](const QString &message, Modules module) {
-                if (module != Modules::RESETMOD || !_codeBusy)
-                    return;
-                _codeBusy = false;
-                emit codeBusyChanged();
-                setTip(message, false);
-            });
+    connect(auth, &AuthService::verifyCodeSent, this, [this](const QString &, Modules module) {
+        if (module != Modules::RESETMOD || !_codeBusy)
+            return;
+        _codeBusy = false;
+        emit codeBusyChanged();
+        setTip(QStringLiteral("验证码已发送到邮箱，注意查收"), true);
+        _countdown = kResendSeconds;
+        _countdownTimer.start();
+        emit countdownChanged();
+    });
+    connect(
+        auth, &AuthService::verifyCodeFailed, this, [this](const QString &message, Modules module) {
+            if (module != Modules::RESETMOD || !_codeBusy)
+                return;
+            _codeBusy = false;
+            emit codeBusyChanged();
+            setTip(message, false);
+        });
     connect(auth, &AuthService::passwordReset, this, [this](const QString &) {
         setBusy(false);
         setTip(QStringLiteral("密码已重置，请用新密码登录"), true);
@@ -69,39 +71,43 @@ ResetBridge::ResetBridge(QObject *parent) : PageBridge(parent)
     });
 }
 
-// 写入 User，值有变化才发信号，避免 QML 绑定重复求值
+//写入 User，值有变化才发信号，避免 QML 绑定重复求值
 void ResetBridge::setUser(const QString &value)
 {
-    if (_user == value) return;
+    if (_user == value)
+        return;
     _user = value;
     emit userChanged();
 }
 
-// 写入 Email，值有变化才发信号，避免 QML 绑定重复求值
+//写入 Email，值有变化才发信号，避免 QML 绑定重复求值
 void ResetBridge::setEmail(const QString &value)
 {
-    if (_email == value) return;
+    if (_email == value)
+        return;
     _email = value;
     emit emailChanged();
 }
 
-// 写入 Code，值有变化才发信号，避免 QML 绑定重复求值
+//写入 Code，值有变化才发信号，避免 QML 绑定重复求值
 void ResetBridge::setCode(const QString &value)
 {
-    if (_code == value) return;
+    if (_code == value)
+        return;
     _code = value;
     emit codeChanged();
 }
 
-// 写入 Password，值有变化才发信号，避免 QML 绑定重复求值
+//写入 Password，值有变化才发信号，避免 QML 绑定重复求值
 void ResetBridge::setPassword(const QString &value)
 {
-    if (_password == value) return;
+    if (_password == value)
+        return;
     _password = value;
     emit passwordChanged();
 }
 
-// 请求邮箱验证码，成功后开始 60 秒倒计时
+//请求邮箱验证码，成功后开始 60 秒倒计时
 void ResetBridge::sendCode()
 {
     if (_countdown > 0 || _codeBusy || _busy || _done)
@@ -115,7 +121,7 @@ void ResetBridge::sendCode()
     AuthService::GetInstance()->sendVerifyCode(_email, Modules::RESETMOD);
 }
 
-// 逐项校验后提交改密；任一校验失败就地给提示，不发请求
+//逐项校验后提交改密；任一校验失败就地给提示，不发请求
 void ResetBridge::submit()
 {
     if (_busy || _done || _codeBusy)
@@ -141,7 +147,7 @@ void ResetBridge::submit()
     AuthService::GetInstance()->resetPassword(_user, _email, _password, _code);
 }
 
-// 邮箱格式校验
+//邮箱格式校验
 bool ResetBridge::checkEmail()
 {
     if (!validEmail(_email)) {
@@ -151,7 +157,7 @@ bool ResetBridge::checkEmail()
     return true;
 }
 
-// 写入 Tip，值有变化才发信号，避免 QML 绑定重复求值
+//写入 Tip，值有变化才发信号，避免 QML 绑定重复求值
 void ResetBridge::setTip(const QString &text, bool ok)
 {
     _tipText = text;
@@ -160,10 +166,11 @@ void ResetBridge::setTip(const QString &text, bool ok)
     emit tipOkChanged();
 }
 
-// 写入 Busy，值有变化才发信号，避免 QML 绑定重复求值
+//写入 Busy，值有变化才发信号，避免 QML 绑定重复求值
 void ResetBridge::setBusy(bool busy)
 {
-    if (_busy == busy) return;
+    if (_busy == busy)
+        return;
     _busy = busy;
     emit busyChanged();
 }

@@ -4,6 +4,8 @@
 #include <QApplication>
 #include <QIcon>
 #include <QMenu>
+#include <QObject>
+#include <QString>
 #include <QSystemTrayIcon>
 
 TrayController::TrayController(QObject *parent) : QObject(parent)
@@ -27,15 +29,13 @@ TrayController::TrayController(QObject *parent) : QObject(parent)
     connect(quit, &QAction::triggered, this, &TrayController::quitRequested);
     _tray->setContextMenu(_menu);
 
-    connect(_tray, &QSystemTrayIcon::activated, this,
-            [this](QSystemTrayIcon::ActivationReason reason) {
-                //右键只弹菜单；左键/双击回窗口
-                if (reason == QSystemTrayIcon::Trigger
-                    || reason == QSystemTrayIcon::DoubleClick)
-                    emit openRequested();
-            });
-    connect(_tray, &QSystemTrayIcon::messageClicked,
-            this, &TrayController::messageClicked);
+    connect(
+        _tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+            //右键只弹菜单；左键/双击回窗口
+            if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+                emit openRequested();
+        });
+    connect(_tray, &QSystemTrayIcon::messageClicked, this, &TrayController::messageClicked);
     _tray->show();
 }
 

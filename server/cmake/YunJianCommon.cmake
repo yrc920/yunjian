@@ -1,4 +1,3 @@
-# ============================================================
 #  YunJianCommon.cmake — 后端公共部署规则
 #
 #  yunjian_deploy(<target>) 在目标构建完成后执行：
@@ -15,10 +14,9 @@
 #  收集 CMake 目标依赖关系中可识别的 DLL，自动适配 Debug/Release；
 #  vcpkg 的 applocal 还会在链接后解析并拷贝可执行文件的 DLL 依赖。
 #  这些规则用于本机构建部署，不会生成独立的跨机器安装包。
-# ============================================================
 
 function(yunjian_deploy TARGET)
-    # ---- 1. config.ini（三平台都需要：服务按当前工作目录读取配置） ----
+    # 1. config.ini（三平台都需要：服务按当前工作目录读取配置）
     # config.ini 含本机地址与密钥，仓库只有 config.ini.example；
     # 缺失时用示例生成一份以完成构建，运行前仍需按实际环境填写服务地址与密钥
     if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/config.ini"
@@ -37,7 +35,7 @@ function(yunjian_deploy TARGET)
             COMMENT "Copy config.ini -> $<TARGET_FILE_DIR:${TARGET}>")
     endif()
 
-    # ---- 2. 运行时 DLL（仅 Windows；macOS/Linux 的静态与动态依赖处理见文件头） ----
+    # 2. 运行时 DLL（仅 Windows；macOS/Linux 的静态与动态依赖处理见文件头）
     if(WIN32)
         add_custom_command(TARGET ${TARGET} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different

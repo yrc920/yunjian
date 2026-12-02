@@ -1,11 +1,19 @@
 #include "storage/MysqlDao.h"
+
+#include "logging/Log.h"
+#include "logic/ChatLimits.h"
+#include "protocol/Protocol.h"
+
 #include <algorithm>
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
-#include "util/Defer.h"
+#include <cstddef>
+#include <ctime>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
-#include "logging/Log.h"
+#include <utility>
+#include <vector>
 
 namespace {
 std::string NextSystemMsgId()
@@ -15,7 +23,8 @@ std::string NextSystemMsgId()
 }
 
 //群成员写操作以会话行为串行化边界。
-class GroupTransaction {
+class GroupTransaction
+{
 public:
 	explicit GroupTransaction(MysqlSession& session) : session_(session)
 	{
@@ -24,8 +33,10 @@ public:
 	~GroupTransaction()
 	{
 		if (!committed_) {
-			try { session_.rollback(); }
-			catch (...) {}
+			try {
+				session_.rollback();
+			} catch (...) {
+			}
 		}
 	}
 	void Commit()
@@ -33,6 +44,7 @@ public:
 		session_.commit();
 		committed_ = true;
 	}
+
 private:
 	MysqlSession& session_;
 	bool committed_ = false;
@@ -40,22 +52,28 @@ private:
 
 bool LockActiveGroup(MysqlSession& session, long long thread_id)
 {
-	return !session.sql("SELECT thread_id FROM conversation "
-		"WHERE thread_id = ? AND thread_type = 2 AND state = 0 FOR UPDATE")
-		.bind(thread_id).execute().fetchOne().isNull();
+	return !session
+	            .sql("SELECT thread_id FROM conversation "
+	                 "WHERE thread_id = ? AND thread_type = 2 AND state = 0 FOR UPDATE")
+	            .bind(thread_id)
+	            .execute()
+	            .fetchOne()
+	            .isNull();
 }
 
 //群成员资料统一按"角色高的在前、先加入的在前"排列，资料页与消息里的名字都用这一份
-bool LoadGroupMembers(MysqlSession& session, long long thread_id,
-	std::vector<GroupMemberInfo>& members)
+bool LoadGroupMembers(
+    MysqlSession& session, long long thread_id, std::vector<GroupMemberInfo>& members)
 {
 	members.clear();
-	auto res = session.sql(
-		"SELECT cm.uid, u.name, u.nick, u.icon, u.sex, cm.role, cm.nickname, "
-		"UNIX_TIMESTAMP(cm.joined_at) "
-		"FROM conversation_member cm JOIN user u ON u.uid = cm.uid "
-		"WHERE cm.thread_id = ? ORDER BY cm.role DESC, cm.joined_at ASC, cm.uid ASC")
-		.bind(thread_id).execute();
+	auto res =
+	    session
+	        .sql("SELECT cm.uid, u.name, u.nick, u.icon, u.sex, cm.role, cm.nickname, "
+	             "UNIX_TIMESTAMP(cm.joined_at) "
+	             "FROM conversation_member cm JOIN user u ON u.uid = cm.uid "
+	             "WHERE cm.thread_id = ? ORDER BY cm.role DESC, cm.joined_at ASC, cm.uid ASC")
+	        .bind(thread_id)
+	        .execute();
 	auto row = res.fetchOne();
 	while (!row.isNull()) {
 		GroupMemberInfo member;
@@ -75,8 +93,8 @@ bool LoadGroupMembers(MysqlSession& session, long long thread_id,
 }
 
 long long MysqlDao::CreateGroup(int owner_id, const std::string& group_name,
-	const std::vector<int>& members, GroupInfo& info,
-	std::vector<GroupMemberInfo>& member_list, int& error)
+    const std::vector<int>& members, GroupInfo& info, std::vector<GroupMemberInfo>& member_list,
+    int& error)
 {
 	error = ErrorCodes::Success;
 	member_list.clear();
@@ -93,7 +111,7 @@ long long MysqlDao::CreateGroup(int owner_id, const std::string& group_name,
 		if (std::find(invite.begin(), invite.end(), uid) == invite.end())
 			invite.push_back(uid);
 	}
-	if (static_cast<int>(invite.size()) + 1 > MAX_GROUP_MEMBER) {
+	if (static_cast<int>(invite.size()) + 1 > kMaxGroupMember) {
 		error = ErrorCodes::GroupFull;
 		return 0;
 	}
@@ -104,7 +122,7 @@ long long MysqlDao::CreateGroup(int owner_id, const std::string& group_name,
 		return 0;
 	}
 	try {
-		//一次查完所有被邀请人的双向关系：50 人建群原先要 50 次往返。
+		//一次查询校验所有被邀请人的双向好友关系。
 		//双向好友在 friend 表里是两行，行数必须正好是邀请人数的两倍；
 		//只拉自己一个人的群没有这条校验，空 IN 列表会变成语法错误
 		if (!invite.empty()) {
@@ -114,33 +132,36 @@ long long MysqlDao::CreateGroup(int owner_id, const std::string& group_name,
 					placeholders += ',';
 				placeholders += '?';
 			}
-			auto friend_row = con->sql(
-				"SELECT COUNT(*) FROM friend WHERE (self_id = ? AND friend_id IN ("
-				+ placeholders + ")) OR (self_id IN (" + placeholders
-				+ ") AND friend_id = ?)")
-				.bind(owner_id);
+			auto friend_row =
+			    con->sql("SELECT COUNT(*) FROM friend WHERE (self_id = ? AND friend_id IN (" +
+			             placeholders + ")) OR (self_id IN (" + placeholders +
+			             ") AND friend_id = ?)")
+			        .bind(owner_id);
 			for (int uid : invite)
 				friend_row.bind(uid);
 			for (int uid : invite)
 				friend_row.bind(uid);
 			auto checked = friend_row.bind(owner_id).execute().fetchOne();
-			if (checked.isNull()
-				|| checked[0].get<int>() != static_cast<int>(invite.size()) * 2) {
+			if (checked.isNull() || checked[0].get<int>() != static_cast<int>(invite.size()) * 2) {
 				error = ErrorCodes::NotFriend;
 				return 0;
 			}
 		}
 
 		GroupTransaction transaction(*con);
-		auto owner = con->sql("SELECT uid FROM user WHERE uid = ? AND deleted_at IS NULL FOR UPDATE")
-			.bind(owner_id).execute().fetchOne();
+		auto owner =
+		    con->sql("SELECT uid FROM user WHERE uid = ? AND deleted_at IS NULL FOR UPDATE")
+		        .bind(owner_id)
+		        .execute()
+		        .fetchOne();
 		if (owner.isNull()) {
 			error = ErrorCodes::UidInvalid;
 			return 0;
 		}
-		con->sql(
-			"INSERT INTO conversation (thread_type, name, owner_id) VALUES (2, ?, ?)")
-			.bind(group_name).bind(owner_id).execute();
+		con->sql("INSERT INTO conversation (thread_type, name, owner_id) VALUES (2, ?, ?)")
+		    .bind(group_name)
+		    .bind(owner_id)
+		    .execute();
 		auto id_row = con->sql("SELECT LAST_INSERT_ID()").execute().fetchOne();
 		if (id_row.isNull()) {
 			error = ErrorCodes::RPCFailed;
@@ -148,13 +169,14 @@ long long MysqlDao::CreateGroup(int owner_id, const std::string& group_name,
 		}
 		const long long thread_id = id_row[0].get<int64_t>();
 		//群主与成员都写在成员表里，角色 2 表示群主
-		con->sql(
-			"INSERT INTO conversation_member (thread_id, uid, role) VALUES (?, ?, 2)")
-			.bind(thread_id).bind(owner_id).execute();
+		con->sql("INSERT INTO conversation_member (thread_id, uid, role) VALUES (?, ?, 2)")
+		    .bind(thread_id)
+		    .bind(owner_id)
+		    .execute();
 		//成员一次性写入：条数在 50 以内，一条 INSERT 比逐条往返快一个量级
 		if (!invite.empty()) {
 			std::string member_sql =
-				"INSERT INTO conversation_member (thread_id, uid, role) VALUES ";
+			    "INSERT INTO conversation_member (thread_id, uid, role) VALUES ";
 			for (std::size_t i = 0; i < invite.size(); ++i) {
 				if (i > 0)
 					member_sql += ',';
@@ -175,16 +197,15 @@ long long MysqlDao::CreateGroup(int owner_id, const std::string& group_name,
 		info.created_at = std::time(nullptr);
 		LoadGroupMembers(*con, thread_id, member_list);
 		return thread_id;
-	}
-	catch (MysqlError& e) {
-		LOG_ERROR << "mysql error creating group: " << e.what();
+	} catch (MysqlError& e) {
+		Log::Error() << "mysql error creating group: " << e.what();
 		error = ErrorCodes::RPCFailed;
 		return 0;
 	}
 }
 
-bool MysqlDao::GetGroupInfo(int uid, long long thread_id, GroupInfo& info,
-	std::vector<GroupMemberInfo>& members)
+bool MysqlDao::GetGroupInfo(
+    int uid, long long thread_id, GroupInfo& info, std::vector<GroupMemberInfo>& members)
 {
 	members.clear();
 	auto con = pool_->Acquire();
@@ -192,13 +213,16 @@ bool MysqlDao::GetGroupInfo(int uid, long long thread_id, GroupInfo& info,
 		return false;
 	try {
 		//JOIN 成员行同时完成"是不是群成员"的校验，非成员查不到任何行
-		auto row = con->sql(
-			"SELECT c.name, c.notice, c.owner_id, UNIX_TIMESTAMP(c.created_at), c.icon, "
-			"cm.role, cm.muted, cm.nickname, c.icon_owner "
-			"FROM conversation c JOIN conversation_member cm "
-			"ON cm.thread_id = c.thread_id AND cm.uid = ? "
-			"WHERE c.thread_id = ? AND c.thread_type = 2 AND c.state = 0")
-			.bind(uid).bind(thread_id).execute().fetchOne();
+		auto row =
+		    con->sql("SELECT c.name, c.notice, c.owner_id, UNIX_TIMESTAMP(c.created_at), c.icon, "
+		             "cm.role, cm.muted, cm.nickname, c.icon_owner "
+		             "FROM conversation c JOIN conversation_member cm "
+		             "ON cm.thread_id = c.thread_id AND cm.uid = ? "
+		             "WHERE c.thread_id = ? AND c.thread_type = 2 AND c.state = 0")
+		        .bind(uid)
+		        .bind(thread_id)
+		        .execute()
+		        .fetchOne();
 		if (row.isNull())
 			return false;
 
@@ -215,17 +239,16 @@ bool MysqlDao::GetGroupInfo(int uid, long long thread_id, GroupInfo& info,
 		LoadGroupMembers(*con, thread_id, members);
 		info.member_count = static_cast<int>(members.size());
 		return true;
-	}
-	catch (MysqlError& e) {
-		LOG_ERROR << "mysql error loading group info: " << e.what();
+	} catch (MysqlError& e) {
+		Log::Error() << "mysql error loading group info: " << e.what();
 		return false;
 	}
 }
 
 //群设置更新：群名与公告需要管理员及以上；群昵称与免打扰只改自己那一行。
 //群昵称走成员表，不碰 user 表，避免"改个群备注把账号昵称也改了"
-int MysqlDao::UpdateGroupField(long long thread_id, int uid, GroupField field,
-	const std::string& value, std::string& applied)
+int MysqlDao::UpdateGroupField(
+    long long thread_id, int uid, GroupField field, const std::string& value, std::string& applied)
 {
 	applied = value;
 	auto con = pool_->Acquire();
@@ -239,45 +262,53 @@ int MysqlDao::UpdateGroupField(long long thread_id, int uid, GroupField field,
 		if (role < 0)
 			return ErrorCodes::GroupNotFound;
 
-		if (field == GroupField::Name || field == GroupField::Notice
-			|| field == GroupField::Icon) {
+		if (field == GroupField::Name || field == GroupField::Notice || field == GroupField::Icon) {
 			if (role < static_cast<int>(GroupRole::Admin))
 				return ErrorCodes::GroupDenied;
 			if (field == GroupField::Icon) {
 				//头像与上传者一起写：下载时需要按上传者定位存储目录
 				con->sql("UPDATE conversation SET icon = ?, icon_owner = ? "
-					"WHERE thread_id = ? AND thread_type = 2")
-					.bind(value).bind(uid).bind(thread_id).execute();
+				         "WHERE thread_id = ? AND thread_type = 2")
+				    .bind(value)
+				    .bind(uid)
+				    .bind(thread_id)
+				    .execute();
 				transaction.Commit();
 				return ErrorCodes::Success;
 			}
 			//列名来自固定分支，不接受外部拼串
 			const char* column = field == GroupField::Name ? "name" : "notice";
-			con->sql(std::string("UPDATE conversation SET ") + column + " = ? "
-				"WHERE thread_id = ? AND thread_type = 2")
-				.bind(value).bind(thread_id).execute();
+			con->sql(std::string("UPDATE conversation SET ") + column +
+			         " = ? "
+			         "WHERE thread_id = ? AND thread_type = 2")
+			    .bind(value)
+			    .bind(thread_id)
+			    .execute();
 			transaction.Commit();
 			return ErrorCodes::Success;
 		}
 
 		if (field == GroupField::MyNickname) {
-			con->sql(
-				"UPDATE conversation_member SET nickname = ? WHERE thread_id = ? AND uid = ?")
-				.bind(value).bind(thread_id).bind(uid).execute();
+			con->sql("UPDATE conversation_member SET nickname = ? WHERE thread_id = ? AND uid = ?")
+			    .bind(value)
+			    .bind(thread_id)
+			    .bind(uid)
+			    .execute();
 			transaction.Commit();
 			return ErrorCodes::Success;
 		}
 
 		const bool target = value == "1";
-		con->sql(
-			"UPDATE conversation_member SET muted = ? WHERE thread_id = ? AND uid = ?")
-			.bind(target ? 1 : 0).bind(thread_id).bind(uid).execute();
+		con->sql("UPDATE conversation_member SET muted = ? WHERE thread_id = ? AND uid = ?")
+		    .bind(target ? 1 : 0)
+		    .bind(thread_id)
+		    .bind(uid)
+		    .execute();
 		applied = target ? "1" : "0";
 		transaction.Commit();
 		return ErrorCodes::Success;
-	}
-	catch (MysqlError& e) {
-		LOG_ERROR << "mysql error updating group field: " << e.what();
+	} catch (MysqlError& e) {
+		Log::Error() << "mysql error updating group field: " << e.what();
 		return ErrorCodes::RPCFailed;
 	}
 }
@@ -285,7 +316,7 @@ int MysqlDao::UpdateGroupField(long long thread_id, int uid, GroupField field,
 //邀请成员：操作者必须是群成员，被邀请人必须是操作者的好友；
 //已满 200 人直接拒绝，已在群里的跳过（重复邀请不报错，返回真正加入的人）
 int MysqlDao::InviteGroupMembers(long long thread_id, int operator_uid,
-	const std::vector<int>& members, std::vector<int>& added, int& member_count)
+    const std::vector<int>& members, std::vector<int>& added, int& member_count)
 {
 	added.clear();
 	member_count = 0;
@@ -299,18 +330,20 @@ int MysqlDao::InviteGroupMembers(long long thread_id, int operator_uid,
 		if (GetGroupRoleOn(con.Get(), thread_id, operator_uid) < 0)
 			return ErrorCodes::GroupNotFound;
 
-		auto count_row = con->sql(
-			"SELECT COUNT(*) FROM conversation_member WHERE thread_id = ?")
-			.bind(thread_id).execute().fetchOne();
+		auto count_row = con->sql("SELECT COUNT(*) FROM conversation_member WHERE thread_id = ?")
+		                     .bind(thread_id)
+		                     .execute()
+		                     .fetchOne();
 		member_count = count_row.isNull() ? 0 : count_row[0].get<int>();
-		if (member_count >= MAX_GROUP_MEMBER)
+		if (member_count >= kMaxGroupMember)
 			return ErrorCodes::GroupFull;
 
 		//一次性取回群内已有成员：逐个 COUNT 会把 50 人邀请放大成 50 次往返
 		std::unordered_set<int> existing;
 		{
 			auto rows = con->sql("SELECT uid FROM conversation_member WHERE thread_id = ?")
-				.bind(thread_id).execute();
+			                .bind(thread_id)
+			                .execute();
 			auto row = rows.fetchOne();
 			while (!row.isNull()) {
 				existing.insert(row[0].get<int>());
@@ -338,12 +371,13 @@ int MysqlDao::InviteGroupMembers(long long thread_id, int operator_uid,
 		}
 		std::unordered_set<int> mutual;
 		{
-			auto check = con->sql(
-				"SELECT f.friend_id FROM friend f WHERE f.self_id = ? "
-				"AND f.friend_id IN (" + placeholders + ") "
-				"AND EXISTS (SELECT 1 FROM friend r "
-				"WHERE r.self_id = f.friend_id AND r.friend_id = ?)")
-				.bind(operator_uid);
+			auto check = con->sql("SELECT f.friend_id FROM friend f WHERE f.self_id = ? "
+			                      "AND f.friend_id IN (" +
+			                      placeholders +
+			                      ") "
+			                      "AND EXISTS (SELECT 1 FROM friend r "
+			                      "WHERE r.self_id = f.friend_id AND r.friend_id = ?)")
+			                 .bind(operator_uid);
 			for (int uid : candidates)
 				check.bind(uid);
 			auto rows = check.bind(operator_uid).execute();
@@ -358,7 +392,7 @@ int MysqlDao::InviteGroupMembers(long long thread_id, int operator_uid,
 		for (int uid : candidates) {
 			if (mutual.count(uid) == 0)
 				continue; //不是好友的人静默跳过，由调用方按 added 结果决定提示
-			if (member_count >= MAX_GROUP_MEMBER)
+			if (member_count >= kMaxGroupMember)
 				break;
 			accepted.push_back(uid);
 			++member_count;
@@ -366,8 +400,7 @@ int MysqlDao::InviteGroupMembers(long long thread_id, int operator_uid,
 		if (accepted.empty())
 			return ErrorCodes::NotFriend;
 
-		std::string insert_sql =
-			"INSERT INTO conversation_member (thread_id, uid, role) VALUES ";
+		std::string insert_sql = "INSERT INTO conversation_member (thread_id, uid, role) VALUES ";
 		for (std::size_t i = 0; i < accepted.size(); ++i) {
 			if (i > 0)
 				insert_sql += ',';
@@ -380,15 +413,14 @@ int MysqlDao::InviteGroupMembers(long long thread_id, int operator_uid,
 		added = accepted;
 		transaction.Commit();
 		return ErrorCodes::Success;
-	}
-	catch (MysqlError& e) {
-		LOG_ERROR << "mysql error inviting group members: " << e.what();
+	} catch (MysqlError& e) {
+		Log::Error() << "mysql error inviting group members: " << e.what();
 		return ErrorCodes::RPCFailed;
 	}
 }
 
-int MysqlDao::RemoveGroupMember(long long thread_id, int operator_uid, int target_uid,
-	int& member_count)
+int MysqlDao::RemoveGroupMember(
+    long long thread_id, int operator_uid, int target_uid, int& member_count)
 {
 	member_count = 0;
 	auto con = pool_->Acquire();
@@ -407,24 +439,25 @@ int MysqlDao::RemoveGroupMember(long long thread_id, int operator_uid, int targe
 		if (target_role == static_cast<int>(GroupRole::Owner))
 			return ErrorCodes::GroupDenied;
 		//管理员只能移除普通成员，不能互相踢；群主不受这条限制
-		if (self_role == static_cast<int>(GroupRole::Admin)
-			&& target_role >= static_cast<int>(GroupRole::Admin))
+		if (self_role == static_cast<int>(GroupRole::Admin) &&
+		    target_role >= static_cast<int>(GroupRole::Admin))
 			return ErrorCodes::GroupDenied;
 		if (self_role < static_cast<int>(GroupRole::Admin))
 			return ErrorCodes::GroupDenied;
 
-		con->sql(
-			"DELETE FROM conversation_member WHERE thread_id = ? AND uid = ?")
-			.bind(thread_id).bind(target_uid).execute();
-		auto count_row = con->sql(
-			"SELECT COUNT(*) FROM conversation_member WHERE thread_id = ?")
-			.bind(thread_id).execute().fetchOne();
+		con->sql("DELETE FROM conversation_member WHERE thread_id = ? AND uid = ?")
+		    .bind(thread_id)
+		    .bind(target_uid)
+		    .execute();
+		auto count_row = con->sql("SELECT COUNT(*) FROM conversation_member WHERE thread_id = ?")
+		                     .bind(thread_id)
+		                     .execute()
+		                     .fetchOne();
 		member_count = count_row.isNull() ? 0 : count_row[0].get<int>();
 		transaction.Commit();
 		return ErrorCodes::Success;
-	}
-	catch (MysqlError& e) {
-		LOG_ERROR << "mysql error removing group member: " << e.what();
+	} catch (MysqlError& e) {
+		Log::Error() << "mysql error removing group member: " << e.what();
 		return ErrorCodes::RPCFailed;
 	}
 }
@@ -450,16 +483,17 @@ int MysqlDao::SetGroupAdmin(long long thread_id, int operator_uid, int target_ui
 		if (target_role == static_cast<int>(GroupRole::Owner))
 			return ErrorCodes::GroupDenied;
 
-		const int role = admin ? static_cast<int>(GroupRole::Admin)
-			: static_cast<int>(GroupRole::Member);
-		con->sql(
-			"UPDATE conversation_member SET role = ? WHERE thread_id = ? AND uid = ?")
-			.bind(role).bind(thread_id).bind(target_uid).execute();
+		const int role =
+		    admin ? static_cast<int>(GroupRole::Admin) : static_cast<int>(GroupRole::Member);
+		con->sql("UPDATE conversation_member SET role = ? WHERE thread_id = ? AND uid = ?")
+		    .bind(role)
+		    .bind(thread_id)
+		    .bind(target_uid)
+		    .execute();
 		transaction.Commit();
 		return ErrorCodes::Success;
-	}
-	catch (MysqlError& e) {
-		LOG_ERROR << "mysql error setting group admin: " << e.what();
+	} catch (MysqlError& e) {
+		Log::Error() << "mysql error setting group admin: " << e.what();
 		return ErrorCodes::RPCFailed;
 	}
 }
@@ -481,12 +515,13 @@ int MysqlDao::LeaveGroup(long long thread_id, int uid)
 			return ErrorCodes::GroupDenied;
 
 		con->sql("DELETE FROM conversation_member WHERE thread_id = ? AND uid = ?")
-			.bind(thread_id).bind(uid).execute();
+		    .bind(thread_id)
+		    .bind(uid)
+		    .execute();
 		transaction.Commit();
 		return ErrorCodes::Success;
-	}
-	catch (MysqlError& e) {
-		LOG_ERROR << "mysql error leaving group: " << e.what();
+	} catch (MysqlError& e) {
+		Log::Error() << "mysql error leaving group: " << e.what();
 		return ErrorCodes::RPCFailed;
 	}
 }
@@ -501,9 +536,11 @@ int MysqlDao::DismissGroup(long long thread_id, int uid)
 		GroupTransaction transaction(*con);
 		if (!LockActiveGroup(*con, thread_id))
 			return ErrorCodes::GroupNotFound;
-		auto row = con->sql(
-			"SELECT owner_id FROM conversation WHERE thread_id = ? AND thread_type = 2")
-			.bind(thread_id).execute().fetchOne();
+		auto row =
+		    con->sql("SELECT owner_id FROM conversation WHERE thread_id = ? AND thread_type = 2")
+		        .bind(thread_id)
+		        .execute()
+		        .fetchOne();
 		if (row.isNull())
 			return ErrorCodes::GroupNotFound;
 		if (row[0].get<int>() != uid)
@@ -511,15 +548,14 @@ int MysqlDao::DismissGroup(long long thread_id, int uid)
 
 		//软删：只打标记，成员与消息都留着，供审计与保留策略处理；
 		//直接删会级联掉消息，群解散后历史就再也查不到了
-		con->sql(
-			"UPDATE conversation SET state = 1 "
-			"WHERE thread_id = ? AND state = 0")
-			.bind(thread_id).execute();
+		con->sql("UPDATE conversation SET state = 1 "
+		         "WHERE thread_id = ? AND state = 0")
+		    .bind(thread_id)
+		    .execute();
 		transaction.Commit();
 		return ErrorCodes::Success;
-	}
-	catch (MysqlError& e) {
-		LOG_ERROR << "mysql error dismissing group: " << e.what();
+	} catch (MysqlError& e) {
+		Log::Error() << "mysql error dismissing group: " << e.what();
 		return ErrorCodes::RPCFailed;
 	}
 }
@@ -533,34 +569,44 @@ int MysqlDao::TransferGroupOwner(long long thread_id, int owner_uid, int target_
 		return ErrorCodes::RPCFailed;
 	try {
 		GroupTransaction transaction(*con);
-		auto target = con->sql("SELECT uid FROM user WHERE uid = ? AND deleted_at IS NULL FOR UPDATE")
-			.bind(target_uid).execute().fetchOne();
+		auto target =
+		    con->sql("SELECT uid FROM user WHERE uid = ? AND deleted_at IS NULL FOR UPDATE")
+		        .bind(target_uid)
+		        .execute()
+		        .fetchOne();
 		if (target.isNull() || !LockActiveGroup(*con, thread_id))
 			return ErrorCodes::GroupNotFound;
 
 		auto group = con->sql("SELECT owner_id FROM conversation WHERE thread_id = ?")
-			.bind(thread_id).execute().fetchOne();
+		                 .bind(thread_id)
+		                 .execute()
+		                 .fetchOne();
 		if (group[0].get<int>() != owner_uid)
 			return ErrorCodes::GroupDenied;
 		if (GetGroupRoleOn(con.Get(), thread_id, target_uid) < 0)
 			return ErrorCodes::GroupNotFound;
 
 		con->sql("UPDATE conversation_member SET role = CASE WHEN uid = ? THEN 2 ELSE 0 END "
-			"WHERE thread_id = ? AND uid IN (?, ?)")
-			.bind(target_uid).bind(thread_id).bind(owner_uid).bind(target_uid).execute();
+		         "WHERE thread_id = ? AND uid IN (?, ?)")
+		    .bind(target_uid)
+		    .bind(thread_id)
+		    .bind(owner_uid)
+		    .bind(target_uid)
+		    .execute();
 		con->sql("UPDATE conversation SET owner_id = ? WHERE thread_id = ?")
-			.bind(target_uid).bind(thread_id).execute();
+		    .bind(target_uid)
+		    .bind(thread_id)
+		    .execute();
 		transaction.Commit();
 		return ErrorCodes::Success;
-	}
-	catch (const MysqlError& error) {
-		LOG_ERROR << "mysql error transferring group owner: " << error.what();
+	} catch (const MysqlError& error) {
+		Log::Error() << "mysql error transferring group owner: " << error.what();
 		return ErrorCodes::RPCFailed;
 	}
 }
 
-bool MysqlDao::AddGroupSystemMessage(long long thread_id, int actor,
-	const std::string& content, ChatMessageInfo& message)
+bool MysqlDao::AddGroupSystemMessage(
+    long long thread_id, int actor, const std::string& content, ChatMessageInfo& message)
 {
 	auto con = pool_->Acquire();
 	if (!con)
@@ -568,27 +614,36 @@ bool MysqlDao::AddGroupSystemMessage(long long thread_id, int actor,
 	try {
 		con->startTransaction();
 		con->sql("SELECT thread_id FROM conversation WHERE thread_id = ? FOR UPDATE")
-			.bind(thread_id).execute().fetchOne();
+		    .bind(thread_id)
+		    .execute()
+		    .fetchOne();
 		const auto system_id = NextSystemMsgId();
-		con->sql(
-			"INSERT INTO chat_message (thread_id, sender_id, recv_id, client_msg_id, content, "
-			"msg_type, state, upload_state, mentions) VALUES (?, ?, 0, ?, ?, 4, 0, 1, '')")
-			.bind(thread_id).bind(actor).bind(system_id).bind(content).execute();
+		con->sql("INSERT INTO chat_message (thread_id, sender_id, recv_id, client_msg_id, content, "
+		         "msg_type, state, upload_state, mentions) VALUES (?, ?, 0, ?, ?, 4, 0, 1, '')")
+		    .bind(thread_id)
+		    .bind(actor)
+		    .bind(system_id)
+		    .bind(content)
+		    .execute();
 		auto id_row = con->sql("SELECT LAST_INSERT_ID()").execute().fetchOne();
 		if (id_row.isNull()) {
 			con->rollback();
 			return false;
 		}
 		const long long message_id = id_row[0].get<int64_t>();
-		auto time_row = con->sql(
-			"SELECT UNIX_TIMESTAMP(created_at) FROM chat_message WHERE message_id = ?")
-			.bind(static_cast<int64_t>(message_id)).execute().fetchOne();
+		auto time_row =
+		    con->sql("SELECT UNIX_TIMESTAMP(created_at) FROM chat_message WHERE message_id = ?")
+		        .bind(static_cast<int64_t>(message_id))
+		        .execute()
+		        .fetchOne();
 		const long long created_at = time_row.isNull() ? 0 : time_row[0].get<int64_t>();
-		con->sql(
-			"UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
-			"WHERE thread_id = ? AND last_message_id < ?")
-			.bind(static_cast<int64_t>(message_id)).bind(created_at)
-			.bind(thread_id).bind(static_cast<int64_t>(message_id)).execute();
+		con->sql("UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
+		         "WHERE thread_id = ? AND last_message_id < ?")
+		    .bind(static_cast<int64_t>(message_id))
+		    .bind(created_at)
+		    .bind(thread_id)
+		    .bind(static_cast<int64_t>(message_id))
+		    .execute();
 		con->commit();
 
 		message.message_id = message_id;
@@ -600,11 +655,12 @@ bool MysqlDao::AddGroupSystemMessage(long long thread_id, int actor,
 		message.msg_type = 4;
 		message.created_at = created_at;
 		return true;
-	}
-	catch (MysqlError& e) {
-		try { con->rollback(); }
-		catch (...) {}
-		LOG_ERROR << "mysql error adding group system message: " << e.what();
+	} catch (MysqlError& e) {
+		try {
+			con->rollback();
+		} catch (...) {
+		}
+		Log::Error() << "mysql error adding group system message: " << e.what();
 		return false;
 	}
 }
@@ -616,25 +672,23 @@ bool MysqlDao::GetGroupMemberIds(long long thread_id, std::vector<int>& members)
 	if (!con)
 		return false;
 	try {
-		auto res = con->sql(
-			"SELECT uid FROM conversation_member WHERE thread_id = ?")
-			.bind(thread_id).execute();
+		auto res = con->sql("SELECT uid FROM conversation_member WHERE thread_id = ?")
+		               .bind(thread_id)
+		               .execute();
 		auto row = res.fetchOne();
 		while (!row.isNull()) {
 			members.push_back(row[0].get<int>());
 			row = res.fetchOne();
 		}
 		return true;
-	}
-	catch (MysqlError& e) {
-		LOG_ERROR << "mysql error loading group members: " << e.what();
+	} catch (MysqlError& e) {
+		Log::Error() << "mysql error loading group members: " << e.what();
 		return false;
 	}
 }
 
 bool MysqlDao::SaveGroupMessages(int sender_id, long long thread_id, const std::string& mentions,
-	const std::vector<ChatContentItem>& contents,
-	std::vector<ChatMessageInfo>& messages)
+    const std::vector<ChatContentItem>& contents, std::vector<ChatMessageInfo>& messages)
 {
 	messages.clear();
 	if (contents.empty() || thread_id <= 0)
@@ -645,11 +699,14 @@ bool MysqlDao::SaveGroupMessages(int sender_id, long long thread_id, const std::
 	try {
 		con->startTransaction();
 		//成员 + 群类型一次校验，非成员或单聊 thread 都拿不到行
-		auto member = con->sql(
-			"SELECT 1 FROM conversation_member cm JOIN conversation c "
-			"ON c.thread_id = cm.thread_id AND c.thread_type = 2 AND c.state = 0 "
-			"WHERE cm.thread_id = ? AND cm.uid = ? FOR UPDATE OF c")
-			.bind(thread_id).bind(sender_id).execute().fetchOne();
+		auto member =
+		    con->sql("SELECT 1 FROM conversation_member cm JOIN conversation c "
+		             "ON c.thread_id = cm.thread_id AND c.thread_type = 2 AND c.state = 0 "
+		             "WHERE cm.thread_id = ? AND cm.uid = ? FOR UPDATE OF c")
+		        .bind(thread_id)
+		        .bind(sender_id)
+		        .execute()
+		        .fetchOne();
 		if (member.isNull()) {
 			con->rollback();
 			return false;
@@ -659,25 +716,31 @@ bool MysqlDao::SaveGroupMessages(int sender_id, long long thread_id, const std::
 
 		//state/upload_state 用默认值 0/1，文本消息没有资源上传状态
 		std::string insert_sql =
-			"INSERT INTO chat_message (thread_id, sender_id, recv_id, client_msg_id, content, "
-			"msg_type, mentions) VALUES ";
+		    "INSERT INTO chat_message (thread_id, sender_id, recv_id, client_msg_id, content, "
+		    "msg_type, mentions) VALUES ";
 		for (std::size_t i = 0; i < contents.size(); ++i) {
-			if (i > 0) insert_sql += ',';
+			if (i > 0)
+				insert_sql += ',';
 			insert_sql += "(?, ?, 0, ?, ?, ?, ?)";
 		}
 		insert_sql += " ON DUPLICATE KEY UPDATE message_id = LAST_INSERT_ID(message_id)";
 		auto insert = con->sql(insert_sql);
 		for (const auto& item : contents)
-			insert.bind(thread_id).bind(sender_id).bind(item.client_msg_id)
-				.bind(item.content).bind(item.msg_type).bind(mentions);
+			insert.bind(thread_id)
+			    .bind(sender_id)
+			    .bind(item.client_msg_id)
+			    .bind(item.content)
+			    .bind(item.msg_type)
+			    .bind(mentions);
 		insert.execute();
 
 		//与单聊一致：按客户端消息ID一次取回 id 与落库时间
-		std::string select_sql =
-			"SELECT client_msg_id, message_id, UNIX_TIMESTAMP(created_at), content, msg_type, state, mentions FROM chat_message "
-			"WHERE thread_id = ? AND sender_id = ? AND client_msg_id IN (";
+		std::string select_sql = "SELECT client_msg_id, message_id, UNIX_TIMESTAMP(created_at), "
+		                         "content, msg_type, state, mentions FROM chat_message "
+		                         "WHERE thread_id = ? AND sender_id = ? AND client_msg_id IN (";
 		for (std::size_t i = 0; i < contents.size(); ++i) {
-			if (i > 0) select_sql += ',';
+			if (i > 0)
+				select_sql += ',';
 			select_sql += '?';
 		}
 		select_sql += ')';
@@ -721,25 +784,28 @@ bool MysqlDao::SaveGroupMessages(int sender_id, long long thread_id, const std::
 				newest_time = message.created_at;
 			}
 		}
-		con->sql(
-			"UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
-			"WHERE thread_id = ? AND last_message_id < ?")
-			.bind(static_cast<int64_t>(newest_id)).bind(newest_time)
-			.bind(thread_id).bind(static_cast<int64_t>(newest_id)).execute();
+		con->sql("UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
+		         "WHERE thread_id = ? AND last_message_id < ?")
+		    .bind(static_cast<int64_t>(newest_id))
+		    .bind(newest_time)
+		    .bind(thread_id)
+		    .bind(static_cast<int64_t>(newest_id))
+		    .execute();
 		con->commit();
 		return true;
-	}
-	catch (MysqlError& e) {
-		try { con->rollback(); }
-		catch (...) {}
-		LOG_ERROR << "mysql error saving group messages: " << e.what();
+	} catch (MysqlError& e) {
+		try {
+			con->rollback();
+		} catch (...) {
+		}
+		Log::Error() << "mysql error saving group messages: " << e.what();
 		return false;
 	}
 }
 
 bool MysqlDao::SaveGroupResourceMessage(int sender_id, long long thread_id,
-	const std::string& mentions, const std::string& client_msg_id, int msg_type,
-	const std::string& content, ChatMessageInfo& message)
+    const std::string& mentions, const std::string& client_msg_id, int msg_type,
+    const std::string& content, ChatMessageInfo& message)
 {
 	if (msg_type < 1 || msg_type > 3)
 		return false;
@@ -748,37 +814,48 @@ bool MysqlDao::SaveGroupResourceMessage(int sender_id, long long thread_id,
 		return false;
 	try {
 		con->startTransaction();
-		auto member = con->sql(
-			"SELECT 1 FROM conversation_member cm JOIN conversation c "
-			"ON c.thread_id = cm.thread_id AND c.thread_type = 2 AND c.state = 0 "
-			"WHERE cm.thread_id = ? AND cm.uid = ? FOR UPDATE OF c")
-			.bind(thread_id).bind(sender_id).execute().fetchOne();
+		auto member =
+		    con->sql("SELECT 1 FROM conversation_member cm JOIN conversation c "
+		             "ON c.thread_id = cm.thread_id AND c.thread_type = 2 AND c.state = 0 "
+		             "WHERE cm.thread_id = ? AND cm.uid = ? FOR UPDATE OF c")
+		        .bind(thread_id)
+		        .bind(sender_id)
+		        .execute()
+		        .fetchOne();
 		if (member.isNull()) {
 			con->rollback();
 			return false;
 		}
 
-		con->sql(
-			"INSERT INTO chat_message (thread_id, sender_id, recv_id, client_msg_id, content, "
-			"msg_type, upload_state, mentions) VALUES (?, ?, 0, ?, ?, ?, 0, ?) "
-			"ON DUPLICATE KEY UPDATE message_id = LAST_INSERT_ID(message_id)")
-			.bind(thread_id).bind(sender_id).bind(client_msg_id).bind(content)
-			.bind(msg_type).bind(mentions).execute();
+		con->sql("INSERT INTO chat_message (thread_id, sender_id, recv_id, client_msg_id, content, "
+		         "msg_type, upload_state, mentions) VALUES (?, ?, 0, ?, ?, ?, 0, ?) "
+		         "ON DUPLICATE KEY UPDATE message_id = LAST_INSERT_ID(message_id)")
+		    .bind(thread_id)
+		    .bind(sender_id)
+		    .bind(client_msg_id)
+		    .bind(content)
+		    .bind(msg_type)
+		    .bind(mentions)
+		    .execute();
 		auto id_row = con->sql("SELECT LAST_INSERT_ID()").execute().fetchOne();
 		if (id_row.isNull()) {
 			con->rollback();
 			return false;
 		}
 		const long long message_id = id_row[0].get<int64_t>();
-		auto time_row = con->sql(
-			"SELECT UNIX_TIMESTAMP(created_at) FROM chat_message WHERE message_id = ?")
-			.bind(static_cast<int64_t>(message_id)).execute().fetchOne();
+		auto time_row =
+		    con->sql("SELECT UNIX_TIMESTAMP(created_at) FROM chat_message WHERE message_id = ?")
+		        .bind(static_cast<int64_t>(message_id))
+		        .execute()
+		        .fetchOne();
 		const long long created_at = time_row.isNull() ? 0 : time_row[0].get<int64_t>();
-		con->sql(
-			"UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
-			"WHERE thread_id = ? AND last_message_id < ?")
-			.bind(static_cast<int64_t>(message_id)).bind(created_at)
-			.bind(thread_id).bind(static_cast<int64_t>(message_id)).execute();
+		con->sql("UPDATE conversation SET last_message_id = ?, last_message_at = FROM_UNIXTIME(?) "
+		         "WHERE thread_id = ? AND last_message_id < ?")
+		    .bind(static_cast<int64_t>(message_id))
+		    .bind(created_at)
+		    .bind(thread_id)
+		    .bind(static_cast<int64_t>(message_id))
+		    .execute();
 		con->commit();
 
 		message.message_id = message_id;
@@ -792,11 +869,12 @@ bool MysqlDao::SaveGroupResourceMessage(int sender_id, long long thread_id,
 		message.created_at = created_at;
 		message.mentions = mentions;
 		return true;
-	}
-	catch (MysqlError& e) {
-		try { con->rollback(); }
-		catch (...) {}
-		LOG_ERROR << "mysql error saving group resource message: " << e.what();
+	} catch (MysqlError& e) {
+		try {
+			con->rollback();
+		} catch (...) {
+		}
+		Log::Error() << "mysql error saving group resource message: " << e.what();
 		return false;
 	}
 }
@@ -804,10 +882,13 @@ bool MysqlDao::SaveGroupResourceMessage(int sender_id, long long thread_id,
 //角色检查只读成员行；不存在、已解散或不是群聊时返回 -1
 int MysqlDao::GetGroupRoleOn(MysqlSession* session, long long thread_id, int uid)
 {
-	auto row = session->sql(
-		"SELECT cm.role FROM conversation_member cm "
-		"JOIN conversation c ON c.thread_id = cm.thread_id AND c.thread_type = 2 "
-		"AND c.state = 0 WHERE cm.thread_id = ? AND cm.uid = ?")
-		.bind(thread_id).bind(uid).execute().fetchOne();
+	auto row = session
+	               ->sql("SELECT cm.role FROM conversation_member cm "
+	                     "JOIN conversation c ON c.thread_id = cm.thread_id AND c.thread_type = 2 "
+	                     "AND c.state = 0 WHERE cm.thread_id = ? AND cm.uid = ?")
+	               .bind(thread_id)
+	               .bind(uid)
+	               .execute()
+	               .fetchOne();
 	return row.isNull() ? -1 : row[0].get<int>();
 }

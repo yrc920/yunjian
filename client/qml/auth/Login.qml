@@ -144,7 +144,8 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     color: bridge.remember ? Theme.primary : Theme.panelBg
                     border.width: 1
-                    border.color: rememberToggle.activeFocus ? Theme.focusRing : bridge.remember ? Theme.primary : Theme.fieldBorder
+                    border.color: rememberToggle.activeFocus ? Theme.focusRing
+                        : bridge.remember ? Theme.primary : Theme.fieldBorder
 
                     AppIcon {
                         anchors.centerIn: parent

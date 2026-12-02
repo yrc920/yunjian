@@ -1,21 +1,22 @@
 #ifndef FRIENDLISTMODEL_H
 #define FRIENDLISTMODEL_H
 
-#include <QAbstractListModel>
-#include <QString>
-#include <QVector>
-#include <QtQml/qqmlregistration.h>
 #include <memory>
+#include <QAbstractListModel>
+#include <QByteArray>
+#include <QHash>
+#include <QObject>
+#include <QString>
+#include <QtQml/qqmlregistration.h>
+#include <QVariant>
+#include <QVector>
 
 struct FriendInfo;
 
-/**
- * @brief 好友列表模型
- *
- * 联系人列表专用：按标签筛选，行顺序保持加好友顺序。
- * 会话列表由 ConversationModel 承担（单聊与群聊合成一张表），
- * 两个模型都直接引用 UserMgr 里的对象，不复制业务数据。
- */
+//好友列表模型
+//联系人列表专用：按标签筛选，行顺序保持加好友顺序。
+//会话列表由 ConversationModel 承担（单聊与群聊合成一张表），
+//两个模型都直接引用 UserMgr 里的对象，不复制业务数据。
 class FriendListModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -26,14 +27,14 @@ class FriendListModel : public QAbstractListModel
 public:
     enum Roles {
         UidRole = Qt::UserRole + 1,
-        NameRole,     // 用户名，用于资料页与搜索结果确认身份
-        NickRole,     // 用户自己设的昵称
-        DisplayNameRole, // 备注 > 昵称 > 用户名，列表与标题统一用它
-        RemarkRole,   // 自己给好友设的备注，空表示没设
-        TagsRole,     // 自己给好友打的分组标签
+        NameRole, //用户名，用于资料页与搜索结果确认身份
+        NickRole, //用户自己设的昵称
+        DisplayNameRole, //备注 > 昵称 > 用户名，列表与标题统一用它
+        RemarkRole, //自己给好友设的备注，空表示没设
+        TagsRole, //自己给好友打的分组标签
         IconRole,
         DescRole,
-        InitialRole,   // 显示名首字符，供联系人列表分组
+        InitialRole, //显示名首字符，供联系人列表分组
     };
 
     explicit FriendListModel(QObject *parent = nullptr);
@@ -46,7 +47,7 @@ public:
     Q_INVOKABLE QVariantMap get(int row) const;
     int totalCount() const; //不受筛选影响的好友总数
 
-    // 按标签筛选；空串表示不筛选。筛选变化会重置模型，行号随之失效
+    //按标签筛选；空串表示不筛选。筛选变化会重置模型，行号随之失效
     Q_INVOKABLE void setTagFilter(const QString &tag);
 
 signals:

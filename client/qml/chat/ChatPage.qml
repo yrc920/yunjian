@@ -10,21 +10,21 @@ Item {
     id: root
 
     property string title: ""
-    property string subtitle: "" //群聊显示成员数，单聊显示好友签名
+    property string subtitle: "" // 群聊显示成员数，单聊显示好友签名
     property var messages: null
     property var bridge: null
     property int currentUid: 0
-    property double currentThreadId: 0 //thread_id 是 64 位，QML 用 double 承接
-    //单聊以好友 ID 标识，避免新建会话拿到 thread_id 后草稿换键；群聊以 thread_id 标识。
+    property double currentThreadId: 0 // thread_id 是 64 位，QML 用 double 承接
+    // 单聊以好友 ID 标识，避免新建会话拿到 thread_id 后草稿换键；群聊以 thread_id 标识。
     readonly property string conversationKey: !bridge ? "" : bridge.isGroup
         ? "group:" + bridge.currentThreadId : "peer:" + bridge.currentUid
-    property int currentKind: 1 //1 单聊 / 2 群聊
+    property int currentKind: 1 // 1 单聊 / 2 群聊
     property var groupInfo: null
     property var mentionCandidates: []
     readonly property bool isGroup: currentKind === 2
-    //已离开的群只剩历史：不再提供资料入口，也不展示公告
+    // 已离开的群只剩历史：不再提供资料入口，也不展示公告
     readonly property int groupLeftState: isGroup && groupInfo ? (groupInfo.leftState || 0) : 0
-    //被移出或解散后输入区整体关闭，避免"还能打字但发不出去"的假交互
+    // 被移出或解散后输入区整体关闭，避免"还能打字但发不出去"的假交互
     property bool peerClosed: false
     property bool canRequestFriend: false
     readonly property bool inputLocked: peerClosed || (isGroup && groupLeftState > 0)
@@ -33,12 +33,12 @@ Item {
     signal sendRequested(var parts)
     signal profileRequested()
     signal groupInfoRequested()
-    signal mediaViewRequested(var items, int index) //查看器：当前会话的图片与视频列表
-    //单聊关系提示（已删除对方 / 被对方删除 / 验证已发送），空串表示正常
+    signal mediaViewRequested(var items, int index) // 查看器：当前会话的图片与视频列表
+    // 单聊关系提示（已删除对方 / 被对方删除 / 验证已发送），空串表示正常
     property string blockedText: ""
-    //表情面板：本地内置资源，展开后停在输入框上方
+    // 表情面板：本地内置资源，展开后停在输入框上方
     property bool emojiOpen: false
-    //发送好友申请的小弹层：留在当前聊天里完成，不切到联系人区域
+    // 发送好友申请的小弹层：留在当前聊天里完成，不切到联系人区域
     property bool reAddOpen: false
     property string reAddDraft: ""
     readonly property bool hasAttachment: composerBridge.hasAttachment
@@ -46,7 +46,7 @@ Item {
     // 正文与输入区共用一个 880 的内容列：超宽窗口不把气泡拉成一条长线
     readonly property real columnWidth: Math.min(880, Math.max(1, width - 56))
     readonly property real columnInset: Math.max(28, (width - columnWidth) / 2)
-    //附件先横向排，放不下换行；区域最多两行高，编辑区高度保持不变
+    // 附件先横向排，放不下换行；区域最多两行高，编辑区高度保持不变
     readonly property real attachmentCardWidth: Math.min(250,
         Math.max(170, Math.floor((width - 84) / 3)))
     // 输入区：编辑区在上、工具与发送在下；附件插在编辑区上方，多时只让附件区滚动。
@@ -61,16 +61,16 @@ Item {
 
     property int saveAsMessageId: 0
     property string actionMessage: ""
-    //消息搜索面板与搜索命中的一次性高亮
+    // 消息搜索面板与搜索命中的一次性高亮
     property bool messageSearchOpen: false
     property double highlightMessageId: 0
-    //消息多选：selectedItems 里保存 {key, msgId, messageId}，key 用于去重
+    // 消息多选：selectedItems 里保存 {key, msgId, messageId}，key 用于去重
     property bool selecting: false
     property var selectedItems: []
     readonly property int selectedCount: selectedItems.length
     property bool forwardOpen: false
-    property bool mergeMode: false //本次转发是否走合并转发
-    property var recordView: null //正在查看的聊天记录快照
+    property bool mergeMode: false // 本次转发是否走合并转发
+    property var recordView: null // 正在查看的聊天记录快照
     property var pendingDeleteItems: []
 
     //@ 成员选择：anchor 是当前 "@" 在文档里的位置，用户继续输入时当作过滤词
@@ -89,7 +89,7 @@ Item {
 
     ComposerBridge { id: composerBridge }
 
-    //新会话从最新消息开始，收起上个会话的选择、搜索和浮层。
+    // 新会话从最新消息开始，收起上个会话的选择、搜索和浮层。
     onConversationKeyChanged: {
         messageSearchOpen = false
         selecting = false
@@ -100,7 +100,7 @@ Item {
         deleteSelectedConfirm.close()
         pendingDeleteItems = []
         closeMentionPicker()
-        root.emojiOpen = false //换会话时收起面板，避免停在新会话上
+        root.emojiOpen = false // 换会话时收起面板，避免停在新会话上
         root.highlightMessageId = 0
         Qt.callLater(root.positionOnEntry)
     }
@@ -165,7 +165,7 @@ Item {
     ContextMenu { id: contextMenu; anchors.fill: parent }
 
 
-    //消息搜索覆盖整页；点结果会切会话并回到原消息
+    // 消息搜索覆盖整页；点结果会切会话并回到原消息
     MessageSearchPanel {
         id: messageSearchPanel
         controller: root.bridge
@@ -179,7 +179,7 @@ Item {
         }
     }
 
-    //Ctrl/Cmd+F 打开消息搜索
+    // Ctrl/Cmd+F 打开消息搜索
     Shortcut {
         enabled: root.visible && root.enabled && !root.selecting && !root.messageSearchOpen
             && !root.forwardOpen && !root.recordView && !deleteSelectedConfirm.opened && !root.reAddOpen
@@ -187,7 +187,7 @@ Item {
         onActivated: root.messageSearchOpen = true
     }
 
-    //搜索结果定位：先把目标行滚到中间，再短暂描边；找不到说明上下文没装载成功
+    // 搜索结果定位：先把目标行滚到中间，再短暂描边；找不到说明上下文没装载成功
     function scrollToMessage(id) {
         if (!root.bridge)
             return
@@ -616,7 +616,7 @@ Item {
         model: root.messages
 
         // 每行只创建一种气泡：文本/图片用 ChatBubble，视频/文件用 MediaBubble。
-        // 之前两种组件同时存在，隐藏的图片也会解码缩略图，长会话快速滚动时非常卡。
+        // 按消息类型只创建需要的组件，减少离屏媒体解码。
         delegate: ChatMessageDelegate {
             id: messageRow
             unreadDividerId: root.bridge ? root.bridge.entryDividerId : 0
@@ -733,7 +733,7 @@ Item {
     }
 
     // 输入区：编辑区在上、工具与发送在下，附件逐条排在最上方。
-    // 附件多时只让附件列表变高并自身滚动，不再挤压文字输入空间。
+    // 附件列表达到上限后独立滚动，为正文保留输入空间。
     Rectangle {
         id: composer
         visible: !root.inputLocked
@@ -782,7 +782,7 @@ Item {
             }
         }
 
-        // 错误独占工具条上方一行，不再和图标挤在一起
+        // 错误消息在工具条上方单独显示。
         Text {
             anchors.left: parent.left
             anchors.right: parent.right
@@ -973,8 +973,8 @@ Item {
                 wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
                 font.pixelSize: Theme.fontBody
                 color: Theme.textPrimary
-                //默认 4px 文档边距会让输入文字比占位提示缩进一截，
-                //表情也和气泡里的位置对不上，这里清零
+                // 默认 4px 文档边距会让输入文字比占位提示缩进一截，
+                // 表情也和气泡里的位置对不上，这里清零
                 textMargin: 0
                 selectionColor: Theme.selected
                 selectedTextColor: Theme.textPrimary
@@ -1088,7 +1088,7 @@ Item {
         onClicked: root.emojiOpen = false
     }
 
-    // 表情面板：贴着输入区左下角浮出的小面板，5 列两行，不再铺满整个输入区宽度。
+    // 表情面板贴着输入区左下角展开。
     // 窄窗口自动减列，面板始终留在输入区上方。
     Rectangle {
         id: emojiPanel
@@ -1158,7 +1158,7 @@ Item {
                                                token, url, Emoji.size, Emoji.height)
         if (pos >= 0)
             input.cursorPosition = pos
-        //面板保持打开：连续发几个表情不用反复点工具按钮，发送或按 Esc 时再收起
+        // 面板保持打开：连续发几个表情不用反复点工具按钮，发送或按 Esc 时再收起
         input.forceActiveFocus()
     }
 
@@ -1190,8 +1190,8 @@ Item {
         root.sendRequested(parts)
     }
 
-    //只跟踪群聊里的 @：从光标往前找最近的 "@"，遇到空格/换行就停。
-    //关键词超过 12 个字视为普通文字，不再弹成员列表
+    // 只跟踪群聊里的 @：从光标往前找最近的 "@"，遇到空格/换行就停。
+    // 关键词超过 12 个字视为普通文字，不再弹成员列表
     function trackMention() {
         if (!root.isGroup) {
             if (root.mentionOpen)
@@ -1234,7 +1234,7 @@ Item {
         root.mentionQuery = ""
     }
 
-    //选中成员：删掉用户输入的 "@关键词"，插入规范的 "@名字 "，光标落在空格后
+    // 选中成员：删掉用户输入的 "@关键词"，插入规范的 "@名字 "，光标落在空格后
     function pickMention(uid, name) {
         if (root.mentionAnchor < 0)
             return
@@ -1332,7 +1332,7 @@ Item {
         ])
     }
 
-    //普通消息：目前提供复制，图片额外支持查看、复制图片、另存为与定位文件
+    // 普通消息：目前提供复制，图片额外支持查看、复制图片、另存为与定位文件
     function retryBubble(msgId, msgType) {
         const code = bridge.retryMessage(msgId)
         if (code === 1)
@@ -1383,7 +1383,7 @@ Item {
         contextMenu.open(point.x, point.y, items)
     }
 
-    //视频/文件：按传输状态给出下载、暂停、继续、打开、定位与另存为
+    // 视频/文件：按传输状态给出下载、暂停、继续、打开、定位与另存为
     function showMediaMenu(messageId, msgId, msgType, state, fileName, point, canRecall) {
         const paused = state === 3 || state === 5
         const active = state === 2 || state === 4
@@ -1420,7 +1420,7 @@ Item {
         contextMenu.open(point.x, point.y, items)
     }
 
-    //图片按实际地址猜扩展名，避免把 JPEG 存成 .png
+    // 图片按实际地址猜扩展名，避免把 JPEG 存成 .png
     function beginImageSaveAs(messageId, imageUrl) {
         let suffix = "jpg"
         const text = String(imageUrl || "")
@@ -1441,7 +1441,7 @@ Item {
         root.saveAsMessageId = messageId
         const directory = StandardPaths.writableLocation(StandardPaths.DownloadLocation)
         const target = directory + "/" + (fileName && fileName.length > 0 ? fileName : "文件")
-        //FileDialog 没有独立的建议文件名属性，用 currentFile 同时给出目录与默认名字
+        // FileDialog 没有独立的建议文件名属性，用 currentFile 同时给出目录与默认名字
         saveDialog.currentFile = "file://" + encodeURI(target)
         saveDialog.open()
     }
@@ -1697,7 +1697,7 @@ Item {
         }
     }
 
-    //多选工具条：固定在输入区上方，消息列表相应缩短，不遮住最后一条
+    // 多选工具条：固定在输入区上方，消息列表相应缩短，不遮住最后一条
     Rectangle {
         id: selectionBar
         visible: root.selecting

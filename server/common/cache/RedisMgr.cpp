@@ -2,6 +2,7 @@
 #include <winsock2.h> //MSVC 下 hiredis 只前置声明 timeval，完整定义由 winsock2 提供，且必须早于 windows.h
 #endif
 #include "cache/RedisMgr.h"
+
 #include "config/ConfigMgr.h"
 #include "logging/Log.h"
 
@@ -17,20 +18,19 @@ namespace {
 //建连与命令都要有上限：Redis 不可达时不能让业务线程永久阻塞
 struct timeval ConnectTimeout()
 {
-	return timeval{ 1, 500000 };
+	return timeval{1, 500000};
 }
 
 struct timeval CommandTimeout()
 {
-	return timeval{ 2, 0 };
+	return timeval{2, 0};
 }
 
 //借出的连接必须归还：所有命令实现共用一个守卫，避免每条命令手写 returnConnection
 class BorrowedConnection
 {
 public:
-	explicit BorrowedConnection(RedisConPool& pool)
-		: _pool(pool), _context(pool.getConnection()) {}
+	explicit BorrowedConnection(RedisConPool& pool) : _pool(pool), _context(pool.getConnection()) {}
 
 	~BorrowedConnection()
 	{
@@ -51,14 +51,14 @@ private:
 
 bool IsStatusOk(const redisReply* reply)
 {
-	return reply != nullptr && reply->type == REDIS_REPLY_STATUS && reply->str != nullptr
-		&& (std::strcmp(reply->str, "OK") == 0 || std::strcmp(reply->str, "ok") == 0);
+	return reply != nullptr && reply->type == REDIS_REPLY_STATUS && reply->str != nullptr &&
+	       (std::strcmp(reply->str, "OK") == 0 || std::strcmp(reply->str, "ok") == 0);
 }
 }
 
-RedisConPool::RedisConPool(std::size_t pool_size, const std::string& host, int port,
-	const std::string& pwd)
-	: _pool_size(pool_size == 0 ? 1 : pool_size), _host(host), _pwd(pwd), _port(port)
+RedisConPool::RedisConPool(
+    std::size_t pool_size, const std::string& host, int port, const std::string& pwd)
+    : _pool_size(pool_size == 0 ? 1 : pool_size), _host(host), _pwd(pwd), _port(port)
 {
 	//启动时先尽力建满；建不成的连接由补池线程在 60 秒周期内继续尝试
 	for (std::size_t i = 0; i < _pool_size; ++i) {
@@ -72,7 +72,7 @@ RedisConPool::RedisConPool(std::size_t pool_size, const std::string& host, int p
 				std::unique_lock<std::mutex> lock(_mutex);
 				//两个唤醒来源：停机，或业务线程归还坏连接后请求补池
 				_check_cond.wait_for(lock, std::chrono::seconds(60),
-					[this] { return _stop.load() || _check_requested; });
+				    [this] { return _stop.load() || _check_requested; });
 				if (_stop.load())
 					break;
 				_check_requested = false; //在锁内清除，本轮未补齐的缺口由本轮循环补足
@@ -143,18 +143,19 @@ void RedisConPool::checkThread()
 		}
 
 		auto* reply = static_cast<redisReply*>(redisCommand(context, "PING"));
-		const bool alive = context->err == 0 && reply != nullptr && reply->type != REDIS_REPLY_ERROR;
+		const bool alive =
+		    context->err == 0 && reply != nullptr && reply->type != REDIS_REPLY_ERROR;
 		freeReplyObject(reply);
 
 		{
 			std::lock_guard<std::mutex> lock(_mutex);
 			if (alive) {
 				_idle.push_back(context); //健康连接原样放回
-			}
-			else {
+			} else {
 				//死连接当场销毁并销账，只扣这一条：此刻借出的连接仍计入总数
 				redisFree(context);
-				if (_connection_count > 0) --_connection_count;
+				if (_connection_count > 0)
+					--_connection_count;
 			}
 		}
 	}
@@ -175,9 +176,8 @@ redisContext* RedisConPool::getConnection()
 {
 	std::unique_lock<std::mutex> lock(_mutex);
 	//有界等待：Redis 不可达或连接耗尽时，业务线程必须在有限时间内失败
-	const bool ready = _cond.wait_for(lock, std::chrono::milliseconds(REDIS_POOL_WAIT_MS), [this] {
-		return _stop.load() || !_idle.empty();
-	});
+	const bool ready = _cond.wait_for(lock, std::chrono::milliseconds(REDIS_POOL_WAIT_MS),
+	    [this] { return _stop.load() || !_idle.empty(); });
 	if (_stop.load())
 		return nullptr;
 	if (!ready) {
@@ -185,7 +185,7 @@ redisContext* RedisConPool::getConnection()
 		_check_requested = true;
 		lock.unlock();
 		_check_cond.notify_one();
-		LOG_WARN << "[redis] no connection available, wait timed out";
+		Log::Warn() << "[redis] no connection available, wait timed out";
 		return nullptr;
 	}
 
@@ -204,17 +204,18 @@ void RedisConPool::returnConnection(redisContext* context)
 		std::lock_guard<std::mutex> lock(_mutex);
 		if (_stop.load()) {
 			redisFree(context);
-			if (_connection_count > 0) --_connection_count;
+			if (_connection_count > 0)
+				--_connection_count;
 			return;
 		}
 		if (context->err != 0) {
 			//不可复用的连接不回到队列：先销账并登记补池，通知放到锁外
 			redisFree(context);
-			if (_connection_count > 0) --_connection_count;
+			if (_connection_count > 0)
+				--_connection_count;
 			_check_requested = true;
 			request_check = true;
-		}
-		else {
+		} else {
 			_idle.push_back(context);
 			_cond.notify_one();
 		}
@@ -251,11 +252,9 @@ RedisMgr::RedisMgr()
 	const std::string pool_size = cfg.GetValue("Redis", "PoolSize");
 	//默认 10 条：四个逻辑分片、gRPC 线程与状态上报同时借连接时不会排队
 	const int size = pool_size.empty() ? 10 : std::atoi(pool_size.c_str());
-	_con_pool = std::make_shared<RedisConPool>(
-		static_cast<std::size_t>(size <= 0 ? 10 : size),
-		cfg.GetValue("Redis", "Host"),
-		std::atoi(cfg.GetValue("Redis", "Port").c_str()),
-		cfg.GetValue("Redis", "Passwd"));
+	_con_pool = std::make_shared<RedisConPool>(static_cast<std::size_t>(size <= 0 ? 10 : size),
+	    cfg.GetValue("Redis", "Host"), std::atoi(cfg.GetValue("Redis", "Port").c_str()),
+	    cfg.GetValue("Redis", "Passwd"));
 }
 
 RedisMgr::~RedisMgr()
@@ -298,22 +297,22 @@ bool RedisMgr::SetEx(const std::string& key, const std::string& value, int secon
 		return false;
 
 	//SETEX 一条命令完成写入与设过期，不存在"写成功但没过期时间"的中间态
-	auto* reply = static_cast<redisReply*>(redisCommand(con.get(), "SETEX %s %d %b",
-		key.c_str(), seconds, value.data(), value.size()));
+	auto* reply = static_cast<redisReply*>(redisCommand(
+	    con.get(), "SETEX %s %d %b", key.c_str(), seconds, value.data(), value.size()));
 	const bool ok = IsStatusOk(reply);
 	freeReplyObject(reply);
 	return ok;
 }
 
-// 只延长已有 key 的过期时间，不重写值；key 已过期时返回 false
+//只延长已有 key 的过期时间，不重写值；key 已过期时返回 false
 bool RedisMgr::Expire(const std::string& key, int seconds)
 {
 	BorrowedConnection con(*_con_pool);
 	if (!con)
 		return false;
 
-	auto* reply = static_cast<redisReply*>(redisCommand(con.get(), "EXPIRE %s %d",
-		key.c_str(), seconds));
+	auto* reply =
+	    static_cast<redisReply*>(redisCommand(con.get(), "EXPIRE %s %d", key.c_str(), seconds));
 	const bool ok = reply != nullptr && reply->type == REDIS_REPLY_INTEGER && reply->integer == 1;
 	freeReplyObject(reply);
 	return ok;
@@ -346,8 +345,8 @@ long long RedisMgr::IncrWithTtl(const std::string& key, int seconds)
 	freeReplyObject(reply);
 
 	//窗口键按时间桶命名，重复刷新 TTL 不会延长业务窗口，只保证陈旧键能自动回收
-	auto* expire = static_cast<redisReply*>(redisCommand(con.get(), "EXPIRE %s %d",
-		key.c_str(), seconds));
+	auto* expire =
+	    static_cast<redisReply*>(redisCommand(con.get(), "EXPIRE %s %d", key.c_str(), seconds));
 	freeReplyObject(expire);
 	return value;
 }
@@ -358,8 +357,8 @@ int RedisMgr::SetNxEx(const std::string& key, const std::string& value, int seco
 	if (!con)
 		return -1;
 
-	auto* reply = static_cast<redisReply*>(redisCommand(con.get(), "SET %s %b NX EX %d",
-		key.c_str(), value.data(), value.size(), seconds));
+	auto* reply = static_cast<redisReply*>(redisCommand(
+	    con.get(), "SET %s %b NX EX %d", key.c_str(), value.data(), value.size(), seconds));
 	if (reply == nullptr) {
 		return -1;
 	}
@@ -375,7 +374,7 @@ int RedisMgr::SetNxEx(const std::string& key, const std::string& value, int seco
 }
 
 redisReply* RedisMgr::Eval(const std::string& script, const std::vector<std::string>& keys,
-	const std::vector<std::string>& args)
+    const std::vector<std::string>& args)
 {
 	BorrowedConnection con(*_con_pool);
 	if (!con)
@@ -384,10 +383,13 @@ redisReply* RedisMgr::Eval(const std::string& script, const std::vector<std::str
 	//EVAL 参数按 脚本 / key 数量 / keys / args 拼接，全部走 Argv 以支持任意长度的值
 	std::vector<const char*> argv;
 	std::vector<std::size_t> argvlen;
-	argv.push_back("EVAL"); argvlen.push_back(4);
-	argv.push_back(script.c_str()); argvlen.push_back(script.size());
+	argv.push_back("EVAL");
+	argvlen.push_back(4);
+	argv.push_back(script.c_str());
+	argvlen.push_back(script.size());
 	const std::string key_count = std::to_string(keys.size());
-	argv.push_back(key_count.c_str()); argvlen.push_back(key_count.size());
+	argv.push_back(key_count.c_str());
+	argvlen.push_back(key_count.size());
 	for (const auto& key : keys) {
 		argv.push_back(key.c_str());
 		argvlen.push_back(key.size());
@@ -397,8 +399,8 @@ redisReply* RedisMgr::Eval(const std::string& script, const std::vector<std::str
 		argvlen.push_back(arg.size());
 	}
 
-	return static_cast<redisReply*>(redisCommandArgv(con.get(),
-		static_cast<int>(argv.size()), argv.data(), argvlen.data()));
+	return static_cast<redisReply*>(
+	    redisCommandArgv(con.get(), static_cast<int>(argv.size()), argv.data(), argvlen.data()));
 }
 
 bool RedisMgr::HGetAll(const std::string& key, std::map<std::string, std::string>& fields)
@@ -414,7 +416,7 @@ bool RedisMgr::HGetAll(const std::string& key, std::map<std::string, std::string
 		fields.clear();
 		for (std::size_t i = 0; i + 1 < reply->elements; i += 2)
 			fields.emplace(std::string(reply->element[i]->str, reply->element[i]->len),
-				std::string(reply->element[i + 1]->str, reply->element[i + 1]->len));
+			    std::string(reply->element[i + 1]->str, reply->element[i + 1]->len));
 	}
 	freeReplyObject(reply);
 	return ok;

@@ -205,7 +205,7 @@ Item {
         }
     }
 
-    //多选态覆盖整行：点任意位置切换选中，左侧圆形勾选给明确反馈
+    // 多选态覆盖整行：点任意位置切换选中，左侧圆形勾选给明确反馈
     Item {
         id: selectOverlay
         anchors.fill: parent

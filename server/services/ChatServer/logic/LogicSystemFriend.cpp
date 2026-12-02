@@ -1,32 +1,44 @@
 #include "logic/LogicSystem.h"
-#include "protocol/AccountState.h"
-#include "storage/UserCache.h"
-#include "storage/MysqlDao.h"
-#include "protocol/JsonUtil.h"
-#include "cache/RedisMgr.h"
-#include "session/UserMgr.h"
-#include "session/SessionRouter.h"
-#include "rpc/ChatGrpcClient.h"
+
 #include "config/ConfigMgr.h"
+#include "logging/Log.h"
+#include "logic/ChatLimits.h"
+#include "protocol/Protocol.h"
+#include "protocol/JsonUtil.h"
+#include "rpc/ChatGrpcClient.h"
+#include "session/SessionRouter.h"
+#include "session/UserMgr.h"
+#include "storage/MysqlDao.h"
+#include "storage/UserCache.h"
+#include "util/Defer.h"
+
 #include <cctype>
 #include <charconv>
-#include "logging/Log.h"
+#include <cstddef>
+#include <ctime>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace {
+constexpr int kMaxNickLen = 20; //昵称最多 20 个字符，界面的输入上限与这里保持一致
+constexpr int kMaxDescLen = 60; //个性签名最多 60 个字符
+
 //加好友双方各自的第一句：申请方留言为空时用默认值，同意方固定发通过语
 constexpr const char* kDefaultFriendWelcome = "你好，很高兴认识你";
 constexpr const char* kDefaultApproveWelcome = "好友验证通过了，随时可以找我聊天";
 } // namespace
 
-void LogicSystem::SearchInfo(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::SearchInfo(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 	const std::string query = root["uid"].asString(); //纯数字按 uid，否则按用户名
 
 	Json::Value rtvalue;
-	Defer defer([&rtvalue, session]() {
-		session->Send(JsonToCompact(rtvalue), ID_SEARCH_USER_RSP);
-	});
+	Defer defer(
+	    [&rtvalue, session]() { session->Send(JsonToCompact(rtvalue), ID_SEARCH_USER_RSP); });
 
 	//搜索只返回公开资料：邮箱属于账号信息，不随搜索结果下发
 	UserInfo target_info;
@@ -36,8 +48,7 @@ void LogicSystem::SearchInfo(std::shared_ptr<CSession> session,
 		auto [end, error] = std::from_chars(query.data(), query.data() + query.size(), target_uid);
 		if (error == std::errc{} && end == query.data() + query.size() && target_uid > 0)
 			found = usercache::Get(target_uid, target_info);
-	}
-	else {
+	} else {
 		found = usercache::GetByName(query, target_info);
 	}
 	if (!found || target_info.name == ClosedAccountName(target_info.uid)) {
@@ -57,13 +68,14 @@ void LogicSystem::SearchInfo(std::shared_ptr<CSession> session,
 	//只有库里两行都在才算好友，否则搜索页会一直显示"发消息"而无法重新申请
 	const int me = session->GetUserId();
 	if (me > 0) {
-		rtvalue["relation"] = target_info.uid == me ? -1
-			: MysqlDao::GetInstance()->GetFriendRelation(me, target_info.uid);
+		rtvalue["relation"] = target_info.uid == me
+		                          ? -1
+		                          : MysqlDao::GetInstance()->GetFriendRelation(me, target_info.uid);
 	}
 }
 
-void LogicSystem::AddFriendApply(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::AddFriendApply(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 	//从解析后的Json对象中获取申请添加好友的相关信息
 	auto uid = root["uid"].asInt();
@@ -85,7 +97,7 @@ void LogicSystem::AddFriendApply(std::shared_ptr<CSession> session,
 		std::string return_str = JsonToCompact(rtvalue);
 		//通过会话对象发送消息给客户端, 消息ID为申请添加好友回包
 		session->Send(return_str, ID_ADD_FRIEND_RSP);
-		});
+	});
 
 	//目标必须存在；已经是好友时按幂等成功处理，避免重复申请再写一遍欢迎语
 	UserInfo target_info;
@@ -100,19 +112,19 @@ void LogicSystem::AddFriendApply(std::shared_ptr<CSession> session,
 	if (MysqlDao::GetInstance()->IsMutualFriend(uid, touid))
 		return;
 
-    const auto result = MysqlDao::GetInstance()->AddFriendApply(uid, touid, welcome, bakname, tags);
-    if (result != ErrorCodes::Success) {
-        rtvalue["error"] = result;
-        return;
-    }
+	const auto result = MysqlDao::GetInstance()->AddFriendApply(uid, touid, welcome, bakname, tags);
+	if (result != ErrorCodes::Success) {
+		rtvalue["error"] = result;
+		return;
+	}
 
 	//目标用户未在线时不推送：申请已经写入数据库，对方登录后能在申请列表里看到
 	std::string to_ip_value;
 	if (!SessionRouter::Inst().Lookup(touid, to_ip_value)) {
-		LOG_DEBUG << "[friend] apply stored, target offline uid=" << touid;
+		Log::Debug() << "[friend] apply stored, target offline uid=" << touid;
 		return;
 	}
-	LOG_DEBUG << "[friend] apply uid=" << uid << " target=" << touid << " route=" << to_ip_value;
+	Log::Debug() << "[friend] apply uid=" << uid << " target=" << touid << " route=" << to_ip_value;
 
 	//从配置文件中获取自身服务器的名称
 	auto& cfg = ConfigMgr::Inst();
@@ -123,11 +135,12 @@ void LogicSystem::AddFriendApply(std::shared_ptr<CSession> session,
 
 	//如果目标用户在当前服务器上
 	if (to_ip_value == self_name) {
-		auto session = UserMgr::GetInstance()->GetSession(touid); //从UserMgr中获取目标用户的会话对象
+		auto session =
+		    UserMgr::GetInstance()->GetSession(touid); //从UserMgr中获取目标用户的会话对象
 		//如果目标用户的会话对象存在，说明目标用户在线，直接发送通知给对方
 		if (!session) {
 			//路由说有会话、本机却找不到：缓存与真实状态不一致，失效后下次重新问
-			LOG_DEBUG << "[friend] route hit but session missing uid=" << touid;
+			Log::Debug() << "[friend] route hit but session missing uid=" << touid;
 			SessionRouter::Inst().Invalidate(touid);
 			return;
 		}
@@ -143,7 +156,7 @@ void LogicSystem::AddFriendApply(std::shared_ptr<CSession> session,
 		}
 		std::string return_str = JsonToCompact(notify);
 		//通过会话对象发送消息给目标用户, 消息ID为通知添加好友请求
-		LOG_DEBUG << "[friend] notify local uid=" << touid;
+		Log::Debug() << "[friend] notify local uid=" << touid;
 		session->Send(return_str, ID_NOTIFY_ADD_FRIEND_REQ);
 		return;
 	}
@@ -164,15 +177,15 @@ void LogicSystem::AddFriendApply(std::shared_ptr<CSession> session,
 	ChatGrpcClient::GetInstance()->NotifyAddFriend(to_ip_value, add_req);
 }
 
-void LogicSystem::AuthFriendApply(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::AuthFriendApply(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 
 	auto uid = root["fromuid"].asInt();
 	auto touid = root["touid"].asInt();
 	auto back_name = root["back"].asString();
 
-	Json::Value  rtvalue;
+	Json::Value rtvalue;
 	rtvalue["error"] = ErrorCodes::Success;
 	UserInfo user_info;
 
@@ -183,31 +196,30 @@ void LogicSystem::AuthFriendApply(std::shared_ptr<CSession> session,
 		rtvalue["icon"] = user_info.icon;
 		rtvalue["sex"] = user_info.sex;
 		rtvalue["uid"] = touid;
-	}
-	else {
+	} else {
 		rtvalue["error"] = ErrorCodes::UidInvalid;
 	}
-
 
 	Defer defer([&rtvalue, session]() {
 		std::string return_str = JsonToCompact(rtvalue);
 		session->Send(return_str, ID_AUTH_FRIEND_RSP);
-		});
+	});
 
-    if (!b_info) return;
-    //DAO在同一事务中检查申请、确认状态并建立双向好友关系，只有提交成功后才通知对方
-    std::string apply_desc;
-    std::string peer_back; //申请方当初给通过方设的备注，回传给申请方本地显示
-    std::vector<std::string> peer_tags; //申请方当初选的分组，同样回传
-    //同意弹层可以直接选分组：自己这一侧的好友关系里存下来，不必等通过后再补
-    std::vector<std::string> my_tags;
-    for (const auto& tag : root["tags"]) {
-        if (tag.isString() && !tag.asString().empty())
-            my_tags.push_back(tag.asString());
-    }
+	if (!b_info)
+		return;
+	//DAO在同一事务中检查申请、确认状态并建立双向好友关系，只有提交成功后才通知对方
+	std::string apply_desc;
+	std::string peer_back; //申请方当初给通过方设的备注，回传给申请方本地显示
+	std::vector<std::string> peer_tags; //申请方当初选的分组，同样回传
+	//同意弹层可以直接选分组：自己这一侧的好友关系里存下来，不必等通过后再补
+	std::vector<std::string> my_tags;
+	for (const auto& tag : root["tags"]) {
+		if (tag.isString() && !tag.asString().empty())
+			my_tags.push_back(tag.asString());
+	}
 	bool first_approve = false;
-	if (!MysqlDao::GetInstance()->AddFriend(uid, touid, back_name, my_tags, apply_desc,
-        peer_back, peer_tags, first_approve)) {
+	if (!MysqlDao::GetInstance()->AddFriend(
+	        uid, touid, back_name, my_tags, apply_desc, peer_back, peer_tags, first_approve)) {
 		rtvalue["error"] = ErrorCodes::RPCFailed;
 		return;
 	}
@@ -218,7 +230,8 @@ void LogicSystem::AuthFriendApply(std::shared_ptr<CSession> session,
 	if (thread_id > 0)
 		rtvalue["thread_id"] = Json::Int64(thread_id);
 	else
-		LOG_ERROR << "create private chat failed, friend relation kept: " << uid << " - " << touid;
+		Log::Error() << "create private chat failed, friend relation kept: " << uid << " - "
+		             << touid;
 
 	//重复同意（例如连点两次）只回成功：关系与欢迎语都已经写过，再写会造出重复消息
 	if (!first_approve)
@@ -234,17 +247,17 @@ void LogicSystem::AuthFriendApply(std::shared_ptr<CSession> session,
 		//client_msg_id 带上通过时间：删好友后重新通过会复用同一对 uid，
 		//固定 ID 会被唯一键挡掉，申请方就再也收不到新的通过语
 		const std::string stamp = std::to_string(std::time(nullptr));
-		const std::string applicant_id = "friend-welcome-" + std::to_string(touid) + "-"
-			+ std::to_string(uid) + "-" + stamp;
-		const std::string approver_id = "friend-welcome-" + std::to_string(uid) + "-"
-			+ std::to_string(touid) + "-" + stamp;
+		const std::string applicant_id =
+		    "friend-welcome-" + std::to_string(touid) + "-" + std::to_string(uid) + "-" + stamp;
+		const std::string approver_id =
+		    "friend-welcome-" + std::to_string(uid) + "-" + std::to_string(touid) + "-" + stamp;
 		//先写申请方的留言，再写同意方的默认句，message_id 顺序就是聊天里的显示顺序
-		if (!MysqlDao::GetInstance()->SaveChatMessages(touid, uid, thread_id,
-			{{applicant_id, applicant_welcome, 0}}, applicant_msgs))
-			LOG_ERROR << "save applicant welcome failed: " << applicant_id;
-		if (!MysqlDao::GetInstance()->SaveChatMessages(uid, touid, thread_id,
-			{{approver_id, kDefaultApproveWelcome, 0}}, approver_msgs))
-			LOG_ERROR << "save approver welcome failed: " << approver_id;
+		if (!MysqlDao::GetInstance()->SaveChatMessages(
+		        touid, uid, thread_id, {{applicant_id, applicant_welcome, 0}}, applicant_msgs))
+			Log::Error() << "save applicant welcome failed: " << applicant_id;
+		if (!MysqlDao::GetInstance()->SaveChatMessages(
+		        uid, touid, thread_id, {{approver_id, kDefaultApproveWelcome, 0}}, approver_msgs))
+			Log::Error() << "save approver welcome failed: " << approver_id;
 	}
 
 	//同一条欢迎消息对两个客户端的方向不同: 自己发的算已发送, 对方发的算未读
@@ -262,18 +275,18 @@ void LogicSystem::AuthFriendApply(std::shared_ptr<CSession> session,
 	};
 	//同意方视角：申请方的留言是收到的未读，自己的默认句是已发送
 	Json::Value approver_view(Json::arrayValue);
-	for (const auto &message : applicant_msgs)
+	for (const auto& message : applicant_msgs)
 		append_welcome(approver_view, message, 3);
-	for (const auto &message : approver_msgs)
+	for (const auto& message : approver_msgs)
 		append_welcome(approver_view, message, 1);
 	if (approver_view.size() > 0)
 		rtvalue["welcome_msgs"] = approver_view;
 
 	//申请方视角：自己的留言是已发送，同意方的默认句是收到的未读
 	Json::Value applicant_view(Json::arrayValue);
-	for (const auto &message : applicant_msgs)
+	for (const auto& message : applicant_msgs)
 		append_welcome(applicant_view, message, 1);
-	for (const auto &message : approver_msgs)
+	for (const auto& message : approver_msgs)
 		append_welcome(applicant_view, message, 3);
 
 	//通过好友的关系已经落库，对方不在线时跳过推送，登录后拉取即可
@@ -288,7 +301,7 @@ void LogicSystem::AuthFriendApply(std::shared_ptr<CSession> session,
 		auto session = UserMgr::GetInstance()->GetSession(touid);
 		if (session) {
 			//在内存中则直接发送通知对方
-			Json::Value  notify;
+			Json::Value notify;
 			notify["error"] = ErrorCodes::Success;
 			notify["fromuid"] = uid;
 			notify["touid"] = touid;
@@ -305,11 +318,9 @@ void LogicSystem::AuthFriendApply(std::shared_ptr<CSession> session,
 				notify["nick"] = applicant.nick;
 				notify["icon"] = applicant.icon;
 				notify["sex"] = applicant.sex;
-			}
-			else {
+			} else {
 				notify["error"] = ErrorCodes::UidInvalid;
 			}
-
 
 			std::string return_str = JsonToCompact(notify);
 			session->Send(return_str, ID_NOTIFY_AUTH_FRIEND_REQ);
@@ -325,8 +336,8 @@ void LogicSystem::AuthFriendApply(std::shared_ptr<CSession> session,
 		auth_req.add_tags(tag);
 	if (thread_id > 0)
 		auth_req.set_thread_id(thread_id);
-	for (const auto &item : applicant_view) {
-		auto *welcome = auth_req.add_welcome_msgs();
+	for (const auto& item : applicant_view) {
+		auto* welcome = auth_req.add_welcome_msgs();
 		welcome->set_msgid(item["msgid"].asString());
 		welcome->set_msgcontent(item["content"].asString());
 		welcome->set_message_id(item["message_id"].asInt64());
@@ -339,15 +350,14 @@ void LogicSystem::AuthFriendApply(std::shared_ptr<CSession> session,
 	ChatGrpcClient::GetInstance()->NotifyAuthFriend(to_ip_value, auth_req);
 }
 
-void LogicSystem::UpdateProfile(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::UpdateProfile(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 
 	Json::Value rtvalue;
 	rtvalue["error"] = ErrorCodes::Success;
-	Defer defer([&rtvalue, session]() {
-		session->Send(JsonToCompact(rtvalue), ID_UPDATE_PROFILE_RSP);
-		});
+	Defer defer(
+	    [&rtvalue, session]() { session->Send(JsonToCompact(rtvalue), ID_UPDATE_PROFILE_RSP); });
 
 	//操作者只认会话绑定的uid, 请求体里不带uid, 客户端伪造就改不到别人的资料
 	const int uid = session->GetUserId();
@@ -360,7 +370,7 @@ void LogicSystem::UpdateProfile(std::shared_ptr<CSession> session,
 	const std::string desc = root["desc"].asString();
 	const int sex = root["sex"].asInt();
 	//长度按UTF-8字符数再校验一次, 避免绕过界面直接发超长内容把列写坏
-	if (Utf8CharCount(nick) > MAX_NICK_LEN || Utf8CharCount(desc) > MAX_DESC_LEN) {
+	if (Utf8CharCount(nick) > kMaxNickLen || Utf8CharCount(desc) > kMaxDescLen) {
 		rtvalue["error"] = ErrorCodes::Error_Json;
 		return;
 	}
@@ -451,15 +461,15 @@ void LogicSystem::NotifyFriendsProfileChanged(int uid)
 }
 
 //修改自己给某个好友设的备注: 只写自己这一侧, 对方那边的备注不受影响
-void LogicSystem::UpdateFriendRemark(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::UpdateFriendRemark(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 
 	Json::Value rtvalue;
 	rtvalue["error"] = ErrorCodes::Success;
 	Defer defer([&rtvalue, session]() {
 		session->Send(JsonToCompact(rtvalue), ID_UPDATE_FRIEND_REMARK_RSP);
-		});
+	});
 
 	const int self_uid = session->GetUserId();
 	const int friend_uid = root["touid"].asInt();
@@ -473,14 +483,14 @@ void LogicSystem::UpdateFriendRemark(std::shared_ptr<CSession> session,
 		return;
 	}
 	//备注与昵称共用同一个长度上限, 清空备注同样允许
-	if (Utf8CharCount(remark) > MAX_NICK_LEN) {
+	if (Utf8CharCount(remark) > kMaxNickLen) {
 		rtvalue["error"] = ErrorCodes::Error_Json;
 		return;
 	}
 
 	//返回值区分“不是好友”和“数据库错误”, 前者不能落成成功回包
-	const int result = MysqlDao::GetInstance()->UpdateFriendRemark(self_uid, friend_uid, remark,
-		tags);
+	const int result =
+	    MysqlDao::GetInstance()->UpdateFriendRemark(self_uid, friend_uid, remark, tags);
 	if (result == 0) {
 		rtvalue["error"] = ErrorCodes::UidInvalid;
 		return;
@@ -499,16 +509,15 @@ void LogicSystem::UpdateFriendRemark(std::shared_ptr<CSession> session,
 }
 
 //按 uid 取好友最新资料: 昵称和个性签名会被本人随时修改, 客户端打开会话或资料页时刷新一次
-void LogicSystem::GetProfile(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::GetProfile(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 	const int touid = root["touid"].asInt();
 
 	Json::Value rtvalue;
 	rtvalue["error"] = ErrorCodes::Success;
-	Defer defer([&rtvalue, session]() {
-		session->Send(JsonToCompact(rtvalue), ID_GET_PROFILE_RSP);
-		});
+	Defer defer(
+	    [&rtvalue, session]() { session->Send(JsonToCompact(rtvalue), ID_GET_PROFILE_RSP); });
 
 	//只查公开资料, 不返回邮箱与密码; 目标不是好友也允许, 搜索结果同样需要
 	UserInfo user_info;
@@ -526,17 +535,16 @@ void LogicSystem::GetProfile(std::shared_ptr<CSession> session,
 	rtvalue["icon"] = user_info.icon;
 }
 
-void LogicSystem::DeleteFriend(std::shared_ptr<CSession> session,
-	const short&, const Json::Value& root)
+void LogicSystem::DeleteFriend(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 	const int touid = root["touid"].asInt();
 
 	Json::Value rtvalue;
 	rtvalue["error"] = ErrorCodes::Success;
 	rtvalue["uid"] = touid; //失败时也带回来，客户端才能把乐观移除的那一行恢复
-	Defer defer([&rtvalue, session]() {
-		session->Send(JsonToCompact(rtvalue), ID_DELETE_FRIEND_RSP);
-		});
+	Defer defer(
+	    [&rtvalue, session]() { session->Send(JsonToCompact(rtvalue), ID_DELETE_FRIEND_RSP); });
 
 	const int uid = session->GetUserId();
 	if (uid <= 0) {
@@ -559,7 +567,8 @@ void LogicSystem::DeleteFriend(std::shared_ptr<CSession> session,
 
 bool LogicSystem::isPureDigit(const std::string& str)
 {
-    if (str.empty()) return false;
+	if (str.empty())
+		return false;
 	for (unsigned char c : str) {
 		//如果字符串中的某个字符不是数字，则返回false，说明字符串不是纯数字
 		if (!std::isdigit(c)) {
@@ -575,7 +584,8 @@ bool LogicSystem::GetFriendApplyInfo(int to_uid, std::vector<std::shared_ptr<App
 	return MysqlDao::GetInstance()->GetApplyList(to_uid, list, 0, 10);
 }
 
-void LogicSystem::ListFriends(std::shared_ptr<CSession> session, const short&, const Json::Value& root)
+void LogicSystem::ListFriends(
+    std::shared_ptr<CSession> session, const short&, const Json::Value& root)
 {
 	constexpr int limit = 35;
 	const int after = root["after_uid"].asInt();
@@ -604,7 +614,7 @@ void LogicSystem::ListFriends(std::shared_ptr<CSession> session, const short&, c
 			for (const auto& tag : user->tags)
 				item["tags"].append(tag);
 			bytes += JsonToCompact(item).size() + 1;
-			if (bytes >= MAX_RESPONSE_LEN) {
+			if (bytes >= wire::chatResponseBytes) {
 				response["load_more"] = true;
 				break;
 			}

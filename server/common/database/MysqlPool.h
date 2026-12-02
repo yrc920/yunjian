@@ -1,9 +1,9 @@
 #pragma once
-// MySQL 连接池与借出句柄
+//MySQL 连接池与借出句柄
 //
-// 借出即 RAII：Acquire() 返回的句柄在析构时自动归还，调用方不需要写归还语句。
-// 归还时由池判断连接能否复用——deadline 取消过的会话标记为污染，直接丢弃并补建。
-// 取连接前先过健康熔断，数据库整体不响应时立即失败而不是排队等满一个 deadline。
+//借出即 RAII：Acquire() 返回的句柄在析构时自动归还，调用方不需要写归还语句。
+//归还时由池判断连接能否复用——deadline 取消过的会话标记为污染，直接丢弃并补建。
+//取连接前先过健康熔断，数据库整体不响应时立即失败而不是排队等满一个 deadline。
 
 #include "database/MysqlSession.h"
 
@@ -25,7 +25,8 @@ MysqlPoolOptions MysqlPoolOptionsFromConfig(int default_pool_size, const std::st
 class MysqlPool;
 
 //池里借出的一条连接：不可拷贝，析构即归还
-class MysqlConnection {
+class MysqlConnection
+{
 public:
 	MysqlConnection() = default;
 	MysqlConnection(MysqlPool* pool, std::unique_ptr<MysqlSession> session);
@@ -48,7 +49,8 @@ private:
 	std::unique_ptr<MysqlSession> _session;
 };
 
-class MysqlPool {
+class MysqlPool
+{
 public:
 	explicit MysqlPool(MysqlPoolOptions options);
 	~MysqlPool();

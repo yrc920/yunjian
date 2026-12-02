@@ -1,13 +1,19 @@
 #include "localstore.h"
-#include "userdata.h"
-#include "log.h"
 
-#include <QDateTime>
-#include <QSqlError>
-#include <QUuid>
+#include "core/log.h"
+#include "core/state/chatdata.h"
 
-#include <QSqlQuery>
 #include <algorithm>
+#include <QDateTime>
+#include <QLoggingCategory>
+#include <QSqlDatabase>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QString>
+#include <QStringList>
+#include <QUuid>
+#include <QVariant>
+#include <QVector>
 
 namespace {
 //所有消息查询共用一份列清单，保证字段顺序与 readMessage 一一对应
@@ -18,7 +24,8 @@ const char *kMessageColumns =
 constexpr int kMessageColumnCount = 19;
 
 StoredMessage readMessage(const QSqlQuery &query)
-{    StoredMessage message;
+{
+    StoredMessage message;
     message.server_id = query.value(0).toLongLong();
     message.client_msg_id = query.value(1).toString();
     message.thread_id = query.value(2).toLongLong();
@@ -49,9 +56,9 @@ void LocalStore::EnsureThread(qint64 thread_id, int thread_type, int peer_uid)
     QSqlQuery query(_db);
     //只补行，不覆盖已有类型：预览、未读这些调用点并不知道会话是单聊还是群聊，
     //让它们带上默认值去写会把群会话改成单聊
-    query.prepare(QStringLiteral(
-        "INSERT INTO thread(thread_id, thread_type, peer_uid) VALUES(?, ?, ?) "
-        "ON CONFLICT(thread_id) DO NOTHING"));
+    query.prepare(
+        QStringLiteral("INSERT INTO thread(thread_id, thread_type, peer_uid) VALUES(?, ?, ?) "
+                       "ON CONFLICT(thread_id) DO NOTHING"));
     query.addBindValue(thread_id);
     query.addBindValue(thread_type);
     query.addBindValue(peer_uid);
@@ -77,14 +84,14 @@ void LocalStore::SaveThreadTime(qint64 thread_id, qint64 last_time)
 
 //列表预览：只保留最后一条的形状，足够渲染"谁说了什么"，不必存整条消息
 void LocalStore::SaveThreadPreview(qint64 thread_id, qint64 last_time, const QString &text,
-                                   int type, int sender, const QString &file_name, bool recalled)
+    int type, int sender, const QString &file_name, bool recalled)
 {
     if (!IsOpen() || thread_id <= 0)
         return;
     QSqlQuery query(_db);
-    query.prepare(QStringLiteral(
-        "UPDATE thread SET last_time = ?, last_text = ?, last_type = ?, "
-        "last_sender = ?, last_name = ?, last_recalled = ? WHERE thread_id = ?"));
+    query.prepare(
+        QStringLiteral("UPDATE thread SET last_time = ?, last_text = ?, last_type = ?, "
+                       "last_sender = ?, last_name = ?, last_recalled = ? WHERE thread_id = ?"));
     query.addBindValue(last_time);
     query.addBindValue(textValue(text));
     query.addBindValue(type);
@@ -103,10 +110,10 @@ void LocalStore::RefreshThreadPreview(qint64 thread_id)
     if (!IsOpen() || thread_id <= 0)
         return;
     QSqlQuery query(_db);
-    query.prepare(QStringLiteral(
-        "SELECT msg_type, content, sender_id, created_at, file_name, recalled "
-        "FROM message WHERE thread_id = ? "
-        "ORDER BY (server_id IS NULL) DESC, server_id DESC, id DESC LIMIT 1"));
+    query.prepare(
+        QStringLiteral("SELECT msg_type, content, sender_id, created_at, file_name, recalled "
+                       "FROM message WHERE thread_id = ? "
+                       "ORDER BY (server_id IS NULL) DESC, server_id DESC, id DESC LIMIT 1"));
     query.addBindValue(thread_id);
     if (!query.exec()) {
         logError(query);
@@ -138,8 +145,7 @@ void LocalStore::SaveThreadUnread(qint64 thread_id, int unread, bool at_me)
     if (!IsOpen() || thread_id <= 0)
         return;
     QSqlQuery query(_db);
-    query.prepare(QStringLiteral(
-        "UPDATE thread SET unread = ?, at_me = ? WHERE thread_id = ?"));
+    query.prepare(QStringLiteral("UPDATE thread SET unread = ?, at_me = ? WHERE thread_id = ?"));
     query.addBindValue(qMax(0, unread));
     query.addBindValue(at_me ? 1 : 0);
     query.addBindValue(thread_id);
@@ -165,8 +171,8 @@ void LocalStore::SaveThreadFlags(qint64 thread_id, bool pinned, bool muted, bool
     if (!IsOpen() || thread_id <= 0)
         return;
     QSqlQuery query(_db);
-    query.prepare(QStringLiteral(
-        "UPDATE thread SET pinned = ?, muted = ?, hidden = ? WHERE thread_id = ?"));
+    query.prepare(
+        QStringLiteral("UPDATE thread SET pinned = ?, muted = ?, hidden = ? WHERE thread_id = ?"));
     query.addBindValue(pinned ? 1 : 0);
     query.addBindValue(muted ? 1 : 0);
     query.addBindValue(hidden ? 1 : 0);
@@ -251,14 +257,15 @@ bool LocalStore::IsMessageHidden(qint64 thread_id, const QString &client_id) con
     if (!IsOpen() || thread_id <= 0 || client_id.isEmpty())
         return false;
     QSqlQuery query(_db);
-    query.prepare(QStringLiteral("SELECT 1 FROM hidden_message WHERE thread_id=? AND client_msg_id=?"));
+    query.prepare(
+        QStringLiteral("SELECT 1 FROM hidden_message WHERE thread_id=? AND client_msg_id=?"));
     query.addBindValue(thread_id);
     query.addBindValue(client_id);
     return query.exec() && query.next();
 }
 
 bool LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
-                              const QVector<StoredMessage> &batch, qint64 cursor, bool changes)
+    const QVector<StoredMessage> &batch, qint64 cursor, bool changes)
 {
     if (!IsOpen() || thread_id <= 0 || (batch.isEmpty() && cursor <= 0))
         return false;
@@ -329,8 +336,11 @@ bool LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
     if (ok && cursor > 0) {
         const qint64 now = QDateTime::currentSecsSinceEpoch();
         QSqlQuery bump(_db);
-        const QString field = changes ? QStringLiteral("change_cursor") : QStringLiteral("sync_cursor");
-        bump.prepare(QStringLiteral("UPDATE thread SET %1=MAX(?, %1), synced_at=? WHERE thread_id=?").arg(field));
+        const QString field =
+            changes ? QStringLiteral("change_cursor") : QStringLiteral("sync_cursor");
+        bump.prepare(
+            QStringLiteral("UPDATE thread SET %1=MAX(?, %1), synced_at=? WHERE thread_id=?")
+                .arg(field));
         bump.addBindValue(cursor);
         bump.addBindValue(now);
         bump.addBindValue(thread_id);
@@ -348,16 +358,16 @@ bool LocalStore::SaveMessages(qint64 thread_id, int thread_type, int peer_uid,
     return false;
 }
 
-void LocalStore::SaveMessage(qint64 thread_id, int thread_type, int peer_uid,
-                             const StoredMessage &message)
+void LocalStore::SaveMessage(
+    qint64 thread_id, int thread_type, int peer_uid, const StoredMessage &message)
 {
     SaveMessages(thread_id, thread_type, peer_uid, QVector<StoredMessage>{message}, 0);
 }
 
 //回执补号：先尝试就地更新占位行；若唯一索引冲突（同步已先落库），
 //留下同步那条、删掉本地占位，避免出现两条同样的消息
-void LocalStore::UpdateMessageAck(qint64 thread_id, const QString &client_msg_id,
-                                  qint64 server_id, qint64 created_at, int status)
+void LocalStore::UpdateMessageAck(
+    qint64 thread_id, const QString &client_msg_id, qint64 server_id, qint64 created_at, int status)
 {
     if (!IsOpen() || thread_id <= 0 || client_msg_id.isEmpty())
         return;
@@ -430,9 +440,9 @@ void LocalStore::MarkReadTo(qint64 thread_id, int self_uid, qint64 up_to_message
     if (!IsOpen() || thread_id <= 0 || self_uid <= 0 || up_to_message_id <= 0)
         return;
     QSqlQuery query(_db);
-    query.prepare(QStringLiteral(
-        "UPDATE message SET status = 4, is_read = 1 "
-        "WHERE thread_id = ? AND sender_id = ? AND server_id <= ? AND is_read = 0"));
+    query.prepare(
+        QStringLiteral("UPDATE message SET status = 4, is_read = 1 "
+                       "WHERE thread_id = ? AND sender_id = ? AND server_id <= ? AND is_read = 0"));
     query.addBindValue(thread_id);
     query.addBindValue(self_uid);
     query.addBindValue(up_to_message_id);
@@ -445,8 +455,7 @@ void LocalStore::DeleteMessage(qint64 thread_id, const QString &client_msg_id)
     if (!IsOpen() || thread_id <= 0 || client_msg_id.isEmpty())
         return;
     QSqlQuery query(_db);
-    query.prepare(QStringLiteral(
-        "DELETE FROM message WHERE thread_id = ? AND client_msg_id = ?"));
+    query.prepare(QStringLiteral("DELETE FROM message WHERE thread_id = ? AND client_msg_id = ?"));
     query.addBindValue(thread_id);
     query.addBindValue(textValue(client_msg_id));
     if (!query.exec()) {
@@ -458,8 +467,8 @@ void LocalStore::DeleteMessage(qint64 thread_id, const QString &client_msg_id)
 }
 
 //批量删除本机消息：服务端消息号与未回执消息的客户端 ID 分别处理，事务内一次完成
-void LocalStore::DeleteMessages(qint64 thread_id, const QVector<qint64> &server_ids,
-                                const QStringList &client_ids)
+void LocalStore::DeleteMessages(
+    qint64 thread_id, const QVector<qint64> &server_ids, const QStringList &client_ids)
 {
     if (!IsOpen() || thread_id <= 0 || (server_ids.isEmpty() && client_ids.isEmpty()))
         return;
@@ -471,9 +480,9 @@ void LocalStore::DeleteMessages(qint64 thread_id, const QVector<qint64> &server_
 
     bool ok = true;
     QSqlQuery hideServer(_db);
-    hideServer.prepare(QStringLiteral(
-        "INSERT OR IGNORE INTO hidden_message SELECT thread_id, client_msg_id "
-        "FROM message WHERE thread_id=? AND server_id=? AND client_msg_id<>''"));
+    hideServer.prepare(
+        QStringLiteral("INSERT OR IGNORE INTO hidden_message SELECT thread_id, client_msg_id "
+                       "FROM message WHERE thread_id=? AND server_id=? AND client_msg_id<>''"));
     QSqlQuery hideClient(_db);
     hideClient.prepare(QStringLiteral("INSERT OR IGNORE INTO hidden_message VALUES(?, ?)"));
     for (const qint64 server_id : server_ids) {
@@ -487,8 +496,7 @@ void LocalStore::DeleteMessages(qint64 thread_id, const QVector<qint64> &server_
             break;
         }
         QSqlQuery query(_db);
-        query.prepare(QStringLiteral(
-            "DELETE FROM message WHERE thread_id = ? AND server_id = ?"));
+        query.prepare(QStringLiteral("DELETE FROM message WHERE thread_id = ? AND server_id = ?"));
         query.addBindValue(thread_id);
         query.addBindValue(server_id);
         if (!query.exec()) {
@@ -509,8 +517,8 @@ void LocalStore::DeleteMessages(qint64 thread_id, const QVector<qint64> &server_
                 break;
             }
             QSqlQuery query(_db);
-            query.prepare(QStringLiteral(
-                "DELETE FROM message WHERE thread_id = ? AND client_msg_id = ?"));
+            query.prepare(
+                QStringLiteral("DELETE FROM message WHERE thread_id = ? AND client_msg_id = ?"));
             query.addBindValue(thread_id);
             query.addBindValue(textValue(client_id));
             if (!query.exec()) {
@@ -618,7 +626,8 @@ QVector<StoredMessage> LocalStore::LoadNewest(qint64 thread_id, int limit, bool 
     QSqlQuery query(_db);
     query.prepare(QStringLiteral("SELECT %1 FROM message WHERE thread_id = ? "
                                  "AND server_id IS NULL ORDER BY id DESC "
-                                 "LIMIT ?").arg(QString::fromLatin1(kMessageColumns)));
+                                 "LIMIT ?")
+            .arg(QString::fromLatin1(kMessageColumns)));
     query.addBindValue(thread_id);
     query.addBindValue(limit + 1);
     if (!query.exec()) {
@@ -632,7 +641,7 @@ QVector<StoredMessage> LocalStore::LoadNewest(qint64 thread_id, int limit, bool 
         query.finish();
         query.prepare(QStringLiteral("SELECT %1 FROM message WHERE thread_id = ? "
                                      "AND server_id IS NOT NULL ORDER BY server_id DESC LIMIT ?")
-                          .arg(QString::fromLatin1(kMessageColumns)));
+                .arg(QString::fromLatin1(kMessageColumns)));
         query.addBindValue(thread_id);
         query.addBindValue(remaining);
         if (!query.exec()) {
@@ -650,20 +659,20 @@ QVector<StoredMessage> LocalStore::LoadNewest(qint64 thread_id, int limit, bool 
     return messages;
 }
 
-QVector<StoredMessage> LocalStore::LoadPage(qint64 thread_id, qint64 anchor_id, int limit,
-                                             bool older, bool *has_more) const
+QVector<StoredMessage> LocalStore::LoadPage(
+    qint64 thread_id, qint64 anchor_id, int limit, bool older, bool *has_more) const
 {
     QVector<StoredMessage> messages;
     *has_more = false;
     if (!IsOpen() || thread_id <= 0 || anchor_id < 0 || limit <= 0)
         return messages;
 
-    const QString range = older
-        ? QStringLiteral("server_id < ? ORDER BY server_id DESC")
-        : QStringLiteral("server_id > ? ORDER BY server_id");
+    const QString range = older ? QStringLiteral("server_id < ? ORDER BY server_id DESC")
+                                : QStringLiteral("server_id > ? ORDER BY server_id");
     QSqlQuery query(_db);
     query.prepare(QStringLiteral("SELECT %1 FROM message WHERE thread_id = ? "
-                                 "AND %2 LIMIT ?").arg(QString::fromLatin1(kMessageColumns), range));
+                                 "AND %2 LIMIT ?")
+            .arg(QString::fromLatin1(kMessageColumns), range));
     query.addBindValue(thread_id);
     query.addBindValue(anchor_id);
     query.addBindValue(limit + 1);
@@ -683,8 +692,8 @@ QVector<StoredMessage> LocalStore::LoadPage(qint64 thread_id, qint64 anchor_id, 
 }
 
 namespace {
-QVector<MessageSearchHit> searchMessages(const QSqlDatabase &db, const QString &keyword,
-                                        qint64 thread_id, int limit)
+QVector<MessageSearchHit> searchMessages(
+    const QSqlDatabase &db, const QString &keyword, qint64 thread_id, int limit)
 {
     QVector<MessageSearchHit> hits;
     const QString text = keyword.trimmed();
@@ -731,14 +740,14 @@ QVector<MessageSearchHit> searchMessages(const QSqlDatabase &db, const QString &
 }
 }
 
-QVector<MessageSearchHit> LocalStore::SearchMessages(const QString &keyword, qint64 thread_id,
-                                                     int limit) const
+QVector<MessageSearchHit> LocalStore::SearchMessages(
+    const QString &keyword, qint64 thread_id, int limit) const
 {
     return searchMessages(_db, keyword, thread_id, limit);
 }
 
-QVector<MessageSearchHit> LocalStore::SearchHistoryFile(const QString &path, const QString &keyword,
-                                                       qint64 threadId, int limit)
+QVector<MessageSearchHit> LocalStore::SearchHistoryFile(
+    const QString &path, const QString &keyword, qint64 threadId, int limit)
 {
     QVector<MessageSearchHit> hits;
     if (path.isEmpty())

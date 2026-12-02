@@ -1,30 +1,28 @@
 #ifndef TCPMGR_H
 #define TCPMGR_H
 
-#include <QSslSocket>
-#include <QQueue>
-#include <QThread>
-#include "singleton.h"
-#include "global.h"
+#include "core/state/chatdata.h"
+#include "core/state/userdata.h"
+#include "core/singleton.h"
+#include "network/types.h"
+
+#include <functional>
+#include <memory>
+#include <QByteArray>
+#include <QJsonObject>
+#include <QMap>
 #include <QObject>
-#include "userdata.h"
-/******************************************************************************
- *
- * @file       tcpmgr.h
- * @brief      聊天服务器 TCP 管理者，运行在独立网络线程
- *
- * @author     西故
- * @date       2026/04/29
- * @history
- *****************************************************************************/
+#include <QQueue>
+#include <QSslSocket>
+#include <QString>
+#include <QThread>
+//聊天服务器 TCP 管理者，运行在独立网络线程
 
-class TcpMgr : public QObject, public Singleton<TcpMgr>,
-    public std::enable_shared_from_this<TcpMgr>
+class TcpMgr : public QObject, public Singleton<TcpMgr>, public std::enable_shared_from_this<TcpMgr>
 {
-    Q_OBJECT //使得TcpMgr可以使用Qt的信号和槽机制
+Q_OBJECT //使得TcpMgr可以使用Qt的信号和槽机制
 
-public:
-    ~TcpMgr(); //使基类析构时可以访问派生类的析构函数
+    public : ~TcpMgr(); //使基类析构时可以访问派生类的析构函数
     //由TcpThread在线程启动后调用：QObject与成员socket都要跟随到网络线程
     void MoveToThread(QThread *thread);
 
@@ -92,7 +90,7 @@ signals:
     void sig_profile_loaded(const QJsonObject &data); //3014 好友最新资料，失败也回传
     void sig_friend_profile_changed(const QJsonObject &data); //3015 好友资料变更推送
     void sig_mark_read_rsp(const QJsonObject &data); //4017 已读上报回包
-    void sig_message_read(const QJsonObject &data); //4018 对端已读，把单勾改成双勾
+    void sig_message_read(const QJsonObject &data); //4018 对端已读游标
     void sig_recall_rsp(const QJsonObject &data); //4020 撤回回包
     void sig_message_recalled(const QJsonObject &data); //4021 对端撤回
     void sig_delete_friend_rsp(const QJsonObject &data); //3010 删除好友回包
@@ -102,7 +100,8 @@ signals:
     void sig_group_updated(const QJsonObject &data); //5006 群设置修改结果
     void sig_group_member_op(const QJsonObject &data); //5008 成员操作结果
     void sig_group_changed(const QJsonObject &data); //5009 群资料/成员/被移出/解散
-    void sig_notify_offline(int reason); //收到服务器踢人消息：1 异地登录 / 2 登录过期 / 3 服务端下线
+    void sig_notify_offline(
+        int reason); //收到服务器踢人消息：1 异地登录 / 2 登录过期 / 3 服务端下线
     void sig_logout_rsp(); //登出回包：服务端已吊销租约与令牌
     void sig_heartbeat_ok(const QJsonObject &data);
     void sig_connection_closed(); //连接断开的信号

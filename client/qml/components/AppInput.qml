@@ -87,7 +87,8 @@ Rectangle {
         echoMode: root.password && !root.reveal ? TextInput.Password : TextInput.Normal
         passwordCharacter: "•"
         passwordMaskDelay: 0
-        inputMethodHints: root.password ? Qt.ImhHiddenText | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase : Qt.ImhNone
+        inputMethodHints: root.password
+            ? Qt.ImhHiddenText | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase : Qt.ImhNone
         Accessible.name: root.label.length > 0 ? root.label : root.placeholder
         onTextEdited: root.textEdited()
         onAccepted: root.accepted()
@@ -137,7 +138,19 @@ Rectangle {
         Accessible.name: root.reveal ? "隐藏密码" : "显示密码"
         Keys.onReturnPressed: root.revealToggled()
         Keys.onSpacePressed: root.revealToggled()
-        AppIcon { anchors.centerIn: parent; size: 19; name: root.reveal ? "eye" : "eyeOff"; color: eyeArea.containsMouse || parent.activeFocus ? Theme.textPrimary : Theme.textSecondary }
-        MouseArea { id: eyeArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.revealToggled() }
+        AppIcon {
+            anchors.centerIn: parent
+            size: 19
+            name: root.reveal ? "eye" : "eyeOff"
+            color: eyeArea.containsMouse || parent.activeFocus
+                ? Theme.textPrimary : Theme.textSecondary
+        }
+        MouseArea {
+            id: eyeArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.revealToggled()
+        }
     }
 }

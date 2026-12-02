@@ -1,22 +1,19 @@
 #ifndef FILESERVICE_H
 #define FILESERVICE_H
 
-#include <QObject>
+#include "core/singleton.h"
+#include "network/types.h"
+
 #include <QMap>
+#include <QObject>
 #include <QSet>
 #include <QString>
-#include "singleton.h"
-#include "global.h"
 
-/******************************************************************************
- * @file       fileservice.h
- * @brief      头像同步编排：建立资源连接、断点上传/下载、暂停与进度
- *
- * FileTcpMgr 只负责协议与分片读写，这里负责业务状态：
- *   · 头像裁剪保存后上传，失败不影响本机头像
- *   · 登录后拉取本机/好友缺失的头像并写入本地缓存
- *   · 暂停时停在当前分片，继续前先向服务器同步进度
- *****************************************************************************/
+//头像同步编排：建立资源连接、断点上传/下载、暂停与进度
+//FileTcpMgr 只负责协议与分片读写，这里负责业务状态：
+//· 头像裁剪保存后上传，失败不影响本机头像
+//· 登录后拉取本机/好友缺失的头像并写入本地缓存
+//· 暂停时停在当前分片，继续前先向服务器同步进度
 
 class FileService : public QObject, public Singleton<FileService>
 {
@@ -50,7 +47,7 @@ public:
     bool IsPaused() const { return _paused; } //按钮文案用
     int Progress() const; //0..100
     QString Message() const { return _message; } //个人资料页提示
-    // 好友换了头像：按新的文件名查缓存或重新下载，内部与登录时补拉走同一条路径
+    //好友换了头像：按新的文件名查缓存或重新下载，内部与登录时补拉走同一条路径
     void RefreshContactIcon(int uid, const QString &iconName);
     void CacheGroupIcon(qint64 threadId, const QString &iconName, int ownerUid);
     QString UploadGroupIcon(const QString &path); //返回资源名，失败返回空
@@ -59,7 +56,8 @@ signals:
     //所有状态变化走同一个信号，QML 只绑四个只读属性，不直接认识上传细节
     void uploadStateChanged();
     //聊天资源的进度按资源名转发给 ChatService，头像上传仍走上面的状态属性
-    void chatResourceProgress(const QString &name, const QString &uniqueId, qint64 trans, qint64 total);
+    void chatResourceProgress(
+        const QString &name, const QString &uniqueId, qint64 trans, qint64 total);
     void chatResourceFinished(const QString &name, const QString &uniqueId);
     void chatResourceFailed(const QString &name, const QString &uniqueId, int error);
 
@@ -69,11 +67,14 @@ private:
     void TryStartResourceSync(); //连接与登录都完成后补拉头像
     void CacheContactIcon(int uid, const QString &iconName); //查缓存或发起下载
     QSet<QString> _group_icons; //正在下载的群头像资源名，完成后按名字回填到所有群
-    void RequestResource(int ownerUid, const QString &iconName, const QString &targetPath); //建下载状态
+    void RequestResource(
+        int ownerUid, const QString &iconName, const QString &targetPath); //建下载状态
     void AbortDownloads(); //断线/换账号时清掉在途下载与半截文件
     void AbortResourceUploads(); //资源断线时把在途聊天资源标记失败
     void CancelOwnAvatarDownload(); //上传前取消本机旧头像下载
-    void HandleUploadProgress(const QString &name, const QString &uniqueId, qint64 trans, qint64 total); //更新进度
+    //更新进度
+    void HandleUploadProgress(
+        const QString &name, const QString &uniqueId, qint64 trans, qint64 total);
     void HandleUploadFinished(const QString &name, const QString &uniqueId); //收尾
     void HandleUploadFailed(const QString &name, const QString &uniqueId, int error); //结束并提示
     void HandleDownloadFinished(const QString &name, const QString &path); //写回好友/申请/本机

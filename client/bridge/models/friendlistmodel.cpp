@@ -1,21 +1,28 @@
 #include "friendlistmodel.h"
 
-#include "usermgr.h"
-#include "userdata.h"
+#include "core/state/userdata.h"
+#include "core/state/usermgr.h"
+
+#include <memory>
+#include <QAbstractListModel>
+#include <QByteArray>
+#include <QHash>
+#include <QObject>
+#include <QString>
+#include <QVariant>
+#include <QVector>
 
 FriendListModel::FriendListModel(QObject *parent) : QAbstractListModel(parent)
 {
     auto *mgr = UserMgr::GetInstance().get();
-    //好友集合变化时自己开合 reset，不再依赖 AboutToChange 配对。
-    //之前 beginResetModel 挂在 AboutToChange 上，只要有一条路径只发了 Changed，
-    //endResetModel 就落空，列表停在空表，直到切换标签触发一次完整重置才恢复
+    //在同一次通知中重建好友索引，并成对调用模型的重置方法。
     connect(mgr, &UserMgr::FriendListChanged, this, [this] {
         beginResetModel();
         _viewUids = computeView();
         endResetModel();
         emit countChanged();
     });
-    // 备注或标签变化会改显示名与分组；筛选状态下这条记录可能进出结果集，整表重置
+    //备注或标签变化会改显示名与分组；筛选状态下这条记录可能进出结果集，整表重置
     connect(mgr, &UserMgr::FriendRelationChanged, this, [this](int uid) {
         if (!_tagFilter.isEmpty()) {
             beginResetModel();
@@ -28,8 +35,7 @@ FriendListModel::FriendListModel(QObject *parent) : QAbstractListModel(parent)
         if (row < 0)
             return;
         const QModelIndex idx = index(row, 0);
-        emit dataChanged(idx, idx,
-            {DisplayNameRole, RemarkRole, TagsRole, InitialRole});
+        emit dataChanged(idx, idx, {DisplayNameRole, RemarkRole, TagsRole, InitialRole});
     });
     //好友改了昵称：显示名与资料页摘要跟着变，备注与标签不受影响
     connect(mgr, &UserMgr::FriendProfileChanged, this, [this](int uid) {
@@ -39,7 +45,7 @@ FriendListModel::FriendListModel(QObject *parent) : QAbstractListModel(parent)
         const QModelIndex idx = index(row, 0);
         emit dataChanged(idx, idx, {NickRole, DisplayNameRole, DescRole, InitialRole});
     });
-    // 头像下载完成只影响这一行
+    //头像下载完成只影响这一行
     connect(mgr, &UserMgr::FriendIconChanged, this, [this](int uid) {
         const int row = _viewUids.indexOf(uid);
         if (row < 0)
@@ -86,13 +92,13 @@ int FriendListModel::rowCount(const QModelIndex &parent) const
     return _viewUids.size();
 }
 
-// 不受筛选影响的好友总数，空态与入口显隐都按它判断
+//不受筛选影响的好友总数，空态与入口显隐都按它判断
 int FriendListModel::totalCount() const
 {
     return UserMgr::GetInstance()->FriendCount();
 }
 
-// 取第 row 行对应的好友：行视图里存的是 uid，数据始终回 UserMgr 取
+//取第 row 行对应的好友：行视图里存的是 uid，数据始终回 UserMgr 取
 std::shared_ptr<FriendInfo> FriendListModel::friendAtRow(int row) const
 {
     if (row < 0 || row >= _viewUids.size())
@@ -100,7 +106,7 @@ std::shared_ptr<FriendInfo> FriendListModel::friendAtRow(int row) const
     return UserMgr::GetInstance()->GetFriendById(_viewUids[row]);
 }
 
-// 切换标签筛选：行视图整体变化，直接用 reset 而不是逐行增删
+//切换标签筛选：行视图整体变化，直接用 reset 而不是逐行增删
 void FriendListModel::setTagFilter(const QString &tag)
 {
     if (_tagFilter == tag)
@@ -112,30 +118,37 @@ void FriendListModel::setTagFilter(const QString &tag)
     emit countChanged();
 }
 
-// 按角色取字段；displayName 统一走备注 > 昵称 > 用户名
+//按角色取字段；displayName 统一走备注 > 昵称 > 用户名
 QVariant FriendListModel::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid() || index.model() != this || index.column() != 0
-        || index.row() < 0 || index.row() >= rowCount())
+    if (!index.isValid() || index.model() != this || index.column() != 0 || index.row() < 0 ||
+        index.row() >= rowCount())
         return {};
     auto friend_info = friendAtRow(index.row());
     if (!friend_info)
         return {};
 
     switch (role) {
-    case UidRole: return friend_info->_uid;
-    case NameRole: return friend_info->_name;
-    case NickRole: return friend_info->_nick;
+    case UidRole:
+        return friend_info->_uid;
+    case NameRole:
+        return friend_info->_name;
+    case NickRole:
+        return friend_info->_nick;
     case DisplayNameRole:
         return DisplayName(friend_info->_back, friend_info->_nick, friend_info->_name);
-    case RemarkRole: return friend_info->_back;
-    case TagsRole: return friend_info->_tags;
-    case IconRole: return friend_info->_icon;
-    case DescRole: return friend_info->_desc;
+    case RemarkRole:
+        return friend_info->_back;
+    case TagsRole:
+        return friend_info->_tags;
+    case IconRole:
+        return friend_info->_icon;
+    case DescRole:
+        return friend_info->_desc;
     case InitialRole: {
         //首字取显示名，备注改了分组字母也跟着改
-        const QString name = DisplayName(friend_info->_back, friend_info->_nick,
-                                         friend_info->_name);
+        const QString name =
+            DisplayName(friend_info->_back, friend_info->_nick, friend_info->_name);
         return name.isEmpty() ? QStringLiteral("#") : name.left(1).toUpper();
     }
     default:
@@ -158,7 +171,7 @@ QHash<int, QByteArray> FriendListModel::roleNames() const
     };
 }
 
-// 按 uid 找当前视图中的行号；筛选时不在结果里的好友返回 -1，调用方跳过刷新
+//按 uid 找当前视图中的行号；筛选时不在结果里的好友返回 -1，调用方跳过刷新
 int FriendListModel::indexOfUid(int uid) const
 {
     return _viewUids.indexOf(uid);

@@ -1,22 +1,23 @@
 #ifndef CONVERSATIONMODEL_H
 #define CONVERSATIONMODEL_H
 
-#include <QAbstractListModel>
-#include <QVector>
-#include <QtQml/qqmlregistration.h>
 #include <memory>
+#include <QAbstractListModel>
+#include <QByteArray>
+#include <QHash>
+#include <QObject>
+#include <QString>
+#include <QtQml/qqmlregistration.h>
+#include <QVariant>
+#include <QVector>
 #include <vector>
 
 struct FriendInfo;
 struct GroupInfo;
 
-/**
- * @brief 会话列表模型：把单聊与群聊合成一张按最近消息排序的表
- *
- * 行只保存 {类型, uid, thread_id}，字段实时从 UserMgr 读取，不复制业务数据。
- * 联系人列表仍用 FriendListModel；两者分开后，会话行不再假设"一行必须是好友"，
- * 群聊、已删好友的遗留会话和系统消息都能在同一张表里表达。
- */
+//会话列表模型：把单聊与群聊合成一张按最近消息排序的表
+//行只保存 {类型, uid, thread_id}，字段实时从 UserMgr 读取，不复制业务数据。
+//单聊和群聊共用列表。解除好友关系后，已有的单聊仍能显示。
 class ConversationModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -40,10 +41,10 @@ public:
         AtMeRole, //群未读里有人 @我
         MemberCountRole,
         SubtitleRole, //群聊显示"3 人"，单聊为空
-        FriendRole,   //单聊：是否仍是好友；群聊恒为 false
+        FriendRole, //单聊：是否仍是好友；群聊恒为 false
         LeftStateRole, //群聊：0 正常 / 1 被移出 / 2 已解散；单聊恒为 0
-        PinnedRole,   //本机置顶：排在普通会话前
-        DraftRole,    //草稿纯文本：会话行用它替代最后一条消息
+        PinnedRole, //本机置顶：排在普通会话前
+        DraftRole, //草稿纯文本：会话行用它替代最后一条消息
     };
 
     explicit ConversationModel(QObject *parent = nullptr);

@@ -1,26 +1,27 @@
 #pragma once
-// 客户端连接的传输层：明文 TCP 或 TLS
+//客户端连接的传输层：明文 TCP 或 TLS
 //
-// 上层协议（聊天 2+2 帧、资源 2+4 帧）完全不感知是否加密：
-//   · 绑定时把 LowestSocket() 交给 acceptor
-//   · 开始读之前调 AsyncHandshake()，明文连接会异步回调成功，调用方只写一条路径
-//   · 之后只用 AsyncReadSome / AsyncWrite / Close
-// 构造时 tls 为空就是明文，行为与改造前完全一致。
+//上层协议（聊天 2+2 帧、资源 2+4 帧）完全不感知是否加密：
+//· 绑定时把 LowestSocket() 交给 acceptor
+//· 开始读之前调 AsyncHandshake()，明文连接会异步回调成功，调用方只写一条路径
+//· 之后只用 AsyncReadSome / AsyncWrite / Close
+//tls 为空时使用明文连接。
+
+#include "network/TlsContext.h"
 
 #include <boost/asio.hpp>
 #include <boost/asio/read.hpp>
-#include <boost/asio/write.hpp>
 #include <boost/asio/ssl.hpp>
+#include <boost/asio/write.hpp>
 #include <chrono>
 #include <functional>
 #include <memory>
 #include <utility>
 
-#include "network/TlsContext.h"
-
 using tcp = boost::asio::ip::tcp;
 
-class TlsSocket {
+class TlsSocket
+{
 public:
 	//tls 为空 = 明文；非空时构造期取一次证书快照，热加载不影响这条连接
 	TlsSocket(net::io_context& ioc, std::shared_ptr<TlsContext> tls);
@@ -35,14 +36,15 @@ public:
 	net::any_io_executor GetExecutor() const { return _executor; }
 
 	//只在 socket 所属 IO 线程调用。超过 timeout_seconds 未完成握手就关掉底层 socket
-	void AsyncHandshake(std::function<void(const boost::system::error_code&)> on_done,
-		int timeout_seconds = 10);
+	void AsyncHandshake(
+	    std::function<void(const boost::system::error_code&)> on_done, int timeout_seconds = 10);
 
 	//可重入：读失败、写失败、心跳超时都会来关，重复调用无副作用
 	void Close();
 
 	template <typename MutableBufferSequence, typename Handler>
-	void AsyncReadSome(const MutableBufferSequence& buffers, Handler&& handler) {
+	void AsyncReadSome(const MutableBufferSequence& buffers, Handler&& handler)
+	{
 		//读「有多少给多少」是成员函数，asio 没有同名的自由函数
 		if (_stream)
 			_stream->async_read_some(buffers, std::forward<Handler>(handler));
@@ -51,7 +53,8 @@ public:
 	}
 
 	template <typename ConstBufferSequence, typename Handler>
-	void AsyncWrite(const ConstBufferSequence& buffers, Handler&& handler) {
+	void AsyncWrite(const ConstBufferSequence& buffers, Handler&& handler)
+	{
 		if (_stream)
 			net::async_write(*_stream, buffers, std::forward<Handler>(handler));
 		else

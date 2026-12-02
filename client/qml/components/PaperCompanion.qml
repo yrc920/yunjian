@@ -60,7 +60,15 @@ Item {
             Behavior on rotation { NumberAnimation { duration: 350; easing.type: Easing.OutCubic } }
             Behavior on y { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
 
-            Rectangle { x: 3; y: 4; width: parent.width; height: parent.height; radius: 7; color: Theme.paperShadow; opacity: 0.15 }
+            Rectangle {
+                x: 3
+                y: 4
+                width: parent.width
+                height: parent.height
+                radius: 7
+                color: Theme.paperShadow
+                opacity: 0.15
+            }
             Rectangle {
                 anchors.fill: parent
                 color: Theme.paper
@@ -74,7 +82,12 @@ Item {
                 onPaint: {
                     const c = getContext("2d")
                     c.reset(); c.strokeStyle = Theme.paperFold; c.lineWidth = 1.5
-                    c.beginPath(); c.moveTo(1, 115); c.lineTo(61, 65); c.moveTo(169, 115); c.lineTo(109, 65); c.stroke()
+                    c.beginPath()
+                    c.moveTo(1, 115)
+                    c.lineTo(61, 65)
+                    c.moveTo(169, 115)
+                    c.lineTo(109, 65)
+                    c.stroke()
                 }
                 Connections { target: Theme; function onDarkChanged() { seams.requestPaint() } }
             }
@@ -97,7 +110,15 @@ Item {
                         color: Theme.paperInk
                     }
                 }
-                Rectangle { x: 26; y: 23; width: 13; height: 2.5; radius: 1.2; rotation: root.revealing ? -12 : 0; color: Theme.paperInk }
+                Rectangle {
+                    x: 26
+                    y: 23
+                    width: 13
+                    height: 2.5
+                    radius: 1.2
+                    rotation: root.revealing ? -12 : 0
+                    color: Theme.paperInk
+                }
             }
 
             Canvas {
@@ -118,7 +139,27 @@ Item {
             EnvelopeSeal { x: 137; y: 88 }
         }
         // 边角线在角色留意输入时轻轻展开。
-        Rectangle { x: 18; y: 52; width: root.attentive ? 12 : 6; height: 2; radius: 1; rotation: 20; color: Theme.paperInk; opacity: root.attentive ? 0.5 : 0; Behavior on opacity { NumberAnimation { duration: 180 } } }
-        Rectangle { x: 205; y: 31; width: 12; height: 2; radius: 1; rotation: -35; color: Theme.paperInk; opacity: root.revealing ? 0.5 : 0; Behavior on opacity { NumberAnimation { duration: 180 } } }
+        Rectangle {
+            x: 18
+            y: 52
+            width: root.attentive ? 12 : 6
+            height: 2
+            radius: 1
+            rotation: 20
+            color: Theme.paperInk
+            opacity: root.attentive ? 0.5 : 0
+            Behavior on opacity { NumberAnimation { duration: 180 } }
+        }
+        Rectangle {
+            x: 205
+            y: 31
+            width: 12
+            height: 2
+            radius: 1
+            rotation: -35
+            color: Theme.paperInk
+            opacity: root.revealing ? 0.5 : 0
+            Behavior on opacity { NumberAnimation { duration: 180 } }
+        }
     }
 }

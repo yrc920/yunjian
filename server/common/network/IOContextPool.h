@@ -1,17 +1,19 @@
 #pragma once
-// io_context 线程池：每个 io_context 独占一个工作线程，按轮询取用
+//io_context 线程池：每个 io_context 独占一个工作线程，按轮询取用
 //
 
+#include "util/Singleton.h"
+
+#include <boost/asio.hpp>
 #include <cstddef>
 #include <memory>
 #include <thread>
 #include <vector>
-#include <boost/asio.hpp>
-#include "util/Singleton.h"
 
 class IOContextPool : public Singleton<IOContextPool>
 {
 	friend Singleton<IOContextPool>;
+
 public:
 	using IOContext = boost::asio::io_context;
 	//work guard 让 io_context 在没有任务时也保持运行

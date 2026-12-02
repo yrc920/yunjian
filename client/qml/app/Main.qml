@@ -11,12 +11,12 @@ Window {
     title: "云笺"
     color: Theme.desk
 
-    //通知点击后要回到哪条会话；关闭到托盘时用 quitting 区分"隐藏"和"真退出"
+    // 通知点击后要回到哪条会话；关闭到托盘时用 quitting 区分"隐藏"和"真退出"
     property int notifyThread: 0
     property int notifyKind: 1
     property int notifyPeer: 0
     property bool quitting: false
-    //上一个页面类型：登录→聊天、聊天→登录时用来判断是否需要重新居中
+    // 上一个页面类型：登录→聊天、聊天→登录时用来判断是否需要重新居中
     property string lastPage: ""
 
     // 聊天窗口的尺寸与位置记在本机；认证页尺寸固定，不参与记忆
@@ -27,7 +27,7 @@ Window {
         property int chatHeight: 760
         property int chatX: -1
         property int chatY: -1
-        // 布局版本：升级到新版默认尺寸时只迁移一次，不覆盖之后的用户调整
+        // 布局偏好初始化后，使用用户保存的尺寸和位置。
         property int layoutVersion: 0
     }
     Timer {
@@ -57,8 +57,8 @@ Window {
 
     ShellBridge { id: shell }
 
-    //系统托盘：QtWidgets 只作为平台集成层（QSystemTrayIcon/QMenu），
-    //QML/Quick 仍是唯一 UI 层，不创建任何 QWidget 页面
+    // 系统托盘：QtWidgets 只作为平台集成层（QSystemTrayIcon/QMenu），
+    // QML/Quick 仍是唯一 UI 层，不创建任何 QWidget 页面
     TrayController {
         id: tray
         tooltip: shell.unreadTotal > 0
@@ -83,7 +83,7 @@ Window {
         }
     }
 
-    //新消息只在窗口不在前台时弹系统通知；点击后回到对应会话
+    // 新消息只在窗口不在前台时弹系统通知；点击后回到对应会话
     Connections {
         target: shell
         function onMessageArrived(title, body, threadId, threadType, peerUid) {
@@ -95,7 +95,7 @@ Window {
         }
     }
 
-    //关闭到托盘后，从 Dock/任务栏重新激活要能把窗口带回来
+    // 关闭到托盘后，从 Dock/任务栏重新激活要能把窗口带回来
     Connections {
         target: Qt.application
         function onStateChanged() {
@@ -127,8 +127,8 @@ Window {
             // 尺寸取上次退出时的值，并夹在最小尺寸与屏幕可用区之间
             width = Math.min(Math.max(windowPrefs.chatWidth, minimumWidth), limitW)
             height = Math.min(Math.max(windowPrefs.chatHeight, minimumHeight), limitH)
-            //从认证页进入聊天时恢复上次位置，没有合适的位置就居中；
-            //已经是聊天页时保留用户自己拉过的位置，但不能跑到屏幕外
+            // 从认证页进入聊天时恢复上次位置，没有合适的位置就居中；
+            // 已经是聊天页时保留用户自己拉过的位置，但不能跑到屏幕外
             if (enteringChat) {
                 const sx = windowPrefs.chatX
                 const sy = windowPrefs.chatY
@@ -179,7 +179,7 @@ Window {
 
     Component.onCompleted: {
         syncSystemScheme()
-        // 旧版本留下的 780 宽窗口会把右侧挤得很窄：首次升级到新默认尺寸并重新居中
+        // 布局偏好的版本号未同步时，使用当前默认几何。
         if (windowPrefs.layoutVersion < 4) {
             windowPrefs.chatWidth = 1120
             windowPrefs.chatHeight = 760
@@ -219,7 +219,7 @@ Window {
         }
     }
 
-    //普通断线时先给一条非阻塞的重连横条：缓存消息还能看，不强行弹回登录页
+    // 普通断线时先给一条非阻塞的重连横条：缓存消息还能看，不强行弹回登录页
     Rectangle {
         id: reconnectBar
         anchors.top: parent.top

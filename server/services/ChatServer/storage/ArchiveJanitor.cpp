@@ -1,15 +1,21 @@
 #include "storage/ArchiveJanitor.h"
 
 #include "config/ConfigMgr.h"
+#include "logging/Log.h"
 #include "storage/MysqlDao.h"
-#include "protocol/const.h"
 
 #include <chrono>
 #include <cstdlib>
-#include <iostream>
-#include "logging/Log.h"
+#include <exception>
+#include <mutex>
+#include <string>
+#include <thread>
 
 namespace {
+constexpr int kDefaultArchiveRetentionDays = 365;
+constexpr int kDefaultArchiveIntervalHours = 24;
+constexpr int kDefaultArchiveBatch = 2000;
+constexpr int kDefaultArchiveFirstDelaySeconds = 300;
 
 int ReadPositive(const char* key, int fallback)
 {
@@ -58,17 +64,17 @@ void ArchiveJanitor::Loop()
 	if (!Enabled())
 		return;
 
-	const int retention_days = ReadPositive("RetentionDays", DEFAULT_ARCHIVE_RETENTION_DAYS);
-	const int interval_hours = ReadPositive("IntervalHours", DEFAULT_ARCHIVE_INTERVAL_HOURS);
-	const int batch = ReadPositive("BatchSize", DEFAULT_ARCHIVE_BATCH);
+	const int retention_days = ReadPositive("RetentionDays", kDefaultArchiveRetentionDays);
+	const int interval_hours = ReadPositive("IntervalHours", kDefaultArchiveIntervalHours);
+	const int batch = ReadPositive("BatchSize", kDefaultArchiveBatch);
 	if (batch <= 0 || interval_hours <= 0) {
-		LOG_ERROR << "[archive] invalid batch/interval, janitor disabled";
+		Log::Error() << "[archive] invalid batch/interval, janitor disabled";
 		return;
 	}
 
 	//启动后先等一会儿再跑第一次：避开启动时的高频数据库操作；
 	//批量重启（发版、扩容）时也不会所有实例同时开始搬
-	const int first_delay = ReadPositive("FirstDelaySeconds", DEFAULT_ARCHIVE_FIRST_DELAY_SECONDS);
+	const int first_delay = ReadPositive("FirstDelaySeconds", kDefaultArchiveFirstDelaySeconds);
 	auto interval = std::chrono::seconds(first_delay > 0 ? first_delay : 1);
 
 	std::unique_lock<std::mutex> lock(_mutex);
@@ -79,18 +85,16 @@ void ArchiveJanitor::Loop()
 
 		lock.unlock(); //搬运可能持续很久，不能占着锁阻塞 Stop
 		try {
-			const long long archived = MysqlDao::GetInstance()->ArchiveChatMessages(
-				retention_days, batch);
+			const long long archived =
+			    MysqlDao::GetInstance()->ArchiveChatMessages(retention_days, batch);
 			if (archived > 0) {
-				LOG_INFO << "[archive] moved " << archived << " messages older than "
-					<< retention_days << " days";
+				Log::Info() << "[archive] moved " << archived << " messages older than "
+				            << retention_days << " days";
+			} else if (archived < 0) {
+				Log::Error() << "[archive] archive run failed, will retry next interval";
 			}
-			else if (archived < 0) {
-				LOG_ERROR << "[archive] archive run failed, will retry next interval";
-			}
-		}
-		catch (std::exception& e) {
-			LOG_ERROR << "[archive] run failed: " << e.what();
+		} catch (std::exception& e) {
+			Log::Error() << "[archive] run failed: " << e.what();
 		}
 		lock.lock();
 

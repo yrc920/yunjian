@@ -1,7 +1,18 @@
 #include "http/HttpConnection.h"
+
 #include "http/LogicSystem.h"
-#include <stdexcept>
 #include "logging/Log.h"
+#include "network/TlsContext.h"
+
+#include <boost/beast/http/read.hpp>
+#include <boost/beast/http/write.hpp>
+#include <chrono>
+#include <cstddef>
+#include <exception>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace {
 //握手与请求读取的截止时间。默认构造的 steady_timer 永不过期，
@@ -10,9 +21,12 @@ constexpr int kRequestTimeoutSeconds = 15;
 } // namespace
 
 HttpConnection::HttpConnection(boost::asio::io_context& ioc, std::shared_ptr<TlsContext> tls)
-	: _socket(ioc), _tls_context(tls ? tls->Get() : nullptr) {} //将io_context绑定到socket中
+    : _socket(ioc), _tls_context(tls ? tls->Get() : nullptr)
+{
+} //将io_context绑定到socket中
 
-void HttpConnection::Start() {
+void HttpConnection::Start()
+{
 	auto self = shared_from_this();
 	//先给整条连接一个截止时间：握手、读请求、同步业务处理都算在内
 	deadline_.expires_after(std::chrono::seconds(kRequestTimeoutSeconds));
@@ -24,12 +38,12 @@ void HttpConnection::Start() {
 		_tls_stream->async_handshake(ssl::stream_base::server, [self](beast::error_code ec) {
 			if (ec) {
 				//扫描器往 443 发明文、客户端不信任证书都会走到这里，属于常见的正常噪声
-				LOG_DEBUG << "tls handshake failed: " << ec.message();
+				Log::Debug() << "tls handshake failed: " << ec.message();
 				self->Close();
 				return;
 			}
 			self->DoRead();
-			});
+		});
 		return;
 	}
 
@@ -39,7 +53,8 @@ void HttpConnection::Start() {
 	DoRead();
 }
 
-void HttpConnection::DoRead() {
+void HttpConnection::DoRead()
+{
 	auto self = shared_from_this();
 	//同一个处理体接两种流：出错判断、异常兜底、交给 HandleReq 都不必写两遍
 	auto on_read = [self](beast::error_code ec, std::size_t bytes_transferred) {
@@ -47,15 +62,14 @@ void HttpConnection::DoRead() {
 			if (ec) {
 				//客户端正常关闭（curl/短连接）会报 end_of_stream，不是服务端错误
 				if (ec != http::error::end_of_stream && ec != ssl::error::stream_truncated)
-					LOG_DEBUG << "http read err: " << ec.message() << " (" << ec.value() << ")";
+					Log::Debug() << "http read err: " << ec.message() << " (" << ec.value() << ")";
 				return;
 			}
 			//处理读到的数据
 			boost::ignore_unused(bytes_transferred); //已读数据长度直接忽略
 			self->HandleReq(); //处理请求
-		}
-		catch (std::exception& exp) {
-			LOG_WARN << "request handling failed: " << exp.what();
+		} catch (std::exception& exp) {
+			Log::Warn() << "request handling failed: " << exp.what();
 			//请求解析或处理抛出异常时返回400，避免只打印日志却让客户端一直等不到响应
 			self->_response.result(http::status::bad_request);
 			self->_response.set(http::field::content_type, "text/plain");
@@ -73,17 +87,22 @@ void HttpConnection::DoRead() {
 //将十进制的char转为16进制
 unsigned char ToHex(unsigned char x)
 {
-	return  x > 9 ? x + 55 : x + 48;
+	return x > 9 ? x + 55 : x + 48;
 }
 
 //将16进制转为十进制的char
 unsigned char FromHex(unsigned char x)
 {
 	unsigned char y;
-	if (x >= 'A' && x <= 'F') y = x - 'A' + 10;
-	else if (x >= 'a' && x <= 'f') y = x - 'a' + 10;
-	else if (x >= '0' && x <= '9') y = x - '0';
-    else throw std::invalid_argument("Invalid URL escape"); //非十六进制字符交给请求入口按错误请求处理
+	if (x >= 'A' && x <= 'F')
+		y = x - 'A' + 10;
+	else if (x >= 'a' && x <= 'f')
+		y = x - 'a' + 10;
+	else if (x >= '0' && x <= '9')
+		y = x - '0';
+	else
+		throw std::invalid_argument(
+		    "Invalid URL escape"); //非十六进制字符交给请求入口按错误请求处理
 	return y;
 }
 
@@ -92,19 +111,14 @@ std::string UrlEncode(const std::string& str)
 {
 	std::string strTemp = "";
 	size_t length = str.length();
-	for (size_t i = 0; i < length; i++)
-	{
+	for (size_t i = 0; i < length; i++) {
 		//判断是否仅有数字和字母构成
-		if (isalnum((unsigned char)str[i]) ||
-			(str[i] == '-') ||
-			(str[i] == '_') ||
-			(str[i] == '.') ||
-			(str[i] == '~'))
+		if (isalnum((unsigned char)str[i]) || (str[i] == '-') || (str[i] == '_') ||
+		    (str[i] == '.') || (str[i] == '~'))
 			strTemp += str[i];
 		else if (str[i] == ' ') //为空字符
 			strTemp += "+";
-		else
-		{
+		else {
 			//其他字符需要提前加%并且高四位和低四位分别转为16进制
 			strTemp += '%';
 			strTemp += ToHex((unsigned char)str[i] >> 4);
@@ -114,30 +128,31 @@ std::string UrlEncode(const std::string& str)
 	return strTemp;
 }
 
-//URL解码函数, 将%加两位十六进制数的形式转换回原来的字符, 同时将+转换为空格
+//解码百分号转义和表单查询中的空格。
 std::string UrlDecode(const std::string& str)
 {
 	std::string strTemp = "";
 	size_t length = str.length();
-	for (size_t i = 0; i < length; i++)
-	{
+	for (size_t i = 0; i < length; i++) {
 		//还原+为空
-		if (str[i] == '+') strTemp += ' ';
+		if (str[i] == '+')
+			strTemp += ' ';
 		//遇到%将后面的两个字符从16进制转为char再拼接
-		else if (str[i] == '%')
-		{
-            //百分号后必须有两个字符，先检查剩余长度，再递增下标读取，避免访问字符串末尾之外
-            if (i + 2 >= length) throw std::invalid_argument("Incomplete URL escape");
+		else if (str[i] == '%') {
+			//百分号后必须有两个字符，先检查剩余长度，再递增下标读取，避免访问字符串末尾之外
+			if (i + 2 >= length)
+				throw std::invalid_argument("Incomplete URL escape");
 			unsigned char high = FromHex((unsigned char)str[++i]);
 			unsigned char low = FromHex((unsigned char)str[++i]);
 			strTemp += high * 16 + low;
-		}
-		else strTemp += str[i];
+		} else
+			strTemp += str[i];
 	}
 	return strTemp;
 }
 
-void HttpConnection::PreParseGetParam() {
+void HttpConnection::PreParseGetParam()
+{
 	//提取 URI
 	auto uri = _request.target();
 	//查找查询字符串的开始位置（即 '?' 的位置）
@@ -150,7 +165,7 @@ void HttpConnection::PreParseGetParam() {
 
 	_get_url = uri.substr(0, query_pos); //提取 URL 路径部分, 不包含查询字符串
 	std::string query_string = uri.substr(query_pos + 1); //提取查询字符串部分
-	std::string key; 
+	std::string key;
 	std::string value;
 	size_t pos = 0;
 	//循环处理查询字符串中的每个参数对, 以 '&' 分隔
@@ -167,7 +182,7 @@ void HttpConnection::PreParseGetParam() {
 	}
 	//处理最后一个参数对（如果没有 & 分隔符）
 	if (!query_string.empty()) {
-		size_t eq_pos = query_string.find('=');	//查找参数对中 '=' 的位置, 用于分隔键和值
+		size_t eq_pos = query_string.find('='); //查找参数对中 '=' 的位置, 用于分隔键和值
 		//如果找到了 '=', 则将 '=' 前的部分作为键, '=' 后的部分作为值, 并进行URL解码后存储到_get_params中
 		if (eq_pos != std::string::npos) {
 			key = UrlDecode(query_string.substr(0, eq_pos));
@@ -177,7 +192,8 @@ void HttpConnection::PreParseGetParam() {
 	}
 }
 
-void HttpConnection::HandleReq() {
+void HttpConnection::HandleReq()
+{
 	//设置响应的HTTP版本和连接选项
 	_response.version(_request.version());
 	_response.keep_alive(false);
@@ -205,7 +221,8 @@ void HttpConnection::HandleReq() {
 	//如果是POST方法
 	if (_request.method() == http::verb::post) {
 		//调用LogicSystem处理POST请求, 传入URL
-		bool success = LogicSystem::GetInstance()->HandlePost(_request.target(), shared_from_this());
+		bool success =
+		    LogicSystem::GetInstance()->HandlePost(_request.target(), shared_from_this());
 		//如果LogicSystem没有处理这个URL, 则返回404错误
 		if (!success) {
 			_response.result(http::status::not_found); //设置响应状态码为404 Not Found
@@ -233,12 +250,14 @@ void HttpConnection::HandleReq() {
 	WriteResponse();
 }
 
-void HttpConnection::SetResult(http::status status) {
+void HttpConnection::SetResult(http::status status)
+{
 	_result_set = true;
 	_response.result(status);
 }
 
-void HttpConnection::DeferResponse() {
+void HttpConnection::DeferResponse()
+{
 	_deferred = true;
 	_response.result(http::status::ok);
 	_response.set(http::field::server, "GateServer");
@@ -246,21 +265,24 @@ void HttpConnection::DeferResponse() {
 	_response.set(http::field::content_type, "application/json");
 }
 
-void HttpConnection::SendDeferred(const std::string& body) {
+void HttpConnection::SendDeferred(const std::string& body)
+{
 	beast::ostream(_response.body()) << body;
 	WriteResponse();
 }
 
-void HttpConnection::WriteResponse() {
+void HttpConnection::WriteResponse()
+{
 	_response.content_length(_response.body().size()); //设置响应内容长度
 	DoWrite();
 }
 
-void HttpConnection::DoWrite() {
+void HttpConnection::DoWrite()
+{
 	auto self = shared_from_this();
 	auto on_write = [self](beast::error_code ec, std::size_t) {
 		if (ec && ec != ssl::error::stream_truncated)
-			LOG_DEBUG << "http write err: " << ec.message() << " (" << ec.value() << ")";
+			Log::Debug() << "http write err: " << ec.message() << " (" << ec.value() << ")";
 		self->FinishWrite();
 	};
 
@@ -270,7 +292,8 @@ void HttpConnection::DoWrite() {
 		http::async_write(_socket, _response, on_write);
 }
 
-void HttpConnection::FinishWrite() {
+void HttpConnection::FinishWrite()
+{
 	auto self = shared_from_this();
 	if (_tls_stream) {
 		//先发 close_notify 再关，客户端才不会把响应当成被截断；
@@ -285,13 +308,15 @@ void HttpConnection::FinishWrite() {
 	self->deadline_.cancel(); //取消超时检查
 }
 
-void HttpConnection::Close() {
+void HttpConnection::Close()
+{
 	beast::error_code ec;
 	deadline_.cancel();
 	GetSocket().close(ec);
 }
 
-void HttpConnection::CheckDeadline() {
+void HttpConnection::CheckDeadline()
+{
 	auto self = shared_from_this();
 	//异步等待截止时间到达
 	deadline_.async_wait([self](beast::error_code ec) {
@@ -299,5 +324,5 @@ void HttpConnection::CheckDeadline() {
 			//关闭套接字以取消任何未完成的操作
 			self->Close();
 		}
-		});
+	});
 }

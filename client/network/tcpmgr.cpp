@@ -1,19 +1,27 @@
-#include "log.h"
+#include "protocol/Protocol.h"
 #include "tcpmgr.h"
+
+#include "core/log.h"
+#include "core/state/chatdata.h"
+#include "core/state/userdata.h"
+#include "core/state/usermgr.h"
+#include "network/types.h"
+
+#include <memory>
 #include <QAbstractSocket>
+#include <QByteArray>
 #include <QDebug>
-#include <QSslError>
+#include <QIODevice>
 #include <QJsonDocument>
-#include <limits>
-#include "usermgr.h"
+#include <QJsonObject>
+#include <QList>
+#include <QLoggingCategory>
+#include <QObject>
+#include <QSslError>
+#include <QString>
+#include <QThread>
 
 namespace {
-//服务端 CSession::Send 用 2 字节长度字段，包体上限 65531；
-//两端都按 uint16 处理，超过这个值的响应会被服务端拒绝并回错误包
-constexpr quint16 MaxChatFrame = std::numeric_limits<quint16>::max() - 4;
-//服务端接收上限（ChatServer MAX_LENGTH）：4 字节头之外最多 8KB 包体
-constexpr int MaxChatRequest = 8192;
-
 //帧体不是合法 JSON：协议层异常，带上消息号便于与服务端日志对照
 void LogBadBody(ReqId id)
 {
@@ -38,18 +46,17 @@ TcpMgr::TcpMgr() : _host(""), _port(0), _b_recv_pending(false), _message_id(0), 
     });
     QObject::connect(&_socket, &QSslSocket::encrypted, this, on_transport_ready);
     //证书不受信、域名不匹配都会走到这里；QSslSocket 默认在信号之后断开连接
-    QObject::connect(&_socket, &QSslSocket::sslErrors, this,
-        [this](const QList<QSslError> &errors) {
+    QObject::connect(
+        &_socket, &QSslSocket::sslErrors, this, [this](const QList<QSslError> &errors) {
             const QString reason = errors.isEmpty() ? QStringLiteral("TLS handshake failed")
                                                     : errors.first().errorString();
             qCWarning(lcNet) << "[tcp] tls error:" << reason;
             emit sig_con_failed(reason);
         });
 
-    //连接层面的失败（地址不可达、端口拒绝、超时）此前没有任何出口，
-    //界面只能干等；这里把它接出来，让调用方能立即给出提示
-    QObject::connect(&_socket, &QAbstractSocket::errorOccurred, this,
-        [this](QAbstractSocket::SocketError err) {
+    //连接错误交给会话层处理，正常断开由断连信号处理。
+    QObject::connect(
+        &_socket, &QAbstractSocket::errorOccurred, this, [this](QAbstractSocket::SocketError err) {
             if (err == QAbstractSocket::RemoteHostClosedError)
                 return; //对端正常断开由 sig_connection_closed 处理
             qCWarning(lcNet) << "[tcp] connect error:" << err << _socket.errorString();
@@ -60,23 +67,24 @@ TcpMgr::TcpMgr() : _host(""), _port(0), _b_recv_pending(false), _message_id(0), 
         //当有数据可读时，读取所有数据并追加到缓冲区
         _buffer.append(_socket.readAll());
 
-        forever {
+        forever
+        {
             //先解析头部
-            if(!_b_recv_pending){
+            if (!_b_recv_pending) {
                 //检查缓冲区中的数据是否足够解析出一个消息头(消息ID + 消息长度)
-                if (_buffer.size() < static_cast<int>(sizeof(quint16) * 2))
+                if (_buffer.size() < wire::chatHeaderBytes)
                     return; //数据不够，等待更多数据
 
                 //每次解析头部都新建 stream：QDataStream 的读取位置是它自己的内部状态，
                 //不会因为 _buffer 被消费而回到 0；复用同一个对象会让第二帧从错误偏移开始读
-                QDataStream stream(_buffer.left(sizeof(quint16) * 2));
+                QDataStream stream(_buffer.left(wire::chatHeaderBytes));
                 stream.setByteOrder(QDataStream::BigEndian);
                 stream >> _message_id >> _message_len;
-                _buffer.remove(0, sizeof(quint16) * 2); //原地摘掉头部，比 mid 重新分配更省
+                _buffer.remove(0, wire::chatHeaderBytes); //原地摘掉头部，比 mid 重新分配更省
 
                 //空包或超长说明字节流已经错位，继续等包体只会把后续帧一起吞掉；
                 //清掉半包状态并断开，让登录流程重新建连
-                if (_message_len == 0 || _message_len > MaxChatFrame) {
+                if (_message_len == 0 || _message_len > wire::chatResponseBytes) {
                     qCWarning(lcNet) << "[tcp] invalid frame length" << _message_len;
                     resetRecvState();
                     _socket.abort(); //disconnected 会走统一清理并通知会话层
@@ -85,7 +93,7 @@ TcpMgr::TcpMgr() : _host(""), _port(0), _b_recv_pending(false), _message_id(0), 
             }
 
             //buffer剩余长读是否满足消息体长度，不满足则退出继续等待接受
-            if(_buffer.size() < _message_len){
+            if (_buffer.size() < _message_len) {
                 _b_recv_pending = true; //设置标志，表示正在等待接收完整消息
                 return;
             }
@@ -97,7 +105,6 @@ TcpMgr::TcpMgr() : _host(""), _port(0), _b_recv_pending(false), _message_id(0), 
             //调用消息处理函数，根据消息ID分发到对应的处理函数
             handleMsg(ReqId(_message_id), _message_len, messageBody);
         }
-
     });
 
     //处理连接断开
@@ -113,7 +120,7 @@ TcpMgr::TcpMgr() : _host(""), _port(0), _b_recv_pending(false), _message_id(0), 
             return;
         }
         emit sig_connection_closed(); //并且发送通知到界面
-        });
+    });
 
     //连接发送信号用来发送数据
     QObject::connect(this, &TcpMgr::sig_send_data, this, &TcpMgr::slot_send_data);
@@ -184,7 +191,8 @@ void TcpMgr::resetRecvState()
     _message_len = 0;
 }
 
-void TcpMgr::CloseConnection(){
+void TcpMgr::CloseConnection()
+{
     _manual_close = true;
     _socket.abort();
     resetRecvState();
@@ -194,8 +202,8 @@ void TcpMgr::CloseConnection(){
     _pending = false;
 }
 
-TcpMgr::~TcpMgr(){
-
+TcpMgr::~TcpMgr()
+{
 }
 
 void TcpMgr::initHandlers()
@@ -204,13 +212,13 @@ void TcpMgr::initHandlers()
     //auto self = shared_from_this();
 
     //注册处理登录响应的消息处理函数
-    _handlers.insert(ID_CHAT_LOGIN_RSP, [this](ReqId id, int len, QByteArray data){
+    _handlers.insert(ID_CHAT_LOGIN_RSP, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len); //表示这个参数在函数体内未使用，避免编译器警告
 
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data); //将QByteArray转换为QJsonDocument
 
         //检查转换是否成功
-        if(jsonDoc.isNull()){
+        if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
         }
@@ -218,15 +226,16 @@ void TcpMgr::initHandlers()
         QJsonObject jsonObj = jsonDoc.object(); //从QJsonDocument中提取QJsonObject
 
         //如果JSON对象中不包含"error"字段，说明服务器返回的数据格式不正确
-        if(!jsonObj.contains("error")){
+        if (!jsonObj.contains("error")) {
             qCWarning(lcNet, "login rsp without error field");
-            emit sig_login_failed(ErrorCodes::ERR_JSON); //回包不完整按协议错误处理
+            emit sig_login_failed(
+                static_cast<int>(TransportError::InvalidJson)); //回包不完整按协议错误处理
             return;
         }
 
         int err = jsonObj["error"].toInt();
         //如果服务器返回的错误码不为0，说明登录失败
-        if(err != ErrorCodes::SUCCESS){
+        if (err != ErrorCodes::Success) {
             qCWarning(lcNet, "login failed, error=%d", err);
             emit sig_login_failed(err); //发出登录失败的信号，参数为错误码
             return;
@@ -243,8 +252,8 @@ void TcpMgr::initHandlers()
             if (!document.isObject())
                 return;
             const auto object = document.object();
-            if (object.value("error").toInt() == ErrorCodes::SUCCESS)
-                emit (this->*signal)(object);
+            if (object.value("error").toInt() == ErrorCodes::Success)
+                emit(this->*signal)(object);
         });
     };
     _handlers.insert(ID_LIST_FRIENDS_RSP, [this](ReqId, int, QByteArray bytes) {
@@ -361,13 +370,13 @@ void TcpMgr::initHandlers()
     });
 
     //注册处理用户搜索响应的消息处理函数
-    _handlers.insert(ID_SEARCH_USER_RSP, [this](ReqId id, int len, QByteArray data){
+    _handlers.insert(ID_SEARCH_USER_RSP, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len); //表示这个参数在函数体内未使用，避免编译器警告
 
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data); //将QByteArray转换为QJsonDocument
 
         //检查转换是否成功
-        if(jsonDoc.isNull()){
+        if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
         }
@@ -375,7 +384,7 @@ void TcpMgr::initHandlers()
         QJsonObject jsonObj = jsonDoc.object(); //从QJsonDocument中提取QJsonObject
 
         //如果JSON对象中不包含"error"字段，说明服务器返回的数据格式不正确
-        if(!jsonObj.contains("error")){
+        if (!jsonObj.contains("error")) {
             qCWarning(lcNet, "search rsp without error field");
             emit sig_user_search(nullptr); //发出用户搜索结果的信号，参数为nullptr表示搜索失败
             return;
@@ -383,17 +392,17 @@ void TcpMgr::initHandlers()
 
         int err = jsonObj["error"].toInt();
         //如果服务器返回的错误码不为0，说明登录失败
-        if(err != ErrorCodes::SUCCESS){
+        if (err != ErrorCodes::Success) {
             qCWarning(lcNet, "search failed, error=%d", err);
             emit sig_user_search(nullptr); //发出用户搜索结果的信号，参数为nullptr表示搜索失败
             return;
         }
 
         //从JSON对象中提取用户信息并创建一个SearchInfo对象的智能指针
-        //relation 由服务端计算（两行好友关系 + 待处理申请），客户端不再用本地缓存判断
+        //搜索关系由服务端依据双方的好友关系和待处理申请计算。
         auto search_info = std::make_shared<SearchInfo>(jsonObj["uid"].toInt(),
-            jsonObj["name"].toString(), jsonObj["nick"].toString(),
-            jsonObj["desc"].toString(), jsonObj["sex"].toInt(), jsonObj["icon"].toString(),
+            jsonObj["name"].toString(), jsonObj["nick"].toString(), jsonObj["desc"].toString(),
+            jsonObj["sex"].toInt(), jsonObj["icon"].toString(),
             jsonObj.contains("relation") ? jsonObj["relation"].toInt() : -1);
 
         emit sig_user_search(search_info); //发出用户搜索结果的信号
@@ -407,7 +416,8 @@ void TcpMgr::initHandlers()
         const QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
         if (!jsonDoc.isObject()) {
             qCWarning(lcNet, "add-friend rsp without error field");
-            emit sig_add_friend_rsp(QJsonObject{{QStringLiteral("error"), ErrorCodes::ERR_JSON}});
+            emit sig_add_friend_rsp(QJsonObject{
+                {QStringLiteral("error"), static_cast<int>(TransportError::InvalidJson)}});
             return;
         }
         emit sig_add_friend_rsp(jsonDoc.object());
@@ -427,7 +437,7 @@ void TcpMgr::initHandlers()
 
         QJsonObject jsonObj = jsonDoc.object(); //从QJsonDocument中提取QJsonObject
 
-         //如果JSON对象中不包含"error"字段，说明服务器返回的数据格式不正确
+        //如果JSON对象中不包含"error"字段，说明服务器返回的数据格式不正确
         if (!jsonObj.contains("error")) {
             qCWarning(lcNet, "add-friend notify without error field");
             return;
@@ -435,7 +445,7 @@ void TcpMgr::initHandlers()
 
         int err = jsonObj["error"].toInt();
         //如果服务器返回的错误码不为0，说明添加好友申请通知失败
-        if (err != ErrorCodes::SUCCESS) {
+        if (err != ErrorCodes::Success) {
             qCWarning(lcNet, "add-friend notify error=%d", err);
             return;
         }
@@ -447,8 +457,7 @@ void TcpMgr::initHandlers()
         QString icon = jsonObj["icon"].toString();
         QString nick = jsonObj["nick"].toString();
         int sex = jsonObj["sex"].toInt();
-        auto apply_info = std::make_shared<AddFriendApply>(
-            from_uid, name, desc, icon, nick, sex);
+        auto apply_info = std::make_shared<AddFriendApply>(from_uid, name, desc, icon, nick, sex);
 
         emit sig_friend_apply(apply_info); //发出好友申请通知的信号
     });
@@ -456,10 +465,10 @@ void TcpMgr::initHandlers()
     //注册处理好友申请认证通知的消息处理函数(申请人同意了我的好友申请))
     _handlers.insert(ID_NOTIFY_AUTH_FRIEND_REQ, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len);
-        // 将QByteArray转换为QJsonDocument
+        //将QByteArray转换为QJsonDocument
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        // 检查转换是否成功
+        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -472,7 +481,7 @@ void TcpMgr::initHandlers()
         }
 
         int err = jsonObj["error"].toInt();
-        if (err != ErrorCodes::SUCCESS) {
+        if (err != ErrorCodes::Success) {
             qCWarning(lcNet, "auth-friend notify error=%d", err);
             return;
         }
@@ -485,8 +494,8 @@ void TcpMgr::initHandlers()
 
         //3008 是"对方通过我的申请"：用 AuthRsp 交给会话层，走和 3007 同一套装配，
         //否则通过语不会计未读、顶部关系提示也不会清
-        auto auth_info = std::make_shared<AuthRsp>(from_uid, name, nick, icon, sex,
-            jsonObj["thread_id"].toVariant().toLongLong());
+        auto auth_info = std::make_shared<AuthRsp>(
+            from_uid, name, nick, icon, sex, jsonObj["thread_id"].toVariant().toLongLong());
         //申请时填过备注和标签的话，通过后立刻能按备注显示、按分组筛选，不必重新登录
         auth_info->_back = jsonObj["back"].toString();
         for (const auto &value : jsonObj["tags"].toArray()) {
@@ -496,9 +505,9 @@ void TcpMgr::initHandlers()
         }
         for (const auto &value : jsonObj["welcome_msgs"].toArray()) {
             const auto item = value.toObject();
-            auto welcome = std::make_shared<TextChatData>(
-                item["msgid"].toString(), item["content"].toString(),
-                item["fromuid"].toInt(from_uid), item["touid"].toInt(UserMgr::GetInstance()->GetUid()),
+            auto welcome = std::make_shared<TextChatData>(item["msgid"].toString(),
+                item["content"].toString(), item["fromuid"].toInt(from_uid),
+                item["touid"].toInt(UserMgr::GetInstance()->GetUid()),
                 item["message_id"].toVariant().toLongLong(),
                 jsonObj["thread_id"].toVariant().toLongLong(),
                 static_cast<ChatMessageStatus>(item["status"].toInt(3)));
@@ -513,10 +522,10 @@ void TcpMgr::initHandlers()
     //注册处理好友申请认证通知的消息处理函数(我同意了对方的好友申请，对方收到通知)
     _handlers.insert(ID_AUTH_FRIEND_RSP, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len);
-        // 将QByteArray转换为QJsonDocument
+        //将QByteArray转换为QJsonDocument
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        // 检查转换是否成功
+        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -530,7 +539,7 @@ void TcpMgr::initHandlers()
         }
 
         int err = jsonObj["error"].toInt();
-        if (err != ErrorCodes::SUCCESS) {
+        if (err != ErrorCodes::Success) {
             qCWarning(lcNet, "auth-friend failed, error=%d", err);
             return;
         }
@@ -540,15 +549,15 @@ void TcpMgr::initHandlers()
         auto icon = jsonObj["icon"].toString();
         auto sex = jsonObj["sex"].toInt();
         auto uid = jsonObj["uid"].toInt();
-        auto rsp = std::make_shared<AuthRsp>(uid, name, nick, icon, sex,
-            jsonObj["thread_id"].toVariant().toLongLong());
+        auto rsp = std::make_shared<AuthRsp>(
+            uid, name, nick, icon, sex, jsonObj["thread_id"].toVariant().toLongLong());
         //同意时填写的备注随回包返回，本地好友列表立即使用
         rsp->_back = jsonObj["back"].toString();
         for (const auto &value : jsonObj["welcome_msgs"].toArray()) {
             const auto item = value.toObject();
-            auto welcome = std::make_shared<TextChatData>(
-                item["msgid"].toString(), item["content"].toString(),
-                item["fromuid"].toInt(uid), item["touid"].toInt(UserMgr::GetInstance()->GetUid()),
+            auto welcome = std::make_shared<TextChatData>(item["msgid"].toString(),
+                item["content"].toString(), item["fromuid"].toInt(uid),
+                item["touid"].toInt(UserMgr::GetInstance()->GetUid()),
                 item["message_id"].toVariant().toLongLong(),
                 jsonObj["thread_id"].toVariant().toLongLong(),
                 static_cast<ChatMessageStatus>(item["status"].toInt(1)));
@@ -557,15 +566,14 @@ void TcpMgr::initHandlers()
             rsp->_welcome_msgs.push_back(welcome);
         }
         emit sig_auth_friend_rsp(rsp);
-
     });
 
     _handlers.insert(ID_TEXT_CHAT_MSG_RSP, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len);
-        // 将QByteArray转换为QJsonDocument
+        //将QByteArray转换为QJsonDocument
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        // 检查转换是否成功
+        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -578,13 +586,13 @@ void TcpMgr::initHandlers()
             //否则这条消息的气泡会一直停在"发送中"
             qCWarning(lcNet, "send-msg rsp without error field");
             QJsonObject failed = jsonObj;
-            failed.insert(QStringLiteral("error"), ErrorCodes::ERR_JSON);
+            failed.insert(QStringLiteral("error"), static_cast<int>(TransportError::InvalidJson));
             emit sig_chat_msg_failed(failed);
             return;
         }
 
         int err = jsonObj["error"].toInt();
-        if (err != ErrorCodes::SUCCESS) {
+        if (err != ErrorCodes::Success) {
             qCWarning(lcNet, "send-msg failed, error=%d", err);
             emit sig_chat_msg_failed(jsonObj);
             return;
@@ -598,10 +606,10 @@ void TcpMgr::initHandlers()
 
     _handlers.insert(ID_NOTIFY_TEXT_CHAT_MSG_REQ, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len);
-        // 将QByteArray转换为QJsonDocument
+        //将QByteArray转换为QJsonDocument
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        // 检查转换是否成功
+        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -615,24 +623,23 @@ void TcpMgr::initHandlers()
         }
 
         int err = jsonObj["error"].toInt();
-        if (err != ErrorCodes::SUCCESS) {
+        if (err != ErrorCodes::Success) {
             qCWarning(lcNet, "msg notify error=%d", err);
             return;
         }
 
         auto msg_ptr = std::make_shared<TextChatMsg>(jsonObj["fromuid"].toInt(),
-            jsonObj["touid"].toInt(),jsonObj["text_array"].toArray(),
-            jsonObj["thread_id"].toVariant().toLongLong(),
-            jsonObj.value("thread_type").toInt(1));
+            jsonObj["touid"].toInt(), jsonObj["text_array"].toArray(),
+            jsonObj["thread_id"].toVariant().toLongLong(), jsonObj.value("thread_type").toInt(1));
         emit sig_text_chat_msg(msg_ptr);
     });
 
-    _handlers.insert(ID_NOTIFY_OFF_LINE_REQ,[this](ReqId id, int len, QByteArray data){
+    _handlers.insert(ID_NOTIFY_OFF_LINE_REQ, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len);
-        // 将QByteArray转换为QJsonDocument
+        //将QByteArray转换为QJsonDocument
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        // 检查转换是否成功
+        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -646,7 +653,7 @@ void TcpMgr::initHandlers()
         }
 
         int err = jsonObj["error"].toInt();
-        if (err != ErrorCodes::SUCCESS) {
+        if (err != ErrorCodes::Success) {
             qCWarning(lcNet, "offline notify error=%d", err);
             return;
         }
@@ -658,20 +665,20 @@ void TcpMgr::initHandlers()
         emit sig_notify_offline(reason);
     });
 
-    _handlers.insert(ID_LOGOUT_RSP,[this](ReqId id, int len, QByteArray data){
+    _handlers.insert(ID_LOGOUT_RSP, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(id);
         Q_UNUSED(len);
         Q_UNUSED(data);
-        // 收到回包只通知会话层收尾，界面已经回到登录页
+        //收到回包只通知会话层收尾，界面已经回到登录页
         emit sig_logout_rsp();
     });
 
-    _handlers.insert(ID_HEARTBEAT_RSP,[this](ReqId id, int len, QByteArray data){
+    _handlers.insert(ID_HEARTBEAT_RSP, [this](ReqId id, int len, QByteArray data) {
         Q_UNUSED(len);
-        // 将QByteArray转换为QJsonDocument
+        //将QByteArray转换为QJsonDocument
         QJsonDocument jsonDoc = QJsonDocument::fromJson(data);
 
-        // 检查转换是否成功
+        //检查转换是否成功
         if (jsonDoc.isNull()) {
             LogBadBody(id);
             return;
@@ -685,7 +692,7 @@ void TcpMgr::initHandlers()
         }
 
         int err = jsonObj["error"].toInt();
-        if (err != ErrorCodes::SUCCESS) {
+        if (err != ErrorCodes::Success) {
             qCWarning(lcNet, "heartbeat error=%d", err);
             return;
         }
@@ -696,9 +703,9 @@ void TcpMgr::initHandlers()
 
 void TcpMgr::handleMsg(ReqId id, int len, QByteArray data)
 {
-    auto find_iter =  _handlers.find(id); //在_handlers中查找对应消息ID的处理函数
+    auto find_iter = _handlers.find(id); //在_handlers中查找对应消息ID的处理函数
     //如果没有找到对应的处理函数，输出调试信息并返回
-    if(find_iter == _handlers.end()){
+    if (find_iter == _handlers.end()) {
         qCWarning(lcNet, "no handler for msg %d", static_cast<int>(id));
         return;
     }
@@ -720,8 +727,10 @@ void TcpMgr::slot_tcp_connect(ServerInfo info)
 
 void TcpMgr::slot_send_data(ReqId reqId, QByteArray dataBytes)
 {
-    if (_socket.state() != QAbstractSocket::ConnectedState || dataBytes.size() > MaxChatRequest) {
-        qCWarning(lcNet) << "Cannot send frame: disconnected or payload exceeds" << MaxChatRequest << "bytes";
+    if (_socket.state() != QAbstractSocket::ConnectedState ||
+        dataBytes.size() > wire::chatRequestBytes) {
+        qCWarning(lcNet) << "Cannot send frame: disconnected or payload exceeds"
+                         << wire::chatRequestBytes << "bytes";
         return;
     }
 

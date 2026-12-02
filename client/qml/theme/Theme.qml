@@ -4,7 +4,7 @@ import QtCore
 
 // 纸、墨、印：纸是暖白信纸，墨是钢笔墨水，火漆红只做印记。
 // 三层表面（桌面 / 信纸 / 面板）靠 1px 发丝线分层，不靠阴影；火漆面积不超过 5%。
-// 外观三态（跟随系统 / 浅色 / 深色）保存在本机，手动选择沿用旧版的 dark 键。
+// 本机同时保存外观模式和手动选择的深浅色。
 QtObject {
     id: theme
 
@@ -130,7 +130,7 @@ QtObject {
     readonly property color fieldBg: palette.fieldBg
     readonly property color fieldBorder: palette.fieldBorder
     readonly property color overlay: dark ? "#A60A0E12" : "#5E141C26"
-    //媒体上的文字：始终是浅色，不跟随主题翻转
+    // 媒体上的文字：始终是浅色，不跟随主题翻转
     readonly property color onMedia: "#FFFFFF"
     // 信纸横线：只比纸深一点，是质感不是表格
     readonly property color ruleLine: dark ? Qt.rgba(0.91, 0.93, 0.95, 0.05)
@@ -147,7 +147,7 @@ QtObject {
     readonly property color paperFold: palette.paperFold
     readonly property color paperInk: "#1E3A57"
 
-    // 字号：一屏最多六档，页面不再各写像素值
+    // 标题、正文和说明文字共用这六档字号。
     readonly property int fontHero: 26
     readonly property int fontDisplay: 20
     readonly property int fontTitle: 17

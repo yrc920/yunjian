@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import YunJian
 
 // 注册信息和请求状态归 bridge，表单负责焦点顺序与密码显示。
-// 字段全部单列：标签浮在框上，不再单独占一行，也不把两个密码框挤成半宽。
+// 表单单列排列，输入框上沿显示浮动标签。
 Item {
     id: page
 

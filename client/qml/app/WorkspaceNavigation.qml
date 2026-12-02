@@ -45,7 +45,7 @@ Rectangle {
         onClicked: controller.showSettings()
     }
 
-    // 本人头像：点击直达个人资料，不再先落到设置索引
+    // 点击头像直接进入个人资料。
     Avatar {
         id: ownAvatar
         anchors.bottom: parent.bottom

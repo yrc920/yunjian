@@ -26,11 +26,11 @@ flowchart LR
 
 | 进程 | 入口 | 主要职责 | 详细文档 |
 | --- | --- | --- | --- |
-| GateServer | `services/GateServer/app/main.cpp` | HTTP、口令校验、签发路由结果 | [07](07-gate-server.md) |
-| VerifyServer | `services/VerifyServer/app/main.cpp` | 验证码与邮件 | [10](10-verify-server.md) |
-| StatusServer | `services/StatusServer/app/main.cpp` | 令牌、租约、实例表、踢人 | [08](08-status-server.md) |
-| ChatServer | `services/ChatServer/app/main.cpp` | 长连接、好友、消息、群聊 | [09](09-chat-server.md) |
-| ResourceServer | `services/ResourceServer/app/main.cpp` | 头像与聊天资源传输 | [11](11-resource-server.md) |
+| GateServer | `services/GateServer/main.cpp` | HTTP、口令校验、签发路由结果 | [07](07-gate-server.md) |
+| VerifyServer | `services/VerifyServer/main.cpp` | 验证码与邮件 | [10](10-verify-server.md) |
+| StatusServer | `services/StatusServer/main.cpp` | 令牌、租约、实例表、踢人 | [08](08-status-server.md) |
+| ChatServer | `services/ChatServer/main.cpp` | 长连接、好友、消息、群聊 | [09](09-chat-server.md) |
+| ResourceServer | `services/ResourceServer/main.cpp` | 头像与聊天资源传输 | [11](11-resource-server.md) |
 
 ## 0.2 一次登录的代码路径
 
@@ -114,11 +114,11 @@ sequenceDiagram
 | 会话业务与网络收发 | `client/core/service/`、`client/network/` |
 | 内存状态和 SQLite | `client/core/state/`、`client/core/store/` |
 
-登录与页面切换从 `bridge/app/` 和 `bridge/auth/` 开始。聊天动作从 `bridge/chat/` 进入，发消息、查询历史与下载资源位于 `core/service/chat/`。界面经由 bridge 调用业务方法，列表模型从 `UserMgr` 读取状态。
+登录与页面切换从 `bridge/app/` 和 `bridge/auth/` 开始。聊天动作从 `bridge/chat/` 进入，收发、历史查询与附件传输分别在 `core/service/` 中实现。界面经由 bridge 调用业务方法，列表模型从 `UserMgr` 读取状态。
 
 ### 服务端
 
-所有服务的进程入口都在 `app/main.cpp`。同一模块的头文件与实现放在一起。下面的目录都以 `server/services/` 为起点。
+所有服务的进程入口都在 `main.cpp`。同一模块的头文件与实现放在一起。下面的目录都以 `server/services/` 为起点。
 
 | 服务 | 模块 |
 | --- | --- |
@@ -126,9 +126,11 @@ sequenceDiagram
 | StatusServer | `registry/` 会话租约和实例注册、`rpc/` 服务入口与踢人调用 |
 | ChatServer | `transport/` 连接、`protocol/` 帧与校验、`logic/` 客户端请求、`session/` 在线状态、`rpc/` 跨实例、`storage/` 持久化与缓存 |
 | ResourceServer | `transport/` 连接、`protocol/` 帧、`transfer/` 传输请求与调度、`storage/` 文件和数据库操作、`rpc/` 服务间回调 |
-| VerifyServer | `rpc/` 验证码请求、`email/` 邮件发送 |
+| VerifyServer | `VerifyServiceImpl` 处理验证码请求，`EmailSender` 发送邮件 |
 
-共享基础设施在 `server/common/`，按配置、缓存、数据库、日志、网络、协议和工具分组。每组的头文件与实现放在一起。RPC 定义位于 `server/proto/`。修改长连接协议时，核对 `ChatServer/protocol/const.h`、客户端 `core/global.h` 和协议测试。修改数据库结构时，同步检查两份 `backup/` 快照与相应的 DAO。
+共享基础设施在 `server/common/`，按配置、缓存、数据库、日志、网络、协议和工具分组。每组的头文件与实现放在一起。RPC 定义位于 `server/proto/`。长连接的编号、帧限制、消息类型和错误码在 `server/common/protocol/` 维护，前后端直接包含这些头文件。测试按服务入口验证协议行为。修改数据库结构时，同步检查两份 `backup/` 快照与相应的 DAO。
+
+文件名优先写清职责。同一模块内的短类型和常量可以放在一起，读写方式不同或能独立测试的逻辑单独成文件。注释贴着要理解的代码，记录单位、边界、线程归属或这样写的原因。一个调用或条件变长时，按参数或条件断行。
 
 ## 0.5 日志
 

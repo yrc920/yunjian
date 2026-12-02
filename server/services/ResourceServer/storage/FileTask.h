@@ -1,12 +1,13 @@
 #pragma once
-// 文件落盘与下载任务
+//文件落盘与下载任务
 //
 
+#include <cstdint>
+#include <functional>
+#include <json/value.h>
 #include <memory>
 #include <string>
-#include <functional>
-#include <cstdint>
-#include <json/value.h>
+#include <utility>
 
 class CSession;
 struct FileInfo;
@@ -21,11 +22,13 @@ using DownloadCallback = std::function<void(const Json::Value& header, const std
 
 struct FileTask {
 	FileTask(std::shared_ptr<CSession> session, int uid, std::string path, std::string name,
-		std::string md5, int seq, long long total_size, long long trans_size, int last,
-		std::string data, bool avatar, ResultCallback callback)
-		: _session(std::move(session)), _uid(uid), _path(std::move(path)), _name(std::move(name)),
-		_md5(std::move(md5)), _seq(seq), _total_size(total_size), _trans_size(trans_size),
-		_last(last), _data(std::move(data)), _avatar(avatar), _callback(std::move(callback)) {}
+	    std::string md5, int seq, long long total_size, long long trans_size, int last,
+	    std::string data, bool avatar, ResultCallback callback)
+	    : _session(std::move(session)), _uid(uid), _path(std::move(path)), _name(std::move(name)),
+	      _md5(std::move(md5)), _seq(seq), _total_size(total_size), _trans_size(trans_size),
+	      _last(last), _data(std::move(data)), _avatar(avatar), _callback(std::move(callback))
+	{
+	}
 
 	std::shared_ptr<CSession> _session; //回包时保持会话存活
 	std::shared_ptr<FileInfo> _progress;
@@ -50,10 +53,12 @@ struct FileTask {
 };
 
 struct DownloadTask {
-	DownloadTask(std::shared_ptr<CSession> session, std::string path, std::string name,
-		int seq, DownloadCallback callback)
-		: _session(std::move(session)), _path(std::move(path)), _name(std::move(name)),
-		_seq(seq), _callback(std::move(callback)) {}
+	DownloadTask(std::shared_ptr<CSession> session, std::string path, std::string name, int seq,
+	    DownloadCallback callback)
+	    : _session(std::move(session)), _path(std::move(path)), _name(std::move(name)), _seq(seq),
+	      _callback(std::move(callback))
+	{
+	}
 
 	std::shared_ptr<CSession> _session;
 	std::string _path;

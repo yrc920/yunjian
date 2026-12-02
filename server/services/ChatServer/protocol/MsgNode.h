@@ -1,12 +1,11 @@
 #pragma once
-// 消息节点类, 用于存储和处理消息数据
+//消息节点类, 用于存储和处理消息数据
 //
 
 #include <boost/asio.hpp>
-#include <string>
 #include <cstddef>
 #include <cstdint>
-#include "protocol/const.h"
+#include <string>
 
 using boost::asio::ip::tcp;
 class LogicSystem;
@@ -17,7 +16,6 @@ class MsgNode
 public:
 	MsgNode(std::size_t max_len);
 	~MsgNode();
-	void Clear();
 
 	std::size_t _cur_len; //当前已经接收的长度
 	std::size_t _total_len; //消息的总长度, 由外部传入, 以便于分配内存
@@ -25,8 +23,10 @@ public:
 };
 
 //接收消息节点类(储存完整消息)
-class RecvNode :public MsgNode {
+class RecvNode : public MsgNode
+{
 	friend class LogicSystem;
+
 public:
 	RecvNode(std::size_t max_len, std::uint16_t msg_id);
 
@@ -35,8 +35,10 @@ private:
 };
 
 //发送消息节点类
-class SendNode :public MsgNode {
+class SendNode : public MsgNode
+{
 	friend class LogicSystem;
+
 public:
 	SendNode(const char* msg, std::size_t max_len, std::uint16_t msg_id);
 

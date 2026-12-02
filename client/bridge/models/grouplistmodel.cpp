@@ -1,21 +1,28 @@
 #include "grouplistmodel.h"
 
-#include "usermgr.h"
-#include "userdata.h"
+#include "core/state/groupdata.h"
+#include "core/state/usermgr.h"
+
+#include <memory>
+#include <QAbstractListModel>
+#include <QByteArray>
+#include <QHash>
+#include <QObject>
+#include <QString>
+#include <QVariant>
 
 GroupListModel::GroupListModel(QObject *parent) : QAbstractListModel(parent)
 {
     auto *mgr = UserMgr::GetInstance().get();
     connect(mgr, &UserMgr::GroupListChanged, this, &GroupListModel::reload);
-    // 群名、成员数、角色、免打扰都可能变；群列表很小，整表刷新比逐字段判断更稳
-    connect(mgr, &UserMgr::GroupInfoChanged, this,
-            [this](qint64) { reload(); });
+    //群名、成员数、角色、免打扰都可能变；群列表很小，整表刷新比逐字段判断更稳
+    connect(mgr, &UserMgr::GroupInfoChanged, this, [this](qint64) { reload(); });
     connect(mgr, &UserMgr::GroupIconChanged, this, [this](qint64 threadId) {
         const int row = indexOfThread(threadId);
         if (row < 0)
             return;
         const QModelIndex idx = index(row, 0);
-        emit dataChanged(idx, idx, { IconRole });
+        emit dataChanged(idx, idx, {IconRole});
     });
     reload();
 }
@@ -64,16 +71,9 @@ QVariant GroupListModel::data(const QModelIndex &index, int role) const
 
 QHash<int, QByteArray> GroupListModel::roleNames() const
 {
-    return {
-        { ThreadIdRole, "threadId" },
-        { NameRole, "name" },
-        { IconRole, "icon" },
-        { MemberCountRole, "memberCount" },
-        { RoleRole, "role" },
-        { MutedRole, "muted" },
-        { LeftStateRole, "leftState" },
-        { InitialRole, "initial" }
-    };
+    return {{ThreadIdRole, "threadId"}, {NameRole, "name"}, {IconRole, "icon"},
+        {MemberCountRole, "memberCount"}, {RoleRole, "role"}, {MutedRole, "muted"},
+        {LeftStateRole, "leftState"}, {InitialRole, "initial"}};
 }
 
 void GroupListModel::setFilter(const QString &text)
@@ -100,7 +100,7 @@ QVariantMap GroupListModel::get(int row) const
     if (row < 0 || row >= _view.size())
         return map;
     const QModelIndex idx = index(row, 0);
-    // roleNames() 返回临时 QHash，迭代器必须来自同一份实例，不能每次调用重取
+    //roleNames() 返回临时 QHash，迭代器必须来自同一份实例，不能每次调用重取
     const QHash<int, QByteArray> roles = roleNames();
     for (auto it = roles.constBegin(); it != roles.constEnd(); ++it)
         map.insert(QString::fromUtf8(it.value()), data(idx, it.key()));
@@ -119,8 +119,7 @@ void GroupListModel::reload()
         if (!group || group->_left_state != 0)
             continue;
         ++_total;
-        if (!_filter.isEmpty()
-            && !group->_name.contains(_filter, Qt::CaseInsensitive))
+        if (!_filter.isEmpty() && !group->_name.contains(_filter, Qt::CaseInsensitive))
             continue;
         _view.push_back(i);
     }
