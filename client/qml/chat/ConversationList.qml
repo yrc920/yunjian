@@ -17,6 +17,18 @@ ListView {
     signal composerFocusRequested()
     signal menuRequested(real x, real y, var items)
 
+    function muteMenuItem(threadId, available) {
+        const muted = controller.threadMuted(threadId)
+        const pending = controller.threadMutePending(threadId)
+        return {
+            text: pending ? "正在保存…" : (muted ? "取消免打扰" : "消息免打扰"),
+            icon: muted ? "bellOff" : "bell",
+            enabled: available && !pending,
+            action: () => conversationList.controller.toggleThreadMute(threadId),
+            refreshMuteAction: () => conversationList.muteMenuItem(threadId, available)
+        }
+    }
+
     function revealCurrentConversation() {
         // 搜索与隐藏都会改变代理行号，用源模型索引找到实际显示的位置。
         if (!visible || controller.currentThreadId <= 0)
@@ -134,18 +146,11 @@ ListView {
             const threadId = model.threadId
             const title = model.displayName
             const pinned = model.pinned
-            const muted = model.muted
-            const isGroupRow = group
             const items = [
                 { text: pinned ? "取消置顶" : "置顶会话", icon: "pin",
-                  action: () => conversationList.controller.setThreadPinned(threadId, !pinned) }
+                  action: () => conversationList.controller.setThreadPinned(threadId, !pinned) },
+                conversationList.muteMenuItem(threadId, model.leftState === 0)
             ]
-            // 单聊免打扰是本地设置；群免打扰仍在群资料页，避免两套状态打架
-            if (!isGroupRow) {
-                items.push({ text: muted ? "取消免打扰" : "消息免打扰",
-                             icon: muted ? "bellOff" : "bell",
-                             action: () => conversationList.controller.setThreadMuted(threadId, !muted) })
-            }
             items.push({ text: "标记为未读", icon: "mail",
                          action: () => conversationList.controller.markThreadUnread(threadId) })
             if (!model.hidden) {

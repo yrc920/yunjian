@@ -101,14 +101,26 @@ void GroupFlow()
 		    error);
 	};
 	CHECK_EQ(getInfo(member)["group"]["my_role"].asInt(), 1);
-	member.Request(ID_UPDATE_GROUP_REQ,
+	const auto invalidMute = member.Request(ID_UPDATE_GROUP_REQ,
 	    Object({
 	        {"fromuid", member.Uid()},
 	        {"thread_id", thread},
 	        {"action", "mute"},
 	        {"value", "unknown"},
+	        {"request_id", 41},
 	    }),
 	    ErrorCodes::Error_Json);
+	CHECK_EQ(invalidMute["request_id"].asInt64(), 41);
+	const auto muted = member.Request(ID_UPDATE_GROUP_REQ, Object({
+	                                                         {"fromuid", member.Uid()},
+	                                                         {"thread_id", thread},
+	                                                         {"action", "mute"},
+	                                                         {"value", "1"},
+	                                                         {"request_id", 42},
+	                                                     }));
+	CHECK_EQ(muted["request_id"].asInt64(), 42);
+	CHECK(getInfo(member)["group"]["muted"].asBool());
+	CHECK(!getInfo(owner)["group"]["muted"].asBool());
 	const auto renamed = name + "-renamed";
 	member.Request(ID_UPDATE_GROUP_REQ, Object({
 	                                        {"fromuid", member.Uid()},

@@ -249,6 +249,15 @@ Item {
                     editable: false
                 }
 
+                ConversationMuteRow {
+                    width: parent.width
+                    visible: root.friend && !root.accountClosed
+                    enabled: !!root.controller && root.profile.threadId > 0
+                    muted: root.profile.muted === true
+                    description: enabled ? "开启后不弹出消息通知" : "打开聊天后可设置"
+                    onClicked: root.controller.toggleThreadMute(root.profile.threadId)
+                }
+
                 Rectangle {
                     width: parent.width
                     height: 1

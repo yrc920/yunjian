@@ -443,9 +443,27 @@ void ChatBridge::rebuildProfile(const std::shared_ptr<FriendInfo> &info)
         {QStringLiteral("tags"), QVariant::fromValue(info->_tags)},
         {QStringLiteral("friend"), info->_is_friend},
         {QStringLiteral("accountClosed"), info->isAccountClosed()},
+        {QStringLiteral("threadId"), info->_chat_thread->_thread_id},
+        {QStringLiteral("muted"), info->_chat_thread->_muted},
         {QStringLiteral("displayName"), display},
         {QStringLiteral("initial"), display.isEmpty() ? QStringLiteral("?") : display.left(1)},
     };
+    emit profileChanged();
+}
+
+void ChatBridge::refreshProfileMute()
+{
+    if (_pane != FriendInfoPage)
+        return;
+    auto *mgr = UserMgr::GetInstance().get();
+    const auto threadId = mgr->ThreadId(_profile.value(QStringLiteral("uid")).toInt());
+    const bool muted = mgr->ThreadMuted(threadId);
+    if (_profile.value(QStringLiteral("threadId")).toLongLong() == threadId &&
+        _profile.value(QStringLiteral("muted")).toBool() == muted)
+        return;
+
+    _profile.insert(QStringLiteral("threadId"), threadId);
+    _profile.insert(QStringLiteral("muted"), muted);
     emit profileChanged();
 }
 

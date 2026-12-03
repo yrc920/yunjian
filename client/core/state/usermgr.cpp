@@ -300,6 +300,15 @@ void UserMgr::RestoreFromCache()
         //群免打扰来自 grp，不覆盖；thread.muted 只服务单聊
         data->_muted = item.thread_type == static_cast<int>(ThreadType::Group) ? false : item.muted;
         data->_visibility = item.visibility;
+        if (item.visibility == ThreadVisibility::Hidden) {
+            data->_hidden_after_id = item.hidden_after_id;
+            //库里没有记录位置时，用已经保存的消息确定隐藏边界。
+            if (data->_hidden_after_id < 0) {
+                data->_hidden_after_id = store->LastKnownMessageId(item.thread_id);
+                store->SaveThreadFlags(item.thread_id, data->_pinned, data->_muted,
+                    item.visibility, data->_hidden_after_id);
+            }
+        }
         const auto draft = decodeDraft(item.draft);
         data->_draft_preview = draftPreview(draft);
         data->_draft_activity = draft.value("edited_at").toLongLong();

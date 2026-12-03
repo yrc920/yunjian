@@ -1,9 +1,11 @@
 #include "bridge/models/conversationfiltermodel.h"
 #include "bridge/models/conversationmodel.h"
+#include "core/service/groupservice.h"
 #include "core/state/chatdata.h"
 #include "core/state/usermgr.h"
 #include "core/store/autologinstore.h"
 #include "core/store/localstore.h"
+#include "network/tcpmgr.h"
 #include "protocol/Protocol.h"
 
 #include <cstddef>
@@ -12,9 +14,11 @@
 #include <QDateTime>
 #include <QDir>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QObject>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QStandardPaths>
 #include <QString>
 #include <QTemporaryDir>
@@ -42,6 +46,8 @@ private slots:
     void autoLoginKeepsTokenWithoutCachedRoutes();
     void threadSnapshotKeepsFriendWhenContactsArriveLater();
     void hiddenConversationStaysSearchableAfterRestart(); //覆盖隐藏与删除不同的本机语义。
+    void hiddenConversationReturnsForMessagesReceivedWhileAway(); //重连时区分旧消息和新消息。
+    void muteStateFollowsLocalSettingsAndGroupReplies(); //核对两个来源的刷新和落盘。
 
 private:
     QString testRoot;
@@ -75,6 +81,7 @@ void LocalStoreTest::initTestCase()
 void LocalStoreTest::init()
 {
     //每个用例换一个 UID 开库，前一条用例里的消息不会干扰结果。
+    UserMgr::GetInstance()->ClearSession();
     QVERIFY(store->Open(++account));
 }
 
@@ -330,6 +337,9 @@ void LocalStoreTest::hiddenConversationStaysSearchableAfterRestart()
     QCOMPARE(filter.count(), 1);
     QVERIFY(filter.index(0, 0).data(ConversationModel::HiddenRole).toBool());
 
+    mgr->MarkThreadUnread(threadId);
+    QVERIFY(filter.index(0, 0).data(ConversationModel::HiddenRole).toBool());
+    QCOMPARE(mgr->UnreadBadgeTotal(), 0);
     mgr->IncThreadUnread(threadId, 42);
     filter.setFilterText({});
     QCOMPARE(filter.count(), 1);
@@ -340,6 +350,127 @@ void LocalStoreTest::hiddenConversationStaysSearchableAfterRestart()
     QCOMPARE(filter.count(), 0);
     QVERIFY(store->LoadNewest(threadId, 10, nullptr).isEmpty());
     QCOMPARE(store->LoadThreads().first().visibility, ThreadVisibility::Removed);
+    mgr->ClearSession();
+}
+
+void LocalStoreTest::hiddenConversationReturnsForMessagesReceivedWhileAway()
+{
+    auto mgr = UserMgr::GetInstance();
+    constexpr qint64 threadId = 51;
+    constexpr int peerUid = 22;
+    const QJsonObject snapshot{{"uid", peerUid}, {"name", "Alice"}, {"is_friend", true},
+        {"thread_id", threadId}, {"thread_type", 1}, {"unread", 1}, {"message_id", 40}};
+    mgr->AppendChatThreads(QJsonArray{snapshot});
+    //隐藏时，登录快照中的最新消息先于历史正文到达。
+    mgr->SetThreadVisibility(threadId, ThreadVisibility::Hidden);
+    const int accountUid = store->OwnerUid();
+    mgr->ClearSession();
+    QVERIFY(store->Open(accountUid));
+    mgr->RestoreFromCache();
+
+    ConversationModel source;
+    ConversationFilterModel filter;
+    filter.setSource(&source);
+    ConversationRef conv;
+    conv._kind = ThreadType::Private;
+    conv._thread_id = threadId;
+    conv._peer_uid = peerUid;
+    const auto received = [=](qint64 id) {
+        return std::make_shared<TextChatData>(QString::number(id), QStringLiteral("test"),
+            peerUid, accountUid, id, threadId, ChatMessageStatus::Unread);
+    };
+    QVERIFY(mgr->AppendChatMsgs(conv, {received(40)}, 40));
+    QCOMPARE(filter.count(), 0); //隐藏前已知消息的补页不恢复列表。
+
+    auto refreshed = snapshot;
+    refreshed["message_id"] = 41;
+    refreshed["unread"] = 2;
+    mgr->AppendChatThreads(QJsonArray{refreshed});
+    QVERIFY(mgr->AppendChatMsgs(conv, {received(41)}, 41));
+    QCOMPARE(filter.count(), 1); //断线期间收到的新消息也要恢复会话。
+    QCOMPARE(mgr->UnreadBadgeTotal(), 2);
+
+    mgr->SetThreadVisibility(threadId, ThreadVisibility::Hidden);
+    auto attachment = received(42);
+    attachment->_msg_type = ChatMsgType::File;
+    attachment->_resource_ready = false;
+    QVERIFY(mgr->AppendChatMsgs(conv, {attachment}, 42));
+    QCOMPARE(filter.count(), 0); //附件正文先到，上传完成后才算送达。
+
+    auto recalled = received(43);
+    recalled->_recalled = true;
+    QVERIFY(mgr->AppendChatMsgs(conv, {received(41), recalled}, 2, true));
+    QCOMPARE(filter.count(), 0); //旧消息和新撤回记录都不恢复会话。
+
+    auto ready = std::make_shared<TextChatData>(*attachment);
+    ready->_resource_ready = true;
+    QVERIFY(mgr->AppendChatMsgs(conv, {ready}, 3, true));
+    QCOMPARE(filter.count(), 1); //附件就绪只推进变更游标，也能恢复会话。
+    mgr->ClearSession();
+}
+
+void LocalStoreTest::muteStateFollowsLocalSettingsAndGroupReplies()
+{
+    auto mgr = UserMgr::GetInstance();
+    auto service = GroupService::GetInstance();
+    auto tcp = TcpMgr::GetInstance();
+    constexpr qint64 privateId = 51;
+    constexpr qint64 groupId = 52;
+    mgr->AppendChatThreads({
+        QJsonObject{{"thread_id", privateId}, {"thread_type", 1}, {"uid", 22},
+            {"name", "Alice"}, {"is_friend", true}, {"unread", 2}},
+        QJsonObject{{"thread_id", groupId}, {"thread_type", 2}, {"group_name", "Team"},
+            {"my_role", 0}, {"muted", false}, {"unread", 3}},
+    });
+
+    ConversationModel model;
+    QSignalSpy resets(&model, &ConversationModel::modelReset);
+    const auto muted = [&model](qint64 threadId) {
+        return model.index(model.indexOfThread(threadId), 0).data(ConversationModel::MutedRole).toBool();
+    };
+    QCOMPARE(mgr->UnreadBadgeTotal(), 5);
+    mgr->SetThreadMuted(privateId, true);
+    QVERIFY(muted(privateId));
+    QCOMPARE(mgr->UnreadBadgeTotal(), 3);
+
+    QSignalSpy sends(tcp.get(), &TcpMgr::sig_send_data);
+    service->SetMuted(groupId, true);
+    service->SetMuted(groupId, true); //同时从菜单和资料操作只发一次。
+    QCOMPARE(sends.size(), 1);
+    const auto frame = QJsonDocument::fromJson(sends.first().at(1).toByteArray()).object();
+    QCOMPARE(frame.value("thread_id").toInteger(), groupId);
+    QCOMPARE(frame.value("action").toString(), QStringLiteral("mute"));
+    QCOMPARE(frame.value("value").toString(), QStringLiteral("1"));
+    QVERIFY(service->IsMutePending(groupId));
+    QVERIFY(!muted(groupId));
+
+    const auto requestOn = frame.value("request_id").toInteger();
+    const QJsonObject firstReply{{"thread_id", groupId}, {"action", "mute"}, {"request_id", requestOn},
+        {"error", 0}, {"value", "1"}};
+    tcp->sig_group_updated(firstReply);
+    QVERIFY(!service->IsMutePending(groupId));
+    QVERIFY(muted(groupId));
+    QCOMPARE(mgr->UnreadBadgeTotal(), 0);
+    QCOMPARE(resets.size(), 0); //免打扰只刷新相关状态，保留列表位置。
+
+    service->SetMuted(groupId, false);
+    const auto secondFrame = QJsonDocument::fromJson(sends.last().at(1).toByteArray()).object();
+    tcp->sig_group_updated(firstReply); //旧回包不能结束后来提交的修改。
+    QVERIFY(service->IsMutePending(groupId));
+    QVERIFY(muted(groupId));
+    const auto requestOff = secondFrame.value("request_id").toInteger();
+    QVERIFY(requestOn > 0 && requestOff > requestOn);
+    tcp->sig_group_updated({{"thread_id", groupId}, {"action", "mute"}, {"request_id", requestOff},
+        {"error", 1}, {"value", "0"}});
+    QVERIFY(!service->IsMutePending(groupId));
+    QVERIFY(muted(groupId)); //失败继续显示上次成功保存的设置。
+
+    const int accountUid = store->OwnerUid();
+    mgr->ClearSession();
+    QVERIFY(store->Open(accountUid));
+    mgr->RestoreFromCache();
+    QVERIFY(mgr->ThreadMuted(privateId));
+    QVERIFY(mgr->ThreadMuted(groupId));
     mgr->ClearSession();
 }
 

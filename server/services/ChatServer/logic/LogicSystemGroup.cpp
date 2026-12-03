@@ -297,6 +297,9 @@ void LogicSystem::UpdateGroup(
 	}
 	response["thread_id"] = Json::Int64(thread_id);
 	response["action"] = action;
+	//免打扰的回包用请求号区分连续操作，业务校验失败时也带回。
+	if (root["request_id"].isInt64())
+		response["request_id"] = root["request_id"];
 
 	MysqlDao::GroupField field;
 	if (action == "name") {

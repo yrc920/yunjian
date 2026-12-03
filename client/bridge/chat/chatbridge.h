@@ -63,6 +63,7 @@ class ChatBridge : public QObject
     Q_PROPERTY(QVariantList groupMembers READ groupMembers NOTIFY groupChanged)
     Q_PROPERTY(bool canManageGroup READ canManageGroup NOTIFY groupChanged)
     Q_PROPERTY(bool isGroupOwner READ isGroupOwner NOTIFY groupChanged)
+    Q_PROPERTY(bool groupMutePending READ groupMutePending NOTIFY groupChanged)
     Q_PROPERTY(QStringList tagOptions READ tagOptions NOTIFY tagFilterChanged)
     Q_PROPERTY(QString tagFilter READ tagFilter NOTIFY tagFilterChanged)
     Q_PROPERTY(int unreadTotal READ unreadTotal NOTIFY unreadChanged)
@@ -180,6 +181,7 @@ public:
     bool canManageGroup() const;
     bool isGroupOwner() const;
     qint64 groupInfoThreadId() const; //联系人群资料和聊天各有自己的目标。
+    bool groupMutePending() const; //资料页当前群的免打扰修改是否在途。
     QString groupMessage() const { return _groupMessage; }
     bool groupBusy() const { return _groupBusy; }
 
@@ -199,7 +201,9 @@ public:
     Q_INVOKABLE void confirmDeleteConversation();
     Q_INVOKABLE void cancelDeleteConversation();
     Q_INVOKABLE void setThreadPinned(qint64 threadId, bool pinned); //本机会话整理
-    Q_INVOKABLE void setThreadMuted(qint64 threadId, bool muted);
+    Q_INVOKABLE void toggleThreadMute(qint64 threadId); //会话菜单和资料页共用的切换入口。
+    Q_INVOKABLE bool threadMuted(qint64 threadId) const; //读取会话已保存的免打扰状态。
+    Q_INVOKABLE bool threadMutePending(qint64 threadId) const; //群设置等待回包时暂不可重复操作。
     Q_INVOKABLE void markThreadUnread(qint64 threadId);
     Q_INVOKABLE void clearAllHistory(); //设置-通用：清空全部本地聊天记录 / 清空已下载的媒体文件
     Q_INVOKABLE void clearMediaCache();
@@ -327,11 +331,10 @@ public:
     Q_INVOKABLE void clearContactSelection();
     Q_INVOKABLE void backToContactList(); //从联系人里的群资料退回联系人列表（不切到聊天）
     Q_INVOKABLE void backToChat(); //从群资料页回到会话，不重置消息模型与滚动位置
-    //action: name / notice / nickname / mute
+    //action: name / notice / nickname
     Q_INVOKABLE void updateGroupField(const QString &action, const QString &value);
     //群头像：本地裁成 512 PNG 后上传，成功后把资源名写回群资料
     Q_INVOKABLE bool updateGroupIcon(const QUrl &fileUrl);
-    Q_INVOKABLE void toggleGroupMute();
     Q_INVOKABLE void inviteGroupMembers(const QVariantList &uids);
     Q_INVOKABLE void removeGroupMember(int uid);
     Q_INVOKABLE void setGroupAdmin(int uid, bool admin);
@@ -384,6 +387,7 @@ signals:
     void currentChanged();
     void groupChanged();
     void groupStateChanged();
+    void muteChangeFailed(const QString &message); //免打扰保存失败时通知当前工作区。
     //单字段保存回执：action 为 name/notice/nickname/mute，失败时 message 带原因
     void groupFieldSaved(bool ok, const QString &action, const QString &message);
     void groupIconFailed(const QString &message);
@@ -426,6 +430,7 @@ private:
     void refreshFriendSnapshot(int uid);
     //按好友当前数据重建资料页快照，openProfile 与刷新共用
     void rebuildProfile(const std::shared_ptr<FriendInfo> &info);
+    void refreshProfileMute(); //同步好友资料的会话号与本机免打扰。
     //更新申请状态及浮层提示，触发界面刷新。
     void setApplyState(int state, const QString &message = {});
     void setGroupState(bool busy, const QString &message); //提交群操作的等待状态或结果说明。

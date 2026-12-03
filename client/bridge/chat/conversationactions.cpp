@@ -264,11 +264,34 @@ void ChatBridge::setThreadPinned(qint64 threadId, bool pinned)
     UserMgr::GetInstance()->SetThreadPinned(threadId, pinned);
 }
 
-void ChatBridge::setThreadMuted(qint64 threadId, bool muted)
+void ChatBridge::toggleThreadMute(qint64 threadId)
 {
-    if (UserMgr::GetInstance()->ThreadKind(threadId) == ThreadType::Group)
-        return; //群免打扰在群资料页写服务端，避免两套状态打架
-    UserMgr::GetInstance()->SetThreadMuted(threadId, muted);
+    if (threadId <= 0)
+        return;
+    auto *mgr = UserMgr::GetInstance().get();
+    const auto group = mgr->GetGroup(threadId);
+    if (!group) {
+        mgr->SetThreadMuted(threadId, !mgr->ThreadMuted(threadId));
+        return;
+    }
+    if (group->_left_state != 0 || threadMutePending(threadId))
+        return;
+    if (!SessionService::GetInstance()->isReady()) {
+        emit muteChangeFailed(tr("连接恢复后，再更改群消息免打扰。"));
+        return;
+    }
+    //群设置用服务端回包更新，单聊仅保存于本机。
+    GroupService::GetInstance()->SetMuted(threadId, !group->_muted);
+}
+
+bool ChatBridge::threadMutePending(qint64 threadId) const
+{
+    return GroupService::GetInstance()->IsMutePending(threadId);
+}
+
+bool ChatBridge::threadMuted(qint64 threadId) const
+{
+    return UserMgr::GetInstance()->ThreadMuted(threadId);
 }
 
 void ChatBridge::markThreadUnread(qint64 threadId)

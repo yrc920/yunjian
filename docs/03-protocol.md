@@ -53,7 +53,7 @@ POST 请求体使用 `application/json`。认证接口以响应中的 `error` �
 | 4019 / 4020 | 撤回消息 | `message_id` |
 | 5001 / 5002 | 创建群 | `fromuid`、`name`、`members` |
 | 5003 / 5004 | 读群资料和成员 | `fromuid`、`thread_id`、可选 `offset` |
-| 5005 / 5006 | 修改群资料或个人设置 | `fromuid`、`thread_id`、`action`、`value` |
+| 5005 / 5006 | 修改群资料或个人设置 | `fromuid`、`thread_id`、`action`、`value`。免打扰带 `request_id`，应答原样返回 |
 | 5007 / 5008 | 管理群成员 | `fromuid`、`thread_id`、`action`，按操作带 `members` 或 `target` |
 
 - **会话目标**根据单聊或群聊设置。单聊用 `touid`，群聊用 `thread_id`、`thread_type: 2` 和 `touid: 0`。单聊类型为 `1`。

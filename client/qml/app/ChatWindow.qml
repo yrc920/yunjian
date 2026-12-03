@@ -1622,6 +1622,52 @@ Item {
         anchors.fill: parent
     }
 
+    Connections {
+        target: bridge
+        function onGroupChanged() {
+            // 群设置可能在菜单已打开时才回包，就地更新免打扰项。
+            if (friendMenu.visible)
+                friendMenu.items = friendMenu.items.map(
+                    item => item.refreshMuteAction ? item.refreshMuteAction() : item)
+        }
+        function onMuteChangeFailed(message) {
+            muteNoticeText.text = message
+            muteNoticeTimer.restart()
+        }
+    }
+
+    Rectangle {
+        visible: muteNoticeText.text.length > 0
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 14
+        width: Math.min(parent.width - 48, muteNoticeText.implicitWidth + 28)
+        height: Math.max(30, muteNoticeText.implicitHeight + 12)
+        radius: Theme.controlRadius
+        color: Theme.panelAlt
+        border.width: 1
+        border.color: Theme.line
+        z: friendMenu.z + 1
+
+        Text {
+            id: muteNoticeText
+            anchors.fill: parent
+            anchors.leftMargin: 14
+            anchors.rightMargin: 14
+            color: Theme.textSecondary
+            font.pixelSize: Theme.fontCaption
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            wrapMode: Text.Wrap
+        }
+
+        Timer {
+            id: muteNoticeTimer
+            interval: 2600
+            onTriggered: muteNoticeText.text = ""
+        }
+    }
+
     // 删除会话需要确认。打开搜索命中的会话时会恢复其列表入口。
     ConfirmDialog {
         id: deleteConversationConfirm

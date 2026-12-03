@@ -40,6 +40,14 @@ std::shared_ptr<TextChatData> buildSystemMessage(qint64 thread_id, const QJsonOb
 GroupService::GroupService()
 {
     auto *tcp = TcpMgr::GetInstance().get();
+    connect(UserMgr::GetInstance().get(), &UserMgr::SessionCleared, this, [this] {
+        //请求只能更新发起它的账号。清空后，未执行的超时回调也会直接退出。
+        _pending_info.clear();
+        if (_pending_mutes.isEmpty())
+            return;
+        _pending_mutes.clear();
+        emit mutePendingChanged();
+    });
 
     connect(tcp, &TcpMgr::sig_group_created, this, [this](const QJsonObject &data) {
         _creating = false;
@@ -91,7 +99,7 @@ GroupService::GroupService()
             requestGroupInfoPage(threadId, next, pending->requestId);
             return;
         }
-        const auto members = std::move(pending->members); //接管调用方交出的群成员列表。
+        const auto members = std::move(pending->members);
         _pending_info.erase(pending);
         auto *mgr = UserMgr::GetInstance().get();
         const bool known = mgr->GetGroup(threadId) != nullptr;
@@ -106,6 +114,21 @@ GroupService::GroupService()
     connect(tcp, &TcpMgr::sig_group_updated, this, [this](const QJsonObject &data) {
         const qint64 threadId = data.value("thread_id").toVariant().toLongLong();
         const QString action = data.value("action").toString();
+        if (action == QStringLiteral("mute")) {
+            const auto requestId = data.value("request_id").toInteger();
+            if (requestId <= 0 || _pending_mutes.value(threadId) != requestId)
+                return;
+            _pending_mutes.remove(threadId);
+            const bool ok = data.value("error").toInt(1) == ErrorCodes::Success;
+            if (ok)
+                UserMgr::GetInstance()->SetGroupMuted(
+                    threadId, data.value("value").toString() == QStringLiteral("1"));
+            emit mutePendingChanged();
+            const QString message = ok ? QString() : data.value("message").toString(
+                tr("未能更改消息免打扰，请重试。"));
+            emit updateFinished(ok, threadId, action, message);
+            return;
+        }
         if (data.value("error").toInt(1) != 0) {
             emit updateFinished(false, threadId, action,
                 data.value("message").toString(QStringLiteral("修改失败")));
@@ -125,8 +148,6 @@ GroupService::GroupService()
                 patch["my_nick"] = value;
             mgr->ApplyGroupProfile(patch);
         }
-        if (action == "mute")
-            mgr->SetGroupMuted(threadId, data.value("value").toString() == "1");
         emit updateFinished(true, threadId, action, QString());
     });
 
@@ -204,12 +225,47 @@ void GroupService::requestGroupInfoPage(qint64 thread_id, int offset, qint64 req
 
 void GroupService::UpdateGroup(qint64 thread_id, const QString &action, const QString &value)
 {
+    sendGroupUpdate(thread_id, action, value);
+}
+
+void GroupService::sendGroupUpdate(qint64 thread_id, const QString &action, const QString &value,
+    qint64 request_id)
+{
     if (thread_id <= 0)
         return;
     QJsonObject frame{{"fromuid", UserMgr::GetInstance()->GetUid()}, {"thread_id", thread_id},
         {"action", action}, {"value", value}};
+    if (request_id > 0)
+        frame["request_id"] = request_id;
     emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_UPDATE_GROUP_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
+}
+
+bool GroupService::IsMutePending(qint64 thread_id) const
+{
+    return _pending_mutes.contains(thread_id);
+}
+
+void GroupService::SetMuted(qint64 thread_id, bool muted)
+{
+    if (thread_id <= 0 || IsMutePending(thread_id))
+        return;
+    const qint64 requestId = ++_next_mute_request;
+    _pending_mutes.insert(thread_id, requestId);
+    emit mutePendingChanged();
+    QTimer::singleShot(10000, this, [this, thread_id, requestId] {
+        if (_pending_mutes.value(thread_id) != requestId)
+            return;
+        _pending_mutes.remove(thread_id);
+        emit mutePendingChanged();
+        emit updateFinished(false, thread_id, QStringLiteral("mute"),
+            tr("保存消息免打扰超时，请重试。"));
+        //服务端可能已保存。重新拉资料，保证读取发生在这次修改之后。
+        _pending_info.remove(thread_id);
+        RequestGroupInfo(thread_id);
+    });
+    sendGroupUpdate(thread_id, QStringLiteral("mute"),
+        muted ? QStringLiteral("1") : QStringLiteral("0"), requestId);
 }
 
 void GroupService::InviteMembers(qint64 thread_id, const QList<int> &members)

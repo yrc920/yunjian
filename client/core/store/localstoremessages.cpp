@@ -171,19 +171,19 @@ void LocalStore::SaveThreadDraft(qint64 thread_id, const QString &html)
         logError(query);
 }
 
-//一起写回三个本机整理状态，保留独立的消息与草稿数据。
-void LocalStore::SaveThreadFlags(
-    qint64 thread_id, bool pinned, bool muted, ThreadVisibility visibility)
+//一起写回本机整理状态，保留独立的消息与草稿数据。
+void LocalStore::SaveThreadFlags(qint64 thread_id, bool pinned, bool muted,
+    ThreadVisibility visibility, qint64 hidden_after_id)
 {
     if (!IsOpen() || thread_id <= 0)
         return;
     QSqlQuery query(_db);
-    //写回本机会话表，只修改条件命中的记录。
-    query.prepare(
-        QStringLiteral("UPDATE thread SET pinned = ?, muted = ?, hidden = ? WHERE thread_id = ?"));
+    query.prepare(QStringLiteral("UPDATE thread SET pinned = ?, muted = ?, hidden = ?, "
+                                 "hidden_after_id = ? WHERE thread_id = ?"));
     query.addBindValue(pinned ? 1 : 0);
     query.addBindValue(muted ? 1 : 0);
     query.addBindValue(static_cast<int>(visibility));
+    query.addBindValue(hidden_after_id);
     query.addBindValue(thread_id);
     if (!query.exec())
         logError(query);
@@ -210,7 +210,7 @@ QVector<StoredThread> LocalStore::LoadThreads() const
     if (!query.exec(QStringLiteral(
             "SELECT thread_id, thread_type, peer_uid, last_time, last_text, last_type, "
             "last_sender, last_name, unread, at_me, draft, sync_cursor, last_recalled, "
-            "pinned, muted, hidden FROM thread"))) {
+            "pinned, muted, hidden, hidden_after_id FROM thread"))) {
         logError(query);
         return threads;
     }
@@ -232,9 +232,29 @@ QVector<StoredThread> LocalStore::LoadThreads() const
         thread.pinned = query.value(13).toBool();
         thread.muted = query.value(14).toBool();
         thread.visibility = static_cast<ThreadVisibility>(query.value(15).toInt());
+        thread.hidden_after_id = query.value(16).toLongLong();
         threads.push_back(thread);
     }
     return threads;
+}
+
+qint64 LocalStore::LastKnownMessageId(qint64 thread_id) const
+{
+    if (!IsOpen() || thread_id <= 0)
+        return 0;
+
+    QSqlQuery query(_db);
+    //实时消息先于补页到达时，已落盘的消息号可能大于同步游标。
+    query.prepare(QStringLiteral(
+        "SELECT MAX(sync_cursor, COALESCE((SELECT MAX(server_id) FROM message "
+        "WHERE thread_id = ?), 0)) FROM thread WHERE thread_id = ?"));
+    query.addBindValue(thread_id);
+    query.addBindValue(thread_id);
+    if (!query.exec()) {
+        logError(query);
+        return 0;
+    }
+    return query.next() ? query.value(0).toLongLong() : 0;
 }
 
 bool LocalStore::ContainsMessage(qint64 message_id) const

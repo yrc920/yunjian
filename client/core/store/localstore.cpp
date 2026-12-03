@@ -21,7 +21,7 @@
 //每个登录账号各有一个 SQLite 文件。关闭连接前合并 WAL，避免从不完整的主文件恢复。
 
 namespace {
-constexpr int kSchemaVersion = 7;
+constexpr int kSchemaVersion = 8;
 const char *kConnectionName = "yunjian_local";
 
 //缓存里是完整聊天记录，同机其它账号不该读到：
@@ -245,6 +245,10 @@ bool LocalStore::migrate()
             ok = QSqlQuery(_db).exec(QStringLiteral(
                 "CREATE TABLE hidden_message (thread_id INTEGER NOT NULL, client_msg_id TEXT NOT NULL, "
                 "PRIMARY KEY(thread_id, client_msg_id))"));
+            break;
+        case 8:
+            ok = QSqlQuery(_db).exec(QStringLiteral(
+                "ALTER TABLE thread ADD COLUMN hidden_after_id INTEGER NOT NULL DEFAULT -1"));
             break;
         default:
             ok = false;

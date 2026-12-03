@@ -113,6 +113,8 @@ struct ChatThreadData {
     bool _pinned = false;
     bool _muted = false;
     ThreadVisibility _visibility = ThreadVisibility::Visible; //本机列表与会话搜索的可见性。
+    qint64 _latest_snapshot_id = 0; //会话快照中已见到的最大消息号，正文可能仍在同步。
+    qint64 _hidden_after_id = 0; //隐藏前已知的消息号，补回比它新的对端消息时恢复显示。
     std::shared_ptr<TextChatData> _later_preview; //搜索窗口尚未读到最新时，会话预览仍跟随最新一条
     std::shared_ptr<TextChatData> LatestMessage() const
     {

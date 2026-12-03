@@ -109,6 +109,11 @@ bool ChatBridge::isGroupOwner() const
     return group && group->_left_state == 0 && group->IsOwner();
 }
 
+bool ChatBridge::groupMutePending() const
+{
+    return threadMutePending(groupInfoThreadId());
+}
+
 //候选人是全部好友：群只能从好友里发起，和微信一致
 QVariantList ChatBridge::groupCandidates() const
 {
@@ -273,15 +278,6 @@ bool ChatBridge::updateGroupIcon(const QUrl &fileUrl)
     _pendingGroupThread = threadId;
     _pendingGroupIconPath = temp;
     return true;
-}
-
-void ChatBridge::toggleGroupMute()
-{
-    auto group = UserMgr::GetInstance()->GetGroup(groupInfoThreadId());
-    if (!group)
-        return;
-    updateGroupField(
-        QStringLiteral("mute"), group->_muted ? QStringLiteral("0") : QStringLiteral("1"));
 }
 
 void ChatBridge::inviteGroupMembers(const QVariantList &uids)

@@ -504,6 +504,8 @@ void UserMgr::AppendChatThreads(const QJsonArray &threads)
             emit FriendRelationChanged(uid);
         }
         info->_chat_thread->_thread_id = thread_id;
+        auto &latest = info->_chat_thread->_latest_snapshot_id;
+        latest = qMax(latest, item.value("message_id").toInteger());
         if (item.value("name").toString() == QString::fromStdString(ClosedAccountName(uid)))
             MarkFriendAccountClosed(uid);
         //会话最后活动时间只用于首屏排序，拉回历史后会被真实消息时间覆盖

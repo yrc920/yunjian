@@ -243,6 +243,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
     auto *userMgr = UserMgr::GetInstance().get();
     //在收到通知后通知联系人列表刷新索引。
     connect(userMgr, &UserMgr::FriendListChanged, this, [this] {
+        refreshProfileMute(); //首次同步到单聊编号后，资料页也能使用免打扰。
         emit chatBlockedChanged(); //关系恢复（重新通过验证）后顶部的关系提示要立刻收起来
         //新好友第一次建会话：4001 之后 4002 才带回 thread_id。这里接住它，
         //否则会一直停在 thread_id=0 上，新消息只能留下最新一条预览
@@ -258,6 +259,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
             }
         }
     });
+    connect(userMgr, &UserMgr::ThreadStateChanged, this, &ChatBridge::refreshProfileMute);
     //在收到通知后通知对应会话的窗口与预览刷新。
     connect(userMgr, &UserMgr::ConversationChanged, this, [this](qint64, int) {
         //下载完成信号发出时 UserMgr 还持有自己的锁，排到事件循环末尾再复制文件
@@ -295,6 +297,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
 
     //群服务：建群、群资料、群设置与成员操作的回包都在这里落到界面状态
     auto *groupService = GroupService::GetInstance().get();
+    connect(groupService, &GroupService::mutePendingChanged, this, &ChatBridge::groupChanged);
     connect(groupService, &GroupService::createFinished, this,
         [this](bool ok, qint64 threadId, const QString &message) {
             _createGroupBusy = false;
@@ -323,6 +326,11 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
         });
     connect(groupService, &GroupService::updateFinished, this,
         [this](bool ok, qint64 threadId, const QString &action, const QString &message) {
+            if (action == QStringLiteral("mute")) {
+                if (!ok)
+                    emit muteChangeFailed(message);
+                return;
+            }
             if (threadId != groupInfoThreadId())
                 return;
             setGroupState(false, ok ? QString() : message);

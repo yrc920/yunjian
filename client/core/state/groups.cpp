@@ -148,6 +148,8 @@ void UserMgr::UpsertGroupThread(const QJsonObject &item)
         group->_at_me = item.value("at_me").toBool();
     group->_last_time = item.value("time").toVariant().toLongLong(); //把收到的最近活动时间记入该对象。
     group->_chat_thread->_thread_id = thread_id;
+    auto &latest = group->_chat_thread->_latest_snapshot_id;
+    latest = qMax(latest, item.value("message_id").toInteger());
 
     group->_chat_thread->_first_unread_id = item.value("first_unread_id").toInteger();
     const int unread = item.value("unread").toInt(0);
@@ -325,11 +327,8 @@ void UserMgr::SetGroupMuted(qint64 thread_id, bool muted)
     if (!group || group->_muted == muted)
         return;
     group->_muted = muted;
-    auto store = LocalStore::GetInstance();
-    store->SaveGroup(storedFromGroup(*group));
-    store->SaveThreadUnread(
-        thread_id, _unread.value(thread_id, 0), _at_me_threads.contains(thread_id));
+    LocalStore::GetInstance()->SaveGroup(storedFromGroup(*group));
+    //只刷新资料和会话行状态，开关免打扰时保留当前列表位置。
     emit GroupInfoChanged(thread_id);
-    emit GroupListChanged();
     emit UnreadChanged(); //角标口径与免打扰有关，开关后立即重算
 }

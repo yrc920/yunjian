@@ -333,53 +333,12 @@ Item {
                 onCommitted: (value) => root.saveField("nickname", "nickname", value)
             }
 
-            // 免打扰：只影响本机提示
-            Item {
+            ConversationMuteRow {
                 width: parent.width
-                height: 58
-
-                Column {
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 3
-                    Text {
-                        text: "消息免打扰"
-                        color: Theme.textPrimary
-                        font.pixelSize: Theme.fontBody
-                    }
-                    Text {
-                        text: "只影响这台设备的提示音与横幅"
-                        color: Theme.textHint
-                        font.pixelSize: Theme.fontCaption
-                    }
-                }
-
-                Rectangle {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 42
-                    height: 24
-                    radius: 12
-                    color: root.muted ? Theme.primary : Theme.fieldBg
-                    border.width: 1
-                    border.color: root.muted ? Theme.primary : Theme.fieldBorder
-
-                    Rectangle {
-                        width: 18
-                        height: 18
-                        radius: 9
-                        y: 2
-                        x: root.muted ? parent.width - width - 2 : 2
-                        color: root.muted ? Theme.primaryText : Theme.textHint
-                        Behavior on x { NumberAnimation { duration: 120 } }
-                    }
-                }
-
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: if (root.controller) root.controller.toggleGroupMute()
-                }
+                visible: root.info.leftState === 0
+                muted: root.muted
+                pending: root.controller ? root.controller.groupMutePending : false
+                onClicked: root.controller.toggleThreadMute(root.profileThreadId)
             }
 
             Item { width: 1; height: 12 }

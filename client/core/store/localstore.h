@@ -67,6 +67,7 @@ struct StoredThread {
     bool pinned = false; //本机置顶。
     bool muted = false;
     ThreadVisibility visibility{}; //本机可见性，默认显示。
+    qint64 hidden_after_id = -1; //未记录隐藏位置时，用本机已知的最大消息号。
 };
 
 struct StoredFriend {
@@ -136,12 +137,14 @@ public:
     void SaveThreadUnread(qint64 thread_id, int unread, bool at_me);
     //保存输入框的 HTML，恢复时连同富文本格式一起装载。
     void SaveThreadDraft(qint64 thread_id, const QString &html);
-    //置顶、私聊免打扰、隐藏会话只影响本机，三者一起写，避免多次往返
-    void SaveThreadFlags(qint64 thread_id, bool pinned, bool muted, ThreadVisibility visibility);
+    //一次写回本机会话设置及隐藏位置。
+    void SaveThreadFlags(qint64 thread_id, bool pinned, bool muted, ThreadVisibility visibility,
+        qint64 hidden_after_id);
     QVector<StoredThread> LoadThreads() const; //加载本机已有会话，供登录时恢复列表。
     QString LoadDraft(qint64 thread_id) const; //没有保存过草稿时返回空字符串。
     //读取最近已提交的消息或变更游标。空会话的起点是 0。
     qint64 SyncCursor(qint64 thread_id, bool changes = false) const;
+    qint64 LastKnownMessageId(qint64 thread_id) const; //已落盘消息与同步游标中的最大消息号。
     bool ContainsMessage(qint64 message_id) const; //按服务端消息号判断本地是否已经有这条消息。
     //判断消息是否被用户在这台设备删除，同步时需要继续过滤它。
     bool IsMessageHidden(qint64 thread_id, const QString &client_id) const;

@@ -69,6 +69,7 @@ set(YUNJIAN_QML_FILES
     qml/components/AvatarEditor.qml
     qml/components/ConfirmDialog.qml
     qml/components/ContextMenu.qml
+    qml/components/ConversationMuteRow.qml
     qml/components/EditableField.qml
     qml/components/PageHeader.qml
     qml/components/PopoverFrame.qml
