@@ -1,52 +1,136 @@
-# YunJian 后端容器编排。以下变量都取自同目录的 .env：
-#   PUBLIC_HOST  客户端实际访问的地址（必填）
-#   EMAIL_*      验证码邮件的发送账号
-#   GATE_PORT    GateServer 端口，启用 HTTPS 时改成 8443
-# 用法：
-#   docker compose up -d      启动
-#   docker compose logs -f    查看日志
-#   docker compose down       停止（数据卷保留）
+# 云笺后端编排：业务容器、MySQL、Redis 各自独立，重启互不影响。
+# 变量取自同目录 .env（示例见 .env.example）。
+#
+#   docker compose up -d        启动
+#   docker compose logs -f yunjian
+#   docker compose down         停止（命名卷保留）
+#
+# 镜像由构建产物导入，pull_policy: never 可避免镜像缺失时向镜像仓库发起请求。
+name: yunjian
+
 services:
+  # ---------- 数据库 ----------
+  mysql:
+    image: ${MYSQL_IMAGE:-mysql:8.0}
+    pull_policy: never
+    container_name: yunjian-mysql
+    restart: unless-stopped
+    # 认证插件、内存与连接数在 mysql.cnf 里设置，随卷挂载进容器
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?set MySQL root password}"
+      # 业务与初始化都从其他容器经 TCP 连入，root 需要允许非 localhost 来源
+      MYSQL_ROOT_HOST: "%"
+      MYSQL_DATABASE: yunjian
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql.cnf:/etc/mysql/conf.d/yunjian.cnf:ro
+    ports:
+      # 只绑回环，公网不可达；远程管理走 SSH 隧道：
+      #   ssh -N -L 3307:127.0.0.1:3306 <user>@<host>
+      # 之后本机连 127.0.0.1:3307，账号 root，口令为 MYSQL_ROOT_PASSWORD
+      - "127.0.0.1:${MYSQL_HOST_PORT:-3306}:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  # ---------- 缓存 ----------
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    pull_policy: never
+    container_name: yunjian-redis
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?set Redis password}"
+      TZ: Asia/Shanghai
+    # 只存令牌、租约与验证码。开启 AOF，容器重启后在线状态仍然有效。
+    command:
+      - sh
+      - -c
+      - exec redis-server --port 6380 --requirepass "$$REDIS_PASSWORD" --appendonly yes --save "" --dir /data
+    volumes:
+      - redis-data:/data
+    ports:
+      # 只绑回环，管理走 SSH 隧道：
+      #   ssh -N -L 6381:127.0.0.1:6380 <user>@<host>
+      - "127.0.0.1:${REDIS_HOST_PORT:-6380}:6380"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -p 6380 -a \"$$REDIS_PASSWORD\" ping 2>/dev/null | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  # ---------- 业务 ----------
   yunjian:
     image: ${YUNJIAN_IMAGE:-yunjian-server:amd64}
+    pull_policy: never
     container_name: yunjian
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     ports:
-      # 同一端口既作 HTTP 也作 HTTPS：是否加密取决于 ./certs 里有没有证书
-      - "${GATE_PORT:-8080}:${GATE_PORT:-8080}"
-      - "8090:8090"   # chatserver1 TCP
-      - "8091:8091"   # chatserver2 TCP
-      - "9090:9090"   # ResourceServer 头像/文件传输
-      # 数据库只绑回环地址，公网访问不到。异地连接走 SSH 隧道：
-      #   ssh -N -L 3306:127.0.0.1:3306 ubuntu@<服务器IP>
-      # 之后本机连 127.0.0.1:3306 即等同连到容器内的 MySQL
-      - "127.0.0.1:3306:3306"     # MySQL 经典协议（服务与图形客户端都走这个）
+      # 网关：同一端口按 certs 里有没有证书决定 HTTP 还是 HTTPS
+      - "${GATE_PORT:-8843}:${GATE_PORT:-8843}"
+      - "8090:8090"   # chatserver1 TCP/TLS
+      - "8091:8091"   # chatserver2 TCP/TLS
+      - "9090:9090"   # ResourceServer 头像与文件
     environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      REDIS_HOST: redis
+      REDIS_PORT: "6380"
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?set MySQL root password}"
       MYSQL_APP_PASSWORD: "${MYSQL_APP_PASSWORD:?set MySQL app password}"
       REDIS_PASSWORD: "${REDIS_PASSWORD:?set Redis password}"
       BUILD_JOBS: "${BUILD_JOBS:-1}"
-      DOWNLOAD_KIBPS: "${DOWNLOAD_KIBPS:-220}"
+      DOWNLOAD_KIBPS: "${DOWNLOAD_KIBPS:-200}"
       AUTO_PULL: "${AUTO_PULL:-0}"
       YUNJIAN_REPO: "${YUNJIAN_REPO:-https://gitee.com/shishangyiwugu/yunjian.git}"
       YUNJIAN_BRANCH: "${YUNJIAN_BRANCH:-main}"
       TLS_REQUIRED: "${TLS_REQUIRED:-1}"
-      SEED_DEMO: "${SEED_DEMO:-0}"
       PUBLIC_HOST: "${PUBLIC_HOST:-127.0.0.1}"
-      GATE_PORT: "${GATE_PORT:-8080}"
+      GATE_PORT: "${GATE_PORT:-8843}"
       EMAIL_HOST: "${EMAIL_HOST:-smtp.qq.com}"
       EMAIL_PORT: "${EMAIL_PORT:-465}"
       EMAIL_USER: "${EMAIL_USER:-}"
       EMAIL_PASS: "${EMAIL_PASS:-}"
       EMAIL_FROM: "${EMAIL_FROM:-${EMAIL_USER:-}}"
     volumes:
-      - mysql-data:/var/lib/mysql
       - workspace:/workspace
       - resource-data:/var/lib/yunjian/storage
       # 证书目录：放 fullchain.pem 与 privkey.pem，网关自动切到 HTTPS
       - ./certs:/etc/yunjian/certs:ro
+      # 启动脚本与各服务的运行日志，宿主机可直接 tail
+      - ./logs:/var/log/yunjian
+    healthcheck:
+      # 有证书走 https，无证书走 http，两种模式都能探活
+      test: ["CMD-SHELL", "curl -kfsS \"https://127.0.0.1:$${GATE_PORT}/healthz\" >/dev/null 2>&1 || curl -fsS \"http://127.0.0.1:$${GATE_PORT}/healthz\" >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 5s
+      retries: 10
+      # 首次启动要拉代码并编译，给它足够时间
+      start_period: 600s
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
     restart: unless-stopped
 
 volumes:
   mysql-data:
+  redis-data:
   workspace:
   resource-data:

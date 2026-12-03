@@ -1,5 +1,3 @@
-[GateServer]
-Port = 8080
 [VerifyServer]
 Host = 127.0.0.1
 Port = 50051
@@ -25,16 +23,16 @@ SslKey = __TLS_KEY__
 SslReloadSeconds = 60
 
 [Mysql]
-Host = 127.0.0.1
-# 经典协议端口（Boost.MySQL）
-Port = 3306
+Host = __MYSQL_HOST__
+# 经典协议端口（Boost.MySQL），由 compose 中的 mysql 服务提供
+Port = __MYSQL_PORT__
 User = yunjian_app
 Passwd = __MYSQL_APP_PASSWORD__
 Schema = yunjian
 
 [Redis]
-Host = 127.0.0.1
-Port = 6380
+Host = __REDIS_HOST__
+Port = __REDIS_PORT__
 Passwd = __REDIS_PASSWORD__
 
 # 对端聊天实例走容器内部 RPC

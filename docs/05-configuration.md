@@ -43,13 +43,16 @@ Compose 读取 [`.env.example`](../server/deploy/docker/.env.example) 对应的 
 
 | 环境变量 | 用途 |
 | --- | --- |
-| `PUBLIC_HOST`、`GATE_PORT` | 客户端可达的服务域名或 IP、网关端口 |
+| `PUBLIC_HOST`、`GATE_PORT` | 客户端可达的域名（须与证书一致）、网关端口 |
 | `TLS_REQUIRED` | 为 `1` 时必须提供证书和私钥，两者齐备时启用 TLS |
 | `MYSQL_ROOT_PASSWORD`、`MYSQL_APP_PASSWORD`、`REDIS_PASSWORD` | 数据库管理员、应用账号和 Redis 口令 |
+| `MYSQL_HOST_PORT`、`REDIS_HOST_PORT` | 映射到宿主机回环的端口，本机已占用时改这里 |
 | `EMAIL_HOST`、`EMAIL_PORT`、`EMAIL_USER`、`EMAIL_PASS`、`EMAIL_FROM` | 验证码邮件的 SMTP 设置 |
 | `YUNJIAN_REPO`、`YUNJIAN_BRANCH`、`AUTO_PULL` | 代码来源、分支、启动时是否更新已有工作树 |
-| `BUILD_JOBS`、`DOWNLOAD_KIBPS` | 容器内构建并行度、资源下载速率设置 |
-| `SEED_DEMO` | 空数据库首次初始化时是否导入联调数据 |
+| `BUILD_JOBS`、`DOWNLOAD_KIBPS` | 容器内构建并行度、单个下载连接限速 |
+| `YUNJIAN_IMAGE`、`MYSQL_IMAGE`、`REDIS_IMAGE` | 三个镜像名，须与导入镜像时一致 |
+
+业务容器通过 compose 网络内的服务名连接依赖：`mysql:3306` 与 `redis:6380`，由 `docker-compose.yml` 固定。
 
 端口、证书和日常操作见 [Docker 部署](12-deployment.md)。
 
@@ -57,13 +60,13 @@ Compose 读取 [`.env.example`](../server/deploy/docker/.env.example) 对应的 
 
 | 地址或端口 | 本地样例 | Docker | 谁要访问 |
 | --- | --- | --- | --- |
-| 网关 | 8080 | `GATE_PORT`，TLS 示例 8443 | 桌面端 |
+| 网关 | 8080 | `GATE_PORT`，示例 8843 | 桌面端 |
 | 聊天实例一、二 | 8090、8091 | 8090、8091 直接映射 | 桌面端 |
 | 资源服务 | 9090 | 9090 直接映射 | 桌面端 |
-| VerifyServer、StatusServer | 50051、50052 | 容器内部 | GateServer、ChatServer、ResourceServer 按依赖访问 |
-| ChatServer 内部 gRPC | 50055、50056 | 容器内部 | ChatServer、StatusServer、ResourceServer |
-| MySQL 经典协议 | 3306 | 3306 仅映射宿主机回环 | 服务进程，可供宿主机管理 |
-| Redis | 6380 | 6380 容器内部 | 服务进程 |
+| VerifyServer、StatusServer | 50051、50052 | 仅 compose 网络 | GateServer、ChatServer、ResourceServer 按依赖访问 |
+| ChatServer 内部 gRPC | 50055、50056 | 仅 compose 网络 | ChatServer、StatusServer、ResourceServer |
+| MySQL 经典协议 | 3306 | 独立容器，仅映射宿主机回环 | 业务容器按服务名访问，宿主机可经隧道管理 |
+| Redis | 6380 | 独立容器 6380，仅映射宿主机回环 | 业务容器按服务名访问，宿主机可经隧道管理 |
 
 ### 一套配置中需要一致的值
 

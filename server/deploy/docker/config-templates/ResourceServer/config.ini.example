@@ -9,8 +9,10 @@ SslReloadSeconds = 60
 [Storage]
 Path = /var/lib/yunjian/storage
 # 每用户存储上限（MB），0 表示不限制
-QuotaMB = 1024
-MaxFileMiB = 100
+# 按 100 个账号估算，150 MB/人 最多占约 15 GB，按实际磁盘容量调整
+QuotaMB = 150
+# 单文件上限（MiB）。50 MiB 在 3 Mbps 出带宽下约需 2.3 分钟
+MaxFileMiB = 50
 DownloadKiBps = __DOWNLOAD_KIBPS__
 # 中断上传的 .part 保留多久（小时）
 StaleUploadHours = 24
@@ -19,19 +21,19 @@ OrphanGraceHours = 48
 SweepMinutes = 60
 
 [Mysql]
-Host = 127.0.0.1
-# 经典协议端口（Boost.MySQL）
-Port = 3306
+Host = __MYSQL_HOST__
+# 经典协议端口（Boost.MySQL），由 compose 中的 mysql 服务提供
+Port = __MYSQL_PORT__
 User = yunjian_app
 Passwd = __MYSQL_APP_PASSWORD__
 Schema = yunjian
 
 [Redis]
-Host = 127.0.0.1
-Port = 6380
+Host = __REDIS_HOST__
+Port = __REDIS_PORT__
 Passwd = __REDIS_PASSWORD__
 
-# 在线位置只在状态服务里查，资源服务器不再直接读 Redis 的位置键
+# 在线位置统一向状态服务查询，资源服务器不直接读 Redis 的位置键
 [StatusServer]
 Host = 127.0.0.1
 Port = 50052

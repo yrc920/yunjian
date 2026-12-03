@@ -1,10 +1,30 @@
 # 12 · Docker 部署
 
-部署目标是一台 Linux amd64 主机。仓库的 Compose 服务 `yunjian` 在一个容器内运行后端、MySQL 和 Redis。数据库、资源文件和运行用的代码目录分别挂载在三个卷上。
+部署目标是 Linux amd64 主机。Compose 项目由三个容器组成：`yunjian` 运行五类后端进程，`mysql` 与 `redis` 各自独立，可以分别重启和备份。
 
-## 1. 构建镜像
+镜像可以在运行主机上构建，也可以在别处构建后导入。运行主机只需要 Docker 与导入好的镜像，不需要访问 GitHub 或 Docker Hub。
 
-从仓库根目录执行。构建会安装 vcpkg 依赖并编译服务校验，首次构建需要访问依赖源。也可以在可联网的 amd64 构建机上准备同名镜像，再转移到运行主机。
+## 1. 容器与端口
+
+| 容器 | 镜像 | 数据卷 | 宿主机端口 |
+| --- | --- | --- | --- |
+| `yunjian` | `yunjian-server:amd64` | `workspace`（源码与构建产物）、`resource-data`（附件） | `GATE_PORT`、8090、8091、9090 |
+| `yunjian-mysql` | `mysql:8.0` | `mysql-data` | `127.0.0.1:3306` |
+| `yunjian-redis` | `redis:7-alpine` | `redis-data` | `127.0.0.1:6380` |
+
+| 宿主机端口 | 客户端用途 |
+| --- | --- |
+| `GATE_PORT`，示例 8843 | 登录、注册、重置密码、注销与健康检查（HTTP/HTTPS 由证书决定） |
+| 8090、8091 | 两个聊天实例的 TCP/TLS 入口 |
+| 9090 | 头像、图片、视频和文件的 TCP/TLS 传输 |
+| `127.0.0.1:3306` | MySQL，只绑回环，远程管理走 SSH 隧道 |
+| `127.0.0.1:6380` | Redis，只绑回环，远程管理走 SSH 隧道 |
+
+Redis、gRPC（50051、50052、50055、50056）只在 compose 网络内通信，不对外发布。
+
+## 2. 构建镜像
+
+构建环境需要访问 GitHub（vcpkg 依赖源码）与 Docker Hub（基础镜像）。运行主机具备这些网络条件时可以直接在主机上构建；不具备时在任意 amd64 或支持交叉构建的机器上构建，再按下一节导入。
 
 ```sh
 docker build --platform linux/amd64 \
@@ -12,103 +32,163 @@ docker build --platform linux/amd64 \
   -t yunjian-server:amd64 server
 ```
 
-## 2. 填写运行配置
+构建过程会安装 vcpkg 依赖并把项目编译一遍预热 ccache，首次耗时较长。`PROXY` 构建参数用于网络受限的场景，只作用于构建阶段，不会进入镜像：
 
 ```sh
-cd server/deploy/docker
-cp .env.example .env
-mkdir -p certs
+docker build --platform linux/amd64 \
+  --build-arg PROXY=http://<代理地址>:<端口> \
+  -f server/deploy/docker/Dockerfile \
+  -t yunjian-server:amd64 server
 ```
 
-- 在 `.env` 中分别设置 MySQL 管理员、应用账号和 Redis 口令，填入 `PUBLIC_HOST` 和 SMTP 参数。公开访问时保留 `TLS_REQUIRED=1`，将证书链和私钥放到 `certs/fullchain.pem`、`certs/privkey.pem`。
-- 用 `YUNJIAN_REPO` 和 `YUNJIAN_BRANCH` 指定部署的仓库和分支。首次启动时容器在 `workspace` 卷中克隆源码，编译后从该卷启动。模板和脚本随镜像构建。
-- `SEED_DEMO=0` 时，空库首次启动只导入表结构。`SEED_DEMO=1` 会导入 [联调快照](../backup/yunjian.sql) 中的账号和消息，适用于隔离测试环境。已有数据库的表和数据会在重启时保留。
-- 本机临时联调可以用 `PUBLIC_HOST=127.0.0.1`、`GATE_PORT=8080`、`TLS_REQUIRED=0`，同时保持证书目录为空，客户端使用 HTTP 和明文 TCP。宿主机已有 MySQL 占用 3306 时，可以调整 Compose 中 MySQL 的宿主机端口。
+在 arm64 机器上构建 amd64 镜像需要模拟执行，可通过 `--build-arg VCPKG_MAX_CONCURRENCY=2` 降低并发避免内存不足。
 
-## 3. 启动和验证
-
-以下命令均在 `server/deploy/docker/` 执行。启动脚本会先准备数据库和运行配置，再依次启动后端进程。
+另外两个镜像直接取用：
 
 ```sh
+docker pull --platform linux/amd64 mysql:8.0
+docker pull --platform linux/amd64 redis:7-alpine
+```
+
+第三方依赖版本由 [vcpkg.json](../server/vcpkg.json) 的 baseline 锁定，容器启动时只编译项目自身代码，不访问依赖源。
+
+## 3. 导出与导入
+
+构建环境与运行主机不是同一台时：
+
+```sh
+docker save yunjian-server:amd64 mysql:8.0 redis:7-alpine | gzip -1 > yunjian-images.tar.gz
+scp yunjian-images.tar.gz <user>@<host>:/tmp/
+ssh <user>@<host> 'gunzip -c /tmp/yunjian-images.tar.gz | docker load && rm /tmp/yunjian-images.tar.gz'
+```
+
+compose 中三个服务都设置了 `pull_policy: never`：镜像缺失时直接报错，不会阻塞在无法访问的镜像仓库上。
+
+## 4. 准备运行目录
+
+主机上只需要编排文件、数据库配置、`.env` 与证书；启动脚本和配置模板已经在镜像里。
+
+```sh
+# Debian / Ubuntu 发行版包；其他发行版用对应的 docker 与 compose 包
+sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2
+sudo systemctl enable --now docker
+sudo usermod -aG docker "$USER"    # 重新登录后免 sudo
+
+mkdir -p ~/yunjian/certs ~/yunjian/logs
+```
+
+把 `server/deploy/docker/docker-compose.yml`、`server/deploy/docker/mysql.cnf` 与填好的 `.env` 放进 `~/yunjian`，证书按固定名字放入 `certs/`：
+
+| 文件 | 内容 |
+| --- | --- |
+| `certs/fullchain.pem` | 站点证书与中间证书，按叶到根的顺序拼接 |
+| `certs/privkey.pem` | 对应私钥，权限 600 |
+
+`.env` 需要填 `PUBLIC_HOST`、`GATE_PORT`、三个口令和 SMTP 账号。
+
+网关端口可自由选择。使用 443 时客户端可以省略端口；使用其他端口时客户端必须显式填写，且部分受限网络会拦截非标准端口。客户端严格校验证书域名，不能用 IP 或自签证书绕过。
+
+## 5. 首次启动
+
+```sh
+cd ~/yunjian
 docker compose config --quiet
 docker compose up -d
 docker compose logs -f yunjian
 ```
 
-| 宿主机端口 | 客户端用途 |
-| --- | --- |
-| `GATE_PORT`，证书示例为 8443 | 登录、注册、重置密码、注销与健康检查 |
-| 8090、8091 | 两个聊天实例的 TCP 入口 |
-| 9090 | 头像、图片、视频和文件的 TCP 传输 |
+容器入口依次执行：克隆代码 → 建库与迁移 → 编译（产物对应当前提交时跳过）→ 启动 Status、Verify、Resource、两个 Chat 和 Gate。
 
-MySQL 的 3306 只映射到宿主机回环地址。Redis 和内部 gRPC 由容器中的进程访问，Compose 没有发布这些端口。
+首次启动要编译，日志停在 `[entrypoint] 3/4 编译` 属于正常；命中 ccache 时通常一两分钟结束。`docker compose ps` 在编译期间会显示 `health: starting`。
+
+日志分两处：引导过程走 `docker compose logs yunjian`，各服务的运行日志写在宿主机 `~/yunjian/logs/<服务名>.log`。
+
+## 6. 验证
 
 ```sh
-curl -fsS "https://<服务域名>:8443/healthz"
-docker compose exec yunjian ls /var/log/yunjian
+curl -kfsS "https://127.0.0.1:8843/healthz"    # status 为 ok，mysql 与 redis 为 true
+docker compose ps                              # 三个容器均 healthy
+docker compose exec yunjian ss -lntp | grep -E '8843|8090|8091|9090'
 ```
 
-用实际域名和端口替换示例。本机无证书的探活地址为 `http://127.0.0.1:8080/healthz`。健康检查覆盖 MySQL 和 Redis。完整部署验证还需用两个桌面账号双向收发消息与附件。
+再按 [一次部署验收](#一次部署验收) 用两个真实账号走完登录、互发消息和附件。
 
-## 更新与停机
+## 更新
 
-普通业务代码更新可在运行容器内先拉取和构建，通过后再重启切换。首次部署时的仓库地址作为 `origin` 保存在 `workspace` 卷中。
+业务代码更新不需要重建镜像：
 
 ```sh
-docker compose exec yunjian /opt/yunjian/scripts/update.sh
+cd ~/yunjian
+docker compose exec yunjian /opt/yunjian/scripts/update.sh   # 拉取 main 并编译
 docker compose restart yunjian
-docker compose logs --tail 100 yunjian
+docker compose logs --tail 50 yunjian
 ```
 
-更新脚本对当前工作树执行快进合并。若改动涉及镜像依赖、启动脚本或服务配置模板，重新构建镜像后执行 `docker compose up -d --force-recreate`。只修改 `.env` 时，执行 `docker compose up -d` 应用新的容器环境。
+更新脚本对 `YUNJIAN_BRANCH` 执行 fetch 后 `reset --hard`，构建目录是未跟踪文件，不受影响。只有改动依赖、启动脚本、配置模板或 Dockerfile 时才需要重新构建镜像并导入。
 
-`docker compose down` 停止并移除容器，保留命名卷。`docker compose down -v` 还会删除数据库、资源和代码卷，适用于要彻底清理的测试环境。
+`docker compose restart` 只重启业务容器，MySQL 与 Redis 不受影响，在线用户重连后恢复。
+
+## 更换证书
+
+在任一能连到主机的机器上执行，脚本会校验证书链、域名、有效期与私钥匹配，再上传替换：
+
+```sh
+server/deploy/host/renew-cert.sh <fullchain.pem> <privkey.pem>
+```
+
+网关每 60 秒检查一次证书文件，替换完成即生效，不需要重启容器。旧文件保留为 `*.bak.<时间戳>`。
+
+## 日志轮转
+
+容器把各服务标准输出写到宿主机 `~/yunjian/logs`，需要安装一次轮转配置：
+
+```sh
+sudo cp server/deploy/host/yunjian-logrotate /etc/logrotate.d/yunjian
+sudo logrotate -d /etc/logrotate.d/yunjian
+```
+
+各服务自身还有一份轮转文件（`workspace` 卷内 `bin/*/logs`），由程序按 32 MB × 5 份管理。容器标准输出由 compose 的 `logging` 限制为 10 MB × 3 份。
 
 ## 备份
 
-在受保护的位置同时导出 MySQL 和资源文件。有持续业务写入时，在维护窗口完成两份备份，以保持附件引用和文件一致。命令仍在 Compose 目录运行，或用 `-f` 指定 Compose 文件。
+数据库与附件要取自同一时间点，有持续写入时在维护窗口做。
 
 ```sh
+cd ~/yunjian
 umask 077
-docker compose exec -T yunjian sh -c \
+docker compose exec -T mysql sh -c \
   'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --single-transaction --no-tablespaces yunjian' \
   > yunjian-backup.sql
 docker compose exec -T yunjian tar -C /var/lib/yunjian -czf - storage \
   > yunjian-resources.tar.gz
 ```
 
-故障处置见 [故障排查](15-troubleshooting.md)，完整变量见 [配置参考](05-configuration.md)。
+恢复前先在空环境验证备份可读。恢复数据库后启动服务，检查历史里的旧附件、账号登录和新消息写入。Redis 只存令牌、租约和验证码，恢复后连接与令牌按当时状态重新建立。
 
-## 容器内部的启动顺序
+## 数据库与缓存隧道
 
-| 阶段 | 入口 | 结果 |
-| --- | --- | --- |
-| 准备缓存和源码 | [entrypoint.sh](../server/deploy/docker/scripts/entrypoint.sh) · [prepare_code.sh](../server/deploy/docker/scripts/prepare_code.sh) | 启动 Redis，首次克隆源码或按配置更新工作树 |
-| 准备数据库 | [init_db.sh](../server/deploy/docker/scripts/init_db.sh) | 初始化 MySQL 和应用账号，检查表结构，只在库内没有表时导入初始化 SQL |
-| 编译业务程序 | [build.sh](../server/deploy/docker/scripts/build.sh) | 使用镜像内的依赖与 ccache，按 `BUILD_JOBS` 构建，产物写入工作卷 |
-| 渲染配置与启动 | [start_stack.sh](../server/deploy/docker/scripts/start_stack.sh) | 启动 Status、Verify、Resource、两个 Chat 实例和 Gate，持续监视服务进程 |
+MySQL 与 Redis 都只绑宿主机回环，远程管理用 SSH 隧道：
 
-引导日志在 `docker compose logs yunjian`。后端按当前工作目录读配置，进程在自己的产物目录启动。任一被监视进程退出后，启动脚本结束，Compose 的重启策略决定容器是否重新启动。
+```sh
+ssh -N -L 3307:127.0.0.1:3306 -L 6381:127.0.0.1:6380 <user>@<host>
+```
 
-### 需要持久化的路径
+之后在客户端连 `127.0.0.1:3307`（MySQL，账号 root，口令为 `MYSQL_ROOT_PASSWORD`）和 `127.0.0.1:6381`（Redis，口令为 `REDIS_PASSWORD`）。本地已有服务占用同名端口时，把隧道左侧端口换成其他值。
 
-| 资源 | 容器路径 | 作用 |
-| --- | --- | --- |
-| `mysql-data` | `/var/lib/mysql` | MySQL 数据文件 |
-| `resource-data` | `/var/lib/yunjian/storage` | 附件正式文件和上传临时文件 |
-| `workspace` | `/workspace` | 拉取的仓库、构建缓存和运行产物 |
-| `./certs` 挂载 | `/etc/yunjian/certs` | 证书链和私钥，只读挂载 |
-| 进程日志目录 | `/var/log/yunjian` | 服务标准输出，查看时注意容器自身生命周期 |
+业务进程使用 `yunjian_app` 账号，只有 `SELECT / INSERT / UPDATE / DELETE`；建表、迁移和排查用 root。
 
-### 更新前后检查
+## 卷与清理
 
-更新前确认来源分支、可用磁盘空间及数据库和资源的备份。普通代码更新与构建产物由工作卷承载，镜像中的依赖、启动脚本和模板随镜像替换。切换后检查网关、聊天实例登记、桌面端双向收发和文件下载。涉及表结构时，在独立测试库导入快照并运行集成测试后再更新部署环境。
+```sh
+docker compose down          # 停止并移除容器，命名卷保留
+docker compose down -v       # 连同数据库、附件和代码卷一起删除
+```
 
-恢复前先用空环境验证备份可读，保持 MySQL 与资源文件使用同一恢复点。数据库恢复后启动服务，并测试历史里的旧附件、账号登录和新消息写入。默认 Compose 栈里的 Redis 用于在线与短期状态，恢复后连接和令牌需要按当时的实际状态重新建立。
+`workspace` 卷里是代码与构建产物，删除后下次启动会重新克隆和编译；`mysql-data` 与 `resource-data` 是业务数据，删除前必须已备份。
 
 ## 一次部署验收
 
-1. 用客户端配置实际网关域名和端口，打开对应的 TCP TLS 设置。
-2. 先请求 `/healthz`，再分别让两位用户登录，检查网关选出的聊天地址从客户端可达。
-3. 两端发送文本和一个测试附件，通过回复、读状态和下载结果确认聊天、路由和资源通道都正常工作。
-4. 查看 StatusServer 的实例记录和服务日志，确认预期的聊天实例已经注册。检查存储卷余量和实际的公网带宽。
+1. 客户端配置实际网关：`scheme=https`、`host` 为证书域名、`port` 与 `GATE_PORT` 一致，并把 `[Network] tls` 设为 `true`。
+2. 先请求 `/healthz`，再让两个账号分别登录，确认网关下发的聊天地址从客户端可达。
+3. 两端互发文本、图片和附件，检查已读、撤回与下载。
+4. 查看 StatusServer 日志确认两个聊天实例都已登记，检查磁盘余量与公网带宽。

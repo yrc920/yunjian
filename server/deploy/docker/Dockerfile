@@ -6,11 +6,13 @@
 #   · 工具链  GCC 11 + CMake 3.31 + Ninja + vcpkg（依赖版本由 vcpkg.json 的
 #     builtin-baseline 锁定）
 #   · 依赖    vcpkg 第三方库已预编译到 /opt/yunjian/vcpkg_installed
-#   · 存储    MySQL 8（经典协议 3306）+ Redis
+#   · 客户端  mysql-client 8，供初始化脚本建库和迁移
 #   · 脚本    取代码 / 建库 / 编译 / 启动，见 deploy/docker/scripts
 #
+# MySQL 与 Redis 由同一 Compose 项目中的独立容器提供。
+#
 # 依赖之所以预编译：vcpkg 需从 GitHub 拉取依赖源码编译，耗时约 1 小时，
-# 且要求构建机能直连 GitHub。预编译后，运行镜像的机器不必再联网下载。
+# 且要求构建环境能访问 GitHub。预编译后，运行镜像的机器不必再联网。
 #
 # 构建（构建上下文为 server 目录）：
 #   docker build -f deploy/docker/Dockerfile -t yunjian-server:amd64 .
@@ -18,6 +20,9 @@ FROM --platform=linux/amd64 ubuntu:22.04
 
 ARG VCPKG_COMMIT=b8b8df2201ad8509b81a830fe0957bcb98e06c27
 ARG CMAKE_VERSION=3.31.6
+# vcpkg 默认按可用核数并发；交叉构建（例如在 arm64 上构建 amd64 镜像）时
+# 模拟执行的内存开销较大，按实际内存调低。
+ARG VCPKG_MAX_CONCURRENCY=4
 # 构建期代理。网络受限时传入宿主机代理地址即可，例如
 #   --build-arg PROXY=http://host.docker.internal:7890
 # 只作用于构建过程，不会进入最终镜像
@@ -28,6 +33,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
     VCPKG_ROOT=/opt/vcpkg \
     VCPKG_FORCE_SYSTEM_BINARIES=1 \
+    VCPKG_MAX_CONCURRENCY=${VCPKG_MAX_CONCURRENCY} \
     CCACHE_DIR=/opt/yunjian/ccache \
     PATH="/opt/cmake/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -48,6 +54,7 @@ RUN printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\nAcquire::https:
       procps net-tools iproute2 less tzdata locales \
       ccache \
       autoconf autoconf-archive automake libtool patch make \
+      mysql-client-8.0 \
  && locale-gen zh_CN.UTF-8 \
  && rm -rf /var/lib/apt/lists/*
 
@@ -85,53 +92,23 @@ RUN --mount=type=cache,target=/opt/vcpkg/downloads \
         --triplet=x64-linux \
  && rm -rf /opt/vcpkg/packages
 
-# ---------- 5. MySQL 8 ----------
-# 从 MySQL 官方 APT 源安装（X 插件随之编入但已在 mysql.cnf 里关闭，只监听 3306）。
-# 用官方源是为了固定小版本行为，Ubuntu 仓库的 mysql-server 也可替换，但需重新验证初始化。
-# 安装后清空数据目录：首次启动由 init_db.sh 以空口令初始化，避免包初始化时的随机口令。
-COPY deploy/docker/mysql.cnf /etc/mysql/conf.d/yunjian.cnf
-RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
- && chmod +x /usr/sbin/policy-rc.d \
- && export http_proxy="${PROXY}" https_proxy="${PROXY}" \
- && curl -fsSL https://repo.mysql.com/RPM-GPG-KEY-mysql-2025 \
-      | gpg --dearmor > /usr/share/keyrings/mysql.gpg \
- && echo "deb [signed-by=/usr/share/keyrings/mysql.gpg] http://repo.mysql.com/apt/ubuntu/ jammy mysql-8.0" \
-      > /etc/apt/sources.list.d/mysql.list \
- && apt-get update \
- && apt-get install -y --no-install-recommends mysql-community-server \
- && rm -rf /var/lib/apt/lists/* \
- && find /var/lib/mysql -mindepth 1 -delete \
- && chown mysql:mysql /var/lib/mysql \
- && rm -f /usr/sbin/policy-rc.d
-
-# ---------- 6. Redis ----------
-# Ubuntu 仓库的 redis-server 已够用，与项目配置一致监听 6380（见 entrypoint.sh）
-RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
- && chmod +x /usr/sbin/policy-rc.d \
- && export http_proxy="${PROXY}" https_proxy="${PROXY}" \
- && apt-get update \
- && apt-get install -y --no-install-recommends redis-server \
- && rm -rf /var/lib/apt/lists/* \
- && rm -f /usr/sbin/policy-rc.d
-
-# ---------- 7. 脚本与配置模板 ----------
+# ---------- 5. 脚本与配置模板 ----------
 COPY deploy/docker/scripts /opt/yunjian/scripts
 COPY deploy/docker/config-templates /opt/yunjian/config-templates
 RUN chmod +x /opt/yunjian/scripts/*.sh \
- && mkdir -p /var/log/yunjian /workspace /var/run/mysqld /var/lib/redis /var/lib/yunjian/storage \
-              /etc/yunjian/certs \
+ && mkdir -p /var/log/yunjian /workspace /var/lib/yunjian/storage /etc/yunjian/certs \
  && ccache -M 2G
 
-# ---------- 8. 编译校验 + 预热 ccache ----------
+# ---------- 6. 编译校验 + 预热 ccache ----------
 # 验证镜像内的工具链能编译本项目；同时填充 ccache，让容器里首次编译更快。
-# 源码不留在镜像中，运行时的代码来自仓库拉取或外部挂载。
+# 测试目标在运行时用不到，构建时一并关掉，减少预热耗时。
 COPY . /opt/yunjian/src
 WORKDIR /opt/yunjian/src
-RUN cmake --preset linux-docker \
+RUN cmake --preset linux-docker -DBUILD_TESTING=OFF \
  && cmake --build --preset linux-docker --parallel 1 \
  && rm -rf /opt/yunjian/src
 
 WORKDIR /workspace
-VOLUME ["/var/lib/mysql", "/workspace", "/var/lib/yunjian/storage"]
+VOLUME ["/workspace", "/var/lib/yunjian/storage"]
 EXPOSE 8080 8090 8091 9090
 CMD ["/opt/yunjian/scripts/entrypoint.sh"]

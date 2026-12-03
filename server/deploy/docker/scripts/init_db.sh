@@ -1,16 +1,23 @@
 #!/bin/bash
 
-# 首次启动时准备 MySQL 数据目录，建库和更新结构前先等待数据库可连接。
+# 首次启动建库、建应用账号并导入表结构；已有库只补齐后续迁移，不重复导入。
+# MySQL 由独立容器提供：这里只通过 TCP 连接，不初始化数据目录，也不管理服务进程。
 
 set -euo pipefail
 
-MYSQL_DATA=/var/lib/mysql
+HOST="${MYSQL_HOST:-mysql}"
+PORT="${MYSQL_PORT:-3306}"
 SQL_FILE=/workspace/backup/yunjian.sql
 : "${MYSQL_ROOT_PASSWORD:?配置 MySQL 管理员密码}"
 : "${MYSQL_APP_PASSWORD:?配置 MySQL 应用密码}"
 
 mysql_root() {
-    MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot "$@"
+    MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -h "$HOST" -P "$PORT" -uroot \
+        --default-character-set=utf8mb4 "$@"
+}
+
+mysql_admin() {
+    MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqladmin -h "$HOST" -P "$PORT" -uroot "$@"
 }
 
 sql_string() {
@@ -20,48 +27,35 @@ sql_string() {
     printf "'%s'" "$value"
 }
 
-if [ ! -d "$MYSQL_DATA/mysql" ]; then
-    chown -R mysql:mysql "$MYSQL_DATA"
-    mysqld --initialize-insecure --user=mysql --datadir="$MYSQL_DATA"
-fi
-
-mkdir -p /var/run/mysqld
-chown mysql:mysql /var/run/mysqld
-mysqladmin ping >/dev/null 2>&1 || mysqld --user=mysql --datadir="$MYSQL_DATA" --daemonize
-
 ready=0
 for _ in $(seq 1 90); do
-    if mysqladmin ping >/dev/null 2>&1; then ready=1; break; fi
-    sleep 1
+    if mysql_admin ping --silent >/dev/null 2>&1; then
+        ready=1
+        break
+    fi
+    sleep 2
 done
 if [ "$ready" = 0 ]; then
-    echo "[mysql] MySQL 未能启动" >&2
+    echo "[mysql] 无法连接 ${HOST}:${PORT}" >&2
     exit 1
 fi
 
-if mysql -uroot -e 'SELECT 1' >/dev/null 2>&1; then
-    mysql -uroot -e "ALTER USER 'root'@'localhost' IDENTIFIED BY $(sql_string "$MYSQL_ROOT_PASSWORD")"
-fi
-
+# 业务账号从其他容器连入，来源地址不固定，统一建在 '%' 上；
+# 端口只映射到宿主机回环，公网访问不到。
 app_password=$(sql_string "$MYSQL_APP_PASSWORD")
 mysql_root <<SQL
 CREATE DATABASE IF NOT EXISTS yunjian DEFAULT CHARACTER SET utf8mb4;
-CREATE USER IF NOT EXISTS 'yunjian_app'@'localhost' IDENTIFIED BY $app_password;
-ALTER USER 'yunjian_app'@'localhost' IDENTIFIED BY $app_password;
-GRANT SELECT, INSERT, UPDATE, DELETE ON yunjian.* TO 'yunjian_app'@'localhost';
-CREATE USER IF NOT EXISTS 'yunjian_app'@'127.0.0.1' IDENTIFIED BY $app_password;
-ALTER USER 'yunjian_app'@'127.0.0.1' IDENTIFIED BY $app_password;
-GRANT SELECT, INSERT, UPDATE, DELETE ON yunjian.* TO 'yunjian_app'@'127.0.0.1';
+CREATE USER IF NOT EXISTS 'yunjian_app'@'%' IDENTIFIED BY $app_password;
+ALTER USER 'yunjian_app'@'%' IDENTIFIED BY $app_password;
+GRANT SELECT, INSERT, UPDATE, DELETE ON yunjian.* TO 'yunjian_app'@'%';
 SQL
 
 tables=$(mysql_root -NBe "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='yunjian'")
 if [ "$tables" = 0 ]; then
-    if [ "${SEED_DEMO:-0}" = 1 ]; then
-        mysql_root yunjian < "$SQL_FILE"
-    else
-        awk '/^INSERT INTO / { rows=1 } !rows { print } rows && /;[[:space:]]*$/ { rows=0 }' "$SQL_FILE" \
-            | mysql_root yunjian
-    fi
+    echo "[mysql] 空库，导入表结构"
+    # 快照里带联调数据，线上只取建表语句
+    awk '/^INSERT INTO / { rows=1 } !rows { print } rows && /;[[:space:]]*$/ { rows=0 }' "$SQL_FILE" \
+        | mysql_root yunjian
 fi
 
 column_exists() {

@@ -1,5 +1,28 @@
-# 项目通过经典协议（3306）访问 MySQL，X 插件不再需要，显式关闭以省掉 33060 监听
+# 云笺 MySQL 8 运行配置，挂载到 mysql 容器的 /etc/mysql/conf.d/yunjian.cnf。
+# 官方镜像的 /etc/my.cnf 已设置 skip-name-resolve、skip-host-cache、socket 与 datadir，
+# 这里只补业务需要的部分。
+
 [mysqld]
+# 端口只映射到宿主机回环，容器内监听全部地址，供业务容器经 compose 网络连入
 bind-address = 0.0.0.0
+
+# 只使用经典协议，关闭 X 协议插件与 33060 监听
 mysqlx = OFF
+
+# 业务账号统一使用 classic 认证插件，与 Boost.MySQL 的连接参数保持一致
 default-authentication-plugin = mysql_native_password
+
+# 单机同时运行六个业务进程，按较小内存配置。
+# performance_schema 在这个规模下收益有限，关闭可省约 200 MB；
+# 数据量增长后按实际内存上调 buffer pool。
+performance_schema = OFF
+innodb_buffer_pool_size = 512M
+
+# 业务连接池合计约 30 条（网关 8、两个聊天实例各 8、资源 6），
+# 其余留给初始化脚本、备份与外部管理客户端
+max_connections = 150
+table_open_cache = 512
+
+# 逐事务刷盘：消息确认后应当落盘，不以性能换持久性
+innodb_flush_log_at_trx_commit = 1
+max_allowed_packet = 32M

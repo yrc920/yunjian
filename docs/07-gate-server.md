@@ -64,7 +64,7 @@ MySQL 和 Redis 分别承担持久账号数据与在线凭据状态。账号写�
 
 ## 配置和排查
 
-- `[GateServer]` 配置监听端口和可选的证书。示例为本机 8080，Docker 的 TLS 示例为 8443。
+- `[GateServer]` 配置监听端口和可选的证书。示例为本机 8080，Docker 的 TLS 示例为 8843。
 - `[Password] Threads`、`QueueLimit` 控制口令任务并行和排队。并行增加会增加 Argon2id 同时占用的内存。
 - `/healthz` 报告 MySQL 和 Redis 的连通性。登录后无法进入聊天时继续检查 StatusServer 到 ChatServer 的选路。接口业务失败使用 JSON `error`，探活依赖异常使用 HTTP 503。
 - 修改认证入口时，需同时核对桌面端的 [AuthService](../client/core/service/authservice.cpp)、现有 [协议测试客户端](../server/tests/integration/TestClient.cpp) 和服务端限流路径。

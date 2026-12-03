@@ -6,8 +6,8 @@ Port = 50052
 Host = __PUBLIC_HOST__
 Port = 9090
 [Redis]
-Host = 127.0.0.1
-Port = 6380
+Host = __REDIS_HOST__
+Port = __REDIS_PORT__
 Passwd = __REDIS_PASSWORD__
 
 # 允许注册的实例名白名单；容器内各实例通过 AdvertiseRpcHost 上报控制面地址

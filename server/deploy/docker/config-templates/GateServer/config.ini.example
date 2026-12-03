@@ -17,17 +17,17 @@ Port = 50051
 Host = 127.0.0.1
 Port = 50052
 [Mysql]
-Host = 127.0.0.1
-# 经典协议端口（Boost.MySQL）
-Port = 3306
+Host = __MYSQL_HOST__
+# 经典协议端口（Boost.MySQL），由 compose 中的 mysql 服务提供
+Port = __MYSQL_PORT__
 # 单条查询的 deadline（毫秒），到点由 Asio 取消，连接仍可复用
 QueryTimeoutMs = 5000
 User = yunjian_app
 Passwd = __MYSQL_APP_PASSWORD__
 Schema = yunjian
 [Redis]
-Host = 127.0.0.1
-Port = 6380
+Host = __REDIS_HOST__
+Port = __REDIS_PORT__
 Passwd = __REDIS_PASSWORD__
 
 # 日志：控制台 + 轮转文件 logs/<服务名>.log

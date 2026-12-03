@@ -89,17 +89,15 @@ export QT_ROOT="$HOME/Qt/6.5.3/macos"
 
 ### 服务器部署
 
-从仓库根目录构建 Linux amd64 镜像。
+从仓库根目录构建 Linux amd64 镜像。镜像里预装 vcpkg 依赖，运行主机不需要访问 GitHub 或 Docker Hub；构建环境需要能访问这两个站点，也可以在别处构建后导入。
 
 ```sh
 docker build --platform linux/amd64 \
   -f server/deploy/docker/Dockerfile \
   -t yunjian-server:amd64 server
-cd server/deploy/docker
-cp .env.example .env
 ```
 
-在 `.env` 中设置对外域名、口令和 SMTP。公开部署时把证书链和私钥放入 `certs/`，然后执行 `docker compose up -d`。首次启动会准备源码、数据库和服务配置，默认只初始化表结构。日常代码更新可在容器内拉取和构建，再重启切换。 [部署、更新与备份](docs/12-deployment.md)
+主机上放入 `docker-compose.yml`、`mysql.cnf`、`.env`、证书和三个镜像后 `docker compose up -d`。首次启动会拉取源码、初始化数据库并编译。日常更新在容器里 `update.sh` 拉取编译，重启业务容器生效，MySQL 与 Redis 各自独立不受影响。 [部署、更新与备份](docs/12-deployment.md)
 
 ## 代码地图
 

@@ -1,0 +1,21 @@
+# 云笺业务日志轮转配置
+#
+# 容器把各服务标准输出写到宿主机 ./logs，文件由容器以 root 身份持续追加。
+# 安装（服务器上执行一次）：
+#   sudo cp server/deploy/host/yunjian-logrotate /etc/logrotate.d/yunjian
+#   sudo logrotate -d /etc/logrotate.d/yunjian    # 试运行，只看输出不删除
+#
+# Ubuntu 自带 logrotate 的每日任务，装好即生效；日志目录不在默认路径时改这里。
+
+/home/ubuntu/yunjian/logs/*.log {
+    su root root
+    daily
+    rotate 7
+    maxsize 50M
+    missingok
+    notifempty
+    # 进程持有文件描述符并持续追加，只能复制后截断，不能改名
+    copytruncate
+    compress
+    delaycompress
+}

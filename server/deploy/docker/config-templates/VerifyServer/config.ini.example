@@ -3,8 +3,8 @@ Host = 0.0.0.0
 Port = 50051
 
 [Redis]
-Host = 127.0.0.1
-Port = 6380
+Host = __REDIS_HOST__
+Port = __REDIS_PORT__
 Passwd = __REDIS_PASSWORD__
 
 # __EMAIL_*__ 启动时替换为同名环境变量

@@ -1,19 +1,16 @@
 #!/bin/bash
 
-# 容器入口按依赖顺序准备本地环境，最后把服务进程的等待和退出交给启动脚本。
+# 容器入口：准备代码 -> 初始化数据库 -> 编译（产物过期时）-> 启动服务。
+# MySQL 与 Redis 由同一 compose 项目里的独立容器提供，这里只等端口就绪，不管理它们的进程。
 
-# 容器入口：启动 Redis -> 准备代码 -> 初始化数据库 -> 编译 -> 启动服务
-#
-# 可用环境变量：
-#   PUBLIC_HOST   客户端实际访问本服务的地址
-#   EMAIL_*       验证码邮件的发送账号，逐项替换 VerifyServer 模板里的占位符
-#   YUNJIAN_REPO     代码仓库地址
-#   YUNJIAN_BRANCH   代码分支（默认 main）
-#   AUTO_PULL     启动时是否拉取最新代码，1=拉，0=不拉
-#   SKIP_BUILD    是否跳过编译，1=跳过，直接用现有产物启动
 set -euo pipefail
 
 export PUBLIC_HOST="${PUBLIC_HOST:-127.0.0.1}"
+export GATE_PORT="${GATE_PORT:-8843}"
+export MYSQL_HOST="${MYSQL_HOST:-mysql}"
+export MYSQL_PORT="${MYSQL_PORT:-3306}"
+export REDIS_HOST="${REDIS_HOST:-redis}"
+export REDIS_PORT="${REDIS_PORT:-6380}"
 export EMAIL_HOST="${EMAIL_HOST:-smtp.qq.com}"
 export EMAIL_PORT="${EMAIL_PORT:-465}"
 export EMAIL_USER="${EMAIL_USER:-}"
@@ -25,30 +22,63 @@ export AUTO_PULL="${AUTO_PULL:-0}"
 export SKIP_BUILD="${SKIP_BUILD:-0}"
 
 SCRIPT_DIR=/opt/yunjian/scripts
+WORK=/workspace
 
 echo "============================================================"
 echo " YunJian 后端启动"
-echo "   对外地址  : ${PUBLIC_HOST}"
-echo "   代码分支  : ${YUNJIAN_BRANCH}"
-echo "   自动拉代码: ${AUTO_PULL}"
+echo "   对外地址  : ${PUBLIC_HOST}:${GATE_PORT}"
+echo "   代码分支  : ${YUNJIAN_BRANCH}（启动时拉取 ${AUTO_PULL}）"
+echo "   数据库    : ${MYSQL_HOST}:${MYSQL_PORT}"
+echo "   缓存      : ${REDIS_HOST}:${REDIS_PORT}"
 echo "============================================================"
 
-: "${REDIS_PASSWORD:?配置 Redis 密码}"
-if ! REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -p 6380 ping >/dev/null 2>&1; then
-    redis-server --bind 127.0.0.1 --port 6380 --requirepass "$REDIS_PASSWORD" --daemonize yes \
-                 --dir /var/lib/redis --appendonly no
-fi
+wait_tcp() {
+    local host="$1" port="$2" name="$3"
+    for _ in $(seq 1 60); do
+        if (exec 3<>"/dev/tcp/${host}/${port}") 2>/dev/null; then
+            exec 3<&-
+            return 0
+        fi
+        sleep 1
+    done
+    echo "[entrypoint] 等待 ${name} (${host}:${port}) 超时" >&2
+    return 1
+}
 
 echo "[entrypoint] 1/4 准备代码"
-bash "${SCRIPT_DIR}/prepare_code.sh"
+if [ ! -d "${WORK}/.git" ]; then
+    mkdir -p "${WORK}"
+    echo "[code] 克隆 ${YUNJIAN_REPO}（分支 ${YUNJIAN_BRANCH}）"
+    rm -rf "${WORK}/.clone"
+    git clone --branch "${YUNJIAN_BRANCH}" --depth 1 "${YUNJIAN_REPO}" "${WORK}/.clone"
+    shopt -s dotglob
+    mv "${WORK}/.clone"/* "${WORK}/"
+    rmdir "${WORK}/.clone"
+    shopt -u dotglob
+elif [ "${AUTO_PULL}" = "1" ]; then
+    echo "[code] 拉取 ${YUNJIAN_BRANCH} 最新代码"
+    git -C "${WORK}" fetch --depth 1 origin "${YUNJIAN_BRANCH}"
+    # 浅克隆的历史不连续，快进合并会报 unrelated histories，直接对齐到远端提交
+    git -C "${WORK}" reset --hard FETCH_HEAD
+else
+    echo "[code] 沿用工作卷中的现有代码（AUTO_PULL=0）"
+fi
 
-echo "[entrypoint] 2/4 初始化数据库"
+if [ ! -f "${WORK}/server/CMakeLists.txt" ]; then
+    echo "[code] 错误：${WORK}/server 下没有 CMakeLists.txt" >&2
+    exit 1
+fi
+echo "[code] 当前提交 $(git -C "${WORK}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+
+echo "[entrypoint] 2/4 等待数据库与缓存，准备库结构"
+wait_tcp "${MYSQL_HOST}" "${MYSQL_PORT}" MySQL
+wait_tcp "${REDIS_HOST}" "${REDIS_PORT}" Redis
 bash "${SCRIPT_DIR}/init_db.sh"
 
-source_version=$(git -C /workspace rev-parse HEAD)
-stamp=/workspace/server/build/linux-docker/.built-commit
-if [ "${SKIP_BUILD}" = "1" ] || { [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$source_version" ]; }; then
-    echo "[entrypoint] 3/4 跳过编译（SKIP_BUILD=1）"
+source_version=$(git -C "${WORK}" rev-parse HEAD)
+stamp="${WORK}/server/build/linux-docker/.built-commit"
+if [ "${SKIP_BUILD}" = "1" ] || { [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${source_version}" ]; }; then
+    echo "[entrypoint] 3/4 跳过编译（产物对应当前提交）"
 else
     echo "[entrypoint] 3/4 编译"
     bash "${SCRIPT_DIR}/build.sh"
