@@ -8,7 +8,7 @@
 
 class ConversationModel;
 
-//会话列表的本地筛选：只筛会话名与最后一条消息，不触发服务端搜索。
+//默认隐藏整理过的会话。输入关键词后查询所有可打开的会话名和最新预览。
 //聊天窗口绑这个代理；转发弹层仍读完整的 ConversationModel，
 //因此筛选不会让“可转发的会话”变少。
 class ConversationFilterModel : public QSortFilterProxyModel

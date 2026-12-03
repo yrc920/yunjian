@@ -7,6 +7,7 @@
 #include "core/service/groupservice.h"
 #include "core/service/profileservice.h"
 #include "core/service/sessionservice.h"
+#include "core/state/groupdata.h"
 #include "core/state/usermgr.h"
 #include "network/tcpmgr.h"
 #include "protocol/Protocol.h"
@@ -76,10 +77,12 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
             }
             if (name != _pendingGroupIcon)
                 return;
+            const auto threadId = _pendingGroupThread;
             _pendingGroupIcon.clear();
             _pendingGroupIconPath.clear(); //清空文件路径。
             _pendingGroupThread = 0;
-            emit groupIconFailed(tr("群头像上传失败，请重试"));
+            if (threadId == groupInfoThreadId())
+                emit groupIconFailed(tr("群头像上传失败，请重试"));
         });
     //昵称/性别/签名改完后个人资料页与侧栏显示名一起刷新
     connect(UserMgr::GetInstance().get(), &UserMgr::UserProfileChanged, this,
@@ -102,8 +105,16 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
     //群资料或成员变化：当前会话的标题、副标题与群资料页一起刷新
     connect(
         UserMgr::GetInstance().get(), &UserMgr::GroupInfoChanged, this, [this](qint64 threadId) {
-            if (isGroup() && threadId == _currentThreadId)
+            const bool currentChat = isGroup() && threadId == _currentThreadId;
+            if (currentChat)
                 refreshConversation();
+            if (_mode != ContactMode || _pane != GroupInfoPage || threadId != _contactGroupId)
+                return;
+            auto group = UserMgr::GetInstance()->GetGroup(threadId);
+            if (group && group->_left_state != 0)
+                backToContactList();
+            else if (!currentChat)
+                emit groupChanged();
         });
     connect(UserMgr::GetInstance().get(), &UserMgr::GroupListChanged, this, [this] {
         if (isGroup())
@@ -298,11 +309,12 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
         });
     connect(groupService, &GroupService::infoLoaded, this,
         [this](bool ok, qint64 threadId, const QString &message) {
-            if (ok && _pendingOpenGroup == threadId) {
+            if (_pendingOpenGroup == threadId) {
                 _pendingOpenGroup = 0;
-                openGroup(threadId);
+                if (ok)
+                    openGroup(threadId);
             }
-            if (threadId != _currentThreadId || _pane != GroupInfoPage)
+            if (threadId != groupInfoThreadId() || _pane != GroupInfoPage)
                 return;
             if (ok)
                 _groupMessage.clear();
@@ -311,34 +323,25 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
         });
     connect(groupService, &GroupService::updateFinished, this,
         [this](bool ok, qint64 threadId, const QString &action, const QString &message) {
-            if (threadId != _currentThreadId)
+            if (threadId != groupInfoThreadId())
                 return;
             setGroupState(false, ok ? QString() : message);
             emit groupFieldSaved(ok, action, message);
         });
     connect(groupService, &GroupService::memberOpFinished, this,
         [this](bool ok, qint64 threadId, const QString &action, const QString &message) {
-            if (threadId != _currentThreadId)
+            if (threadId == groupInfoThreadId())
+                setGroupState(false, message);
+            if (!ok || (action != "dismiss" && action != "leave"))
                 return;
-            setGroupState(false, message);
-            if (!ok)
-                return;
-            if (action == "dismiss" || action == "leave") {
-                //退群或解散后将会话设为只读，并保留本地消息。
-                UserMgr::GetInstance()->MarkGroupLeft(threadId, action == "dismiss" ? 2 : 1);
-                if (threadId == _currentThreadId) {
-                    _currentSubtitle = action == "dismiss" ? tr("群聊已解散") : tr("已被移出群聊");
-                    if (_mode == ChatMode && _pane == GroupInfoPage)
-                        setPane(ChatPage);
-                    emit currentChanged();
-                    emit chatBlockedChanged();
-                    emit groupChanged();
-                }
-            }
+            //退群或解散仍保留历史。群资料随成员关系变化回到所属区域。
+            UserMgr::GetInstance()->MarkGroupLeft(threadId, action == "dismiss" ? 2 : 1);
+            if (_mode == ChatMode && _pane == GroupInfoPage && threadId == _currentThreadId)
+                setPane(ChatPage);
         });
     connect(groupService, &GroupService::groupActivated, this, [this](qint64 threadId) {
         //被邀请后第一次拿到群：如果正停在这个群的资料页，补一次成员列表
-        if (threadId == _currentThreadId)
+        if (threadId == groupInfoThreadId())
             emit groupChanged();
     });
     connect(
@@ -347,14 +350,8 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
             emit chatNoticeChanged();
             //保留会话与历史，只标记状态；停在这个群里时直接留在聊天页看提示
             UserMgr::GetInstance()->MarkGroupLeft(threadId, dismissed ? 2 : 1);
-            if (threadId != _currentThreadId)
-                return;
-            _currentSubtitle = dismissed ? tr("群聊已解散") : tr("你已被移出群聊");
-            if (_pane == GroupInfoPage)
+            if (_mode == ChatMode && _pane == GroupInfoPage && threadId == _currentThreadId)
                 setPane(ChatPage);
-            emit currentChanged();
-            emit chatBlockedChanged();
-            emit groupChanged();
         });
 
     //我自己同意了别人的申请：直接进入会话，欢迎消息就是开场白。
@@ -404,6 +401,12 @@ void ChatBridge::showContactMode()
             rebuildProfile(info);
         else
             _lastContactPane = EmptyPane;
+    } else if (_lastContactPane == GroupInfoPage) {
+        auto group = UserMgr::GetInstance()->GetGroup(_contactGroupId);
+        if (group && group->_left_state != 0) {
+            _contactGroupId = 0;
+            _lastContactPane = EmptyPane;
+        }
     }
     navigate(ContactMode, _lastContactPane);
 }
@@ -478,6 +481,7 @@ void ChatBridge::backFromProfile()
 //否则会出现"左边联系人、右边还在聊天"的割裂状态
 void ChatBridge::navigate(int mode, int pane)
 {
+    const auto previousGroup = groupInfoThreadId();
     const bool mode_changed = _mode != mode;
     const bool pane_changed = _pane != pane;
     _mode = mode;
@@ -489,6 +493,8 @@ void ChatBridge::navigate(int mode, int pane)
         emit modeChanged();
     if (pane_changed)
         emit paneChanged();
+    if (previousGroup != groupInfoThreadId())
+        emit groupChanged();
 }
 
 void ChatBridge::setPane(int pane)

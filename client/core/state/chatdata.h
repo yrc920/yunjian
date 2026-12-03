@@ -91,7 +91,14 @@ struct TextChatMsg {
     std::vector<std::shared_ptr<TextChatData>> _chat_msgs;
 };
 
-//一个单聊会话：thread_id 来自服务端，_chat_msgs 始终按 message_id 排序
+//本机会话的展示状态。数值对应 SQLite thread.hidden。
+enum class ThreadVisibility {
+    Visible = 0, //显示在会话列表。
+    Removed = 1, //删除会话后从列表和会话搜索移除。
+    Hidden = 2, //从列表隐藏，仍可搜索和打开。
+};
+
+//一个聊天会话：thread_id 来自服务端，_chat_msgs 始终按 message_id 排序
 struct ChatThreadData {
     explicit ChatThreadData(qint64 thread_id = 0) : _thread_id(thread_id) {}
 
@@ -101,11 +108,11 @@ struct ChatThreadData {
 
     qint64 _thread_id = 0;
     std::vector<std::shared_ptr<TextChatData>> _chat_msgs;
-    //会话在本机的整理状态：置顶、免打扰（单聊）与本地隐藏。
-    //群免打扰仍以服务端 grp.muted 为准，这里是单聊的本地设置
+    //会话在本机的整理状态：置顶、单聊免打扰和列表可见性。
+    //群免打扰从群资料读取。
     bool _pinned = false;
     bool _muted = false;
-    bool _hidden = false;
+    ThreadVisibility _visibility = ThreadVisibility::Visible; //本机列表与会话搜索的可见性。
     std::shared_ptr<TextChatData> _later_preview; //搜索窗口尚未读到最新时，会话预览仍跟随最新一条
     std::shared_ptr<TextChatData> LatestMessage() const
     {

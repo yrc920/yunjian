@@ -299,7 +299,7 @@ void UserMgr::RestoreFromCache()
         data->_pinned = item.pinned;
         //群免打扰来自 grp，不覆盖；thread.muted 只服务单聊
         data->_muted = item.thread_type == static_cast<int>(ThreadType::Group) ? false : item.muted;
-        data->_hidden = item.hidden;
+        data->_visibility = item.visibility;
         const auto draft = decodeDraft(item.draft);
         data->_draft_preview = draftPreview(draft);
         data->_draft_activity = draft.value("edited_at").toLongLong();

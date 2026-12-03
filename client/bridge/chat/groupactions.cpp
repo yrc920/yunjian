@@ -19,9 +19,16 @@
 
 //群权限、成员变化和资料只读状态都来自群快照；页面只在回包后切换相应状态。
 
+qint64 ChatBridge::groupInfoThreadId() const
+{
+    if (_mode == ContactMode && _pane == GroupInfoPage)
+        return _contactGroupId;
+    return isGroup() ? _currentThreadId : 0;
+}
+
 QVariantMap ChatBridge::groupInfo() const
 {
-    auto group = UserMgr::GetInstance()->GetGroup(_currentThreadId);
+    auto group = UserMgr::GetInstance()->GetGroup(groupInfoThreadId());
     if (!group)
         return {};
     return {
@@ -43,7 +50,7 @@ QVariantMap ChatBridge::groupInfo() const
 QVariantList ChatBridge::groupMembers() const
 {
     QVariantList list;
-    auto group = UserMgr::GetInstance()->GetGroup(_currentThreadId);
+    auto group = UserMgr::GetInstance()->GetGroup(groupInfoThreadId());
     if (!group)
         return list;
     const int self = UserMgr::GetInstance()->GetUid();
@@ -92,14 +99,14 @@ QVariantList ChatBridge::mentionCandidates() const
 
 bool ChatBridge::canManageGroup() const
 {
-    auto group = UserMgr::GetInstance()->GetGroup(_currentThreadId);
-    return group && group->IsAdmin();
+    auto group = UserMgr::GetInstance()->GetGroup(groupInfoThreadId());
+    return group && group->_left_state == 0 && group->IsAdmin();
 }
 
 bool ChatBridge::isGroupOwner() const
 {
-    auto group = UserMgr::GetInstance()->GetGroup(_currentThreadId);
-    return group && group->IsOwner();
+    auto group = UserMgr::GetInstance()->GetGroup(groupInfoThreadId());
+    return group && group->_left_state == 0 && group->IsOwner();
 }
 
 //候选人是全部好友：群只能从好友里发起，和微信一致
@@ -167,20 +174,30 @@ void ChatBridge::openGroupInfoFor(qint64 threadId)
 {
     if (threadId <= 0)
         return;
-    if (_currentThreadId != threadId || !isGroup())
-        openGroup(threadId);
-    if (_currentThreadId != threadId || !isGroup())
-        return;
-    navigate(ContactMode, GroupInfoPage); //留在联系人模式：左侧仍是好友/群聊列表，右侧显示群资料
+
+    closeAddFriend();
+    _pendingOpenGroup = 0; //查看资料后，先前的聊天回包不再触发跳转。
+    _contactGroupId = threadId; //只选中联系人里的群资料，保留聊天区的会话和位置。
+    _lastContactPane = GroupInfoPage;
+    navigate(ContactMode, GroupInfoPage);
     _groupMessage.clear();
-    setGroupState(false, QString());
+    setGroupState(!UserMgr::GetInstance()->GetGroup(threadId), QString());
+    emit groupChanged();
     GroupService::GetInstance()->RequestGroupInfo(threadId);
+}
+
+void ChatBridge::openGroupFromInfo()
+{
+    if (_mode != ContactMode || _pane != GroupInfoPage)
+        return;
+    auto group = UserMgr::GetInstance()->GetGroup(_contactGroupId);
+    if (group && group->_left_state == 0)
+        openGroup(_contactGroupId);
 }
 
 void ChatBridge::backToContactList()
 {
-    _lastContactPane = EmptyPane; //从联系人里的群资料退回联系人列表（不切到聊天）。
-    navigate(ContactMode, EmptyPane);
+    clearContactSelection();
 }
 
 void ChatBridge::openGroupInfo()
@@ -206,18 +223,19 @@ void ChatBridge::backToChat()
 
 void ChatBridge::updateGroupField(const QString &action, const QString &value)
 {
-    //必须在有效的群会话中才允许修改群资料。
-    if (!isGroup() || _currentThreadId <= 0)
+    const auto threadId = groupInfoThreadId();
+    if (threadId <= 0)
         return;
     setGroupState(true, QString());
-    GroupService::GetInstance()->UpdateGroup(_currentThreadId, action, value);
+    GroupService::GetInstance()->UpdateGroup(threadId, action, value);
 }
 
 //群头像：本地居中裁成 512 见方，再走通用资源通道上传，成功后把资源名写回群资料
 bool ChatBridge::updateGroupIcon(const QUrl &fileUrl)
 {
-    auto group = UserMgr::GetInstance()->GetGroup(_currentThreadId);
-    if (!isGroup() || !group)
+    const auto threadId = groupInfoThreadId();
+    auto group = UserMgr::GetInstance()->GetGroup(threadId);
+    if (!group || group->_left_state != 0)
         return false;
     if (group->_my_role < static_cast<int>(GroupRole::Admin)) {
         emit groupIconFailed(tr("只有群主或管理员可以修改群头像"));
@@ -239,7 +257,7 @@ bool ChatBridge::updateGroupIcon(const QUrl &fileUrl)
         return false;
     }
     const QString temp =
-        QDir(cache_dir).filePath(QStringLiteral("group_icon_%1.png").arg(_currentThreadId));
+        QDir(cache_dir).filePath(QStringLiteral("group_icon_%1.png").arg(threadId));
     if (!image.save(temp, "PNG")) {
         emit groupIconFailed(tr("头像生成失败，请重试"));
         return false;
@@ -252,14 +270,14 @@ bool ChatBridge::updateGroupIcon(const QUrl &fileUrl)
     }
 
     _pendingGroupIcon = name;
-    _pendingGroupThread = _currentThreadId;
+    _pendingGroupThread = threadId;
     _pendingGroupIconPath = temp;
     return true;
 }
 
 void ChatBridge::toggleGroupMute()
 {
-    auto group = UserMgr::GetInstance()->GetGroup(_currentThreadId);
+    auto group = UserMgr::GetInstance()->GetGroup(groupInfoThreadId());
     if (!group)
         return;
     updateGroupField(
@@ -268,7 +286,8 @@ void ChatBridge::toggleGroupMute()
 
 void ChatBridge::inviteGroupMembers(const QVariantList &uids)
 {
-    if (!isGroup() || _currentThreadId <= 0)
+    const auto threadId = groupInfoThreadId();
+    if (threadId <= 0)
         return;
     QList<int> members;
     for (const QVariant &value : uids) {
@@ -279,43 +298,44 @@ void ChatBridge::inviteGroupMembers(const QVariantList &uids)
     if (members.isEmpty())
         return;
     setGroupState(true, QString());
-    GroupService::GetInstance()->InviteMembers(_currentThreadId, members);
+    GroupService::GetInstance()->InviteMembers(threadId, members);
 }
 
 void ChatBridge::removeGroupMember(int uid)
 {
-    //先确认目前的状态允许这一步，再执行下面的操作。
-    if (!isGroup() || _currentThreadId <= 0 || uid <= 0)
+    const auto threadId = groupInfoThreadId();
+    if (threadId <= 0 || uid <= 0)
         return;
     setGroupState(true, QString());
-    GroupService::GetInstance()->RemoveMember(_currentThreadId, uid);
+    GroupService::GetInstance()->RemoveMember(threadId, uid);
 }
 
 void ChatBridge::setGroupAdmin(int uid, bool admin)
 {
-    //先确认目前的状态允许这一步，再执行下面的操作。
-    if (!isGroup() || _currentThreadId <= 0 || uid <= 0)
+    const auto threadId = groupInfoThreadId();
+    if (threadId <= 0 || uid <= 0)
         return;
     setGroupState(true, QString());
-    GroupService::GetInstance()->SetAdmin(_currentThreadId, uid, admin);
+    GroupService::GetInstance()->SetAdmin(threadId, uid, admin);
 }
 
 void ChatBridge::leaveGroup()
 {
-    //只有群会话才能提交退群操作，本地历史会话不在这里删除。
-    if (!isGroup() || _currentThreadId <= 0)
+    //退群保留本机历史，资料中的目标群可以和当前会话不同。
+    const auto threadId = groupInfoThreadId();
+    if (threadId <= 0)
         return;
     setGroupState(true, QString());
-    GroupService::GetInstance()->LeaveGroup(_currentThreadId);
+    GroupService::GetInstance()->LeaveGroup(threadId);
 }
 
 void ChatBridge::dismissGroup()
 {
-    //将当前群的解散请求交给群业务层。
-    if (!isGroup() || _currentThreadId <= 0)
+    const auto threadId = groupInfoThreadId();
+    if (threadId <= 0)
         return;
     setGroupState(true, QString());
-    GroupService::GetInstance()->DismissGroup(_currentThreadId);
+    GroupService::GetInstance()->DismissGroup(threadId);
 }
 
 void ChatBridge::clearGroupMessage()
@@ -338,8 +358,8 @@ void ChatBridge::setGroupState(bool busy, const QString &message)
 void ChatBridge::transferGroupOwner(int uid)
 {
     //先核对当前账号仍是群主，再提交有效的成员 UID。
-    if (!isGroupOwner() || _currentThreadId <= 0 || uid <= 0)
+    if (!isGroupOwner() || uid <= 0)
         return;
     setGroupState(true, QString());
-    GroupService::GetInstance()->TransferOwner(_currentThreadId, uid);
+    GroupService::GetInstance()->TransferOwner(groupInfoThreadId(), uid);
 }

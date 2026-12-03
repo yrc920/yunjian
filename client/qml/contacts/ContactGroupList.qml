@@ -156,7 +156,7 @@ ListView {
         height: model.header ? 32 : (groupsList.compactIndex ? 56 : Theme.listRowHeight)
         readonly property bool chosen: !model.header
             && groupsList.visiblePane === ChatBridge.GroupInfoPage
-            && groupsList.controller.currentThreadId === model.threadId
+            && groupsList.controller.groupInfoThreadId === model.threadId
         activeFocusOnTab: !model.header
         Accessible.role: model.header ? Accessible.Grouping : Accessible.Button
         Accessible.name: model.header ? model.title : model.name
@@ -182,7 +182,7 @@ ListView {
             groupsList.currentIndex = index
             // 已经停在这个群的资料页：再点一次回到空态
             if (groupsList.visiblePane === ChatBridge.GroupInfoPage
-                    && groupsList.controller.currentThreadId === model.threadId) {
+                    && groupsList.controller.groupInfoThreadId === model.threadId) {
                 groupsList.controller.clearContactSelection()
                 return
             }

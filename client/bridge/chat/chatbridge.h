@@ -58,6 +58,7 @@ class ChatBridge : public QObject
     Q_PROPERTY(QString currentName READ currentName NOTIFY currentChanged)
     Q_PROPERTY(QString currentSubtitle READ currentSubtitle NOTIFY currentChanged)
     Q_PROPERTY(bool isGroup READ isGroup NOTIFY currentChanged)
+    Q_PROPERTY(qint64 groupInfoThreadId READ groupInfoThreadId NOTIFY groupChanged)
     Q_PROPERTY(QVariantMap groupInfo READ groupInfo NOTIFY groupChanged)
     Q_PROPERTY(QVariantList groupMembers READ groupMembers NOTIFY groupChanged)
     Q_PROPERTY(bool canManageGroup READ canManageGroup NOTIFY groupChanged)
@@ -70,11 +71,11 @@ class ChatBridge : public QObject
     Q_PROPERTY(QString chatBlockedText READ chatBlockedText NOTIFY chatBlockedChanged)
     Q_PROPERTY(bool chatPeerClosed READ chatPeerClosed NOTIFY chatBlockedChanged)
     Q_PROPERTY(bool chatCanRequestFriend READ chatCanRequestFriend NOTIFY chatBlockedChanged)
-    //清除聊天记录的二次确认：标题里带上会话名，避免误清别的会话
-    Q_PROPERTY(bool clearConfirmVisible READ clearConfirmVisible NOTIFY clearConfirmChanged)
-    Q_PROPERTY(QString clearConfirmTitle READ clearConfirmTitle NOTIFY clearConfirmChanged)
-    //同一个确认层也承接"删除会话"：文案与按钮跟着这个开关切换
-    Q_PROPERTY(bool clearConfirmDelete READ clearConfirmDelete NOTIFY clearConfirmChanged)
+    //删除会话的确认框显示目标名称。
+    Q_PROPERTY(bool conversationDeleteVisible READ conversationDeleteVisible
+        NOTIFY conversationDeleteChanged)
+    Q_PROPERTY(QString conversationDeleteTitle READ conversationDeleteTitle
+        NOTIFY conversationDeleteChanged)
     Q_PROPERTY(bool logoutConfirmVisible READ logoutConfirmVisible NOTIFY logoutConfirmChanged)
     //进入会话时的未读数与第一条未读消息号：消息列表据此画"以下 N 条未读"
     Q_PROPERTY(qint64 entryDividerId READ entryDividerId NOTIFY entryDividerChanged)
@@ -178,6 +179,7 @@ public:
     QVariantList mentionCandidates() const;
     bool canManageGroup() const;
     bool isGroupOwner() const;
+    qint64 groupInfoThreadId() const; //联系人群资料和聊天各有自己的目标。
     QString groupMessage() const { return _groupMessage; }
     bool groupBusy() const { return _groupBusy; }
 
@@ -191,12 +193,11 @@ public:
     //一次性提示（如"对方已不是你的好友"），界面弹完即清
     QString chatNotice() const { return _chatNotice; }
     Q_INVOKABLE void clearChatNotice();
-    //清除聊天记录：先弹确认，确认后只清本地，不动服务端与其他设备
-    Q_INVOKABLE void askClearHistory(qint64 threadId, int kind, const QString &title);
-    Q_INVOKABLE void confirmClearHistory();
-    Q_INVOKABLE void cancelClearHistory();
-    //删除会话：清本机记录并隐藏会话，好友关系与服务端记录都保留
-    Q_INVOKABLE void askDeleteConversation(qint64 threadId, int kind, const QString &title);
+    Q_INVOKABLE void hideThread(qint64 threadId); //收起会话，保留本机聊天记录。
+    //删除会话需确认，确认后清除本机记录。
+    Q_INVOKABLE void askDeleteConversation(qint64 threadId, const QString &title);
+    Q_INVOKABLE void confirmDeleteConversation();
+    Q_INVOKABLE void cancelDeleteConversation();
     Q_INVOKABLE void setThreadPinned(qint64 threadId, bool pinned); //本机会话整理
     Q_INVOKABLE void setThreadMuted(qint64 threadId, bool muted);
     Q_INVOKABLE void markThreadUnread(qint64 threadId);
@@ -206,9 +207,8 @@ public:
     QString chatBlockedText() const;
     bool chatPeerClosed() const;
     bool chatCanRequestFriend() const;
-    bool clearConfirmVisible() const { return _clearConfirmVisible; }
-    QString clearConfirmTitle() const { return _clearConfirmTitle; }
-    bool clearConfirmDelete() const { return _clearConfirmDelete; }
+    bool conversationDeleteVisible() const { return _deleteConversationId > 0; }
+    QString conversationDeleteTitle() const { return _deleteConversationTitle; }
     qint64 entryDividerId() const { return _entryDividerId; }
     bool historySyncing() const;
     //窗口是否在前台、消息列表是否在底部：只有两者都成立才算"正在看"，
@@ -321,8 +321,8 @@ public:
     //uids 是勾选的好友；空群名由服务端回落到"群聊"
     Q_INVOKABLE void createGroup(const QString &name, const QVariantList &uids);
     Q_INVOKABLE void openGroupInfo(); //打开/刷新群资料页
-    //联系人页点群行：先切到该群，再进群资料，不经过聊天页
-    Q_INVOKABLE void openGroupInfoFor(qint64 threadId);
+    Q_INVOKABLE void openGroupInfoFor(qint64 threadId); //从联系人打开群资料。
+    Q_INVOKABLE void openGroupFromInfo(); //从群资料进入聊天，并显示对应的会话行。
     //再次点击已选中的好友/群：右侧回到联系人空态，左侧列表不动
     Q_INVOKABLE void clearContactSelection();
     Q_INVOKABLE void backToContactList(); //从联系人里的群资料退回联系人列表（不切到聊天）
@@ -405,7 +405,7 @@ signals:
     void unreadChanged(); //未读总数变化：左侧栏「会话」徽标刷新
     void chatNoticeChanged(); //一次性提示变化：聊天页弹一条短提示
     void chatBlockedChanged(); //单聊关系提示变化：聊天页顶部横条显示/隐藏
-    void clearConfirmChanged();
+    void conversationDeleteChanged(); //目标变化时同步删除会话弹层。
     void logoutConfirmChanged();
     void deleteConfirmChanged(); //删除确认弹层开关
     //另存为的最终结果：异步下载完成或失败后回到界面提示
@@ -457,12 +457,9 @@ private:
     int _reAddSentUid = 0; //已经从这里发过验证的会话对象，提示改成"等待通过"
     int _lastContactPane = EmptyPane; //联系人区域的停留页；默认占位，选中联系人后才切资料页
     bool _deleteConfirmVisible = false; //好友删除确认框是否打开。
-    bool _clearConfirmVisible = false; //本地聊天记录操作是否等待确认。
-    bool _clearConfirmDelete = false; //确认后要删除会话入口，还是仅清记录。
     bool _logoutConfirmVisible = false; //退出登录确认框是否打开。
-    qint64 _clearThreadId = 0; //本地清理或隐藏操作的目标会话。
-    int _clearKind = 1; //清理目标的会话类型。
-    QString _clearConfirmTitle; //确认框里标明的会话名称。
+    qint64 _deleteConversationId = 0; //等待确认的会话，0 表示确认框关闭。
+    QString _deleteConversationTitle; //删除会话确认框中的名称。
     //进入会话时的未读起点：只在这条会话里有效，切走后由下一次打开覆盖
     qint64 _entryDividerId = 0;
     bool _windowActive = true; //宿主窗口是否在前台，参与已读判断。
@@ -513,6 +510,7 @@ private:
     QString _createGroupMessage; //发起建群时的状态或错误提示。
     bool _groupBusy = false; //群资料页正在等一个群操作结果。
     QString _groupMessage; //群资料页使用的最近操作结果。
+    qint64 _contactGroupId = 0; //联系人区域选中的群，与当前聊天分开保存。
     qint64 _pendingOpenGroup = 0; //群资料还没回来时先记下要打开的群
 
     //资源还没下载完时的另存为目标：下载完成后自动复制，失败则丢弃

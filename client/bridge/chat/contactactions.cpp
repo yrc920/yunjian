@@ -481,4 +481,5 @@ void ChatBridge::clearContactSelection()
         return;
     _lastContactPane = EmptyPane;
     navigate(ContactMode, EmptyPane);
+    _contactGroupId = 0;
 }

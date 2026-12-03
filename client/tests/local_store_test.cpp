@@ -1,3 +1,5 @@
+#include "bridge/models/conversationfiltermodel.h"
+#include "bridge/models/conversationmodel.h"
 #include "core/state/chatdata.h"
 #include "core/state/usermgr.h"
 #include "core/store/autologinstore.h"
@@ -39,6 +41,7 @@ private slots:
     void groupSystemMessageMergesWithHistory();
     void autoLoginKeepsTokenWithoutCachedRoutes();
     void threadSnapshotKeepsFriendWhenContactsArriveLater();
+    void hiddenConversationStaysSearchableAfterRestart(); //覆盖隐藏与删除不同的本机语义。
 
 private:
     QString testRoot;
@@ -285,6 +288,58 @@ void LocalStoreTest::threadSnapshotKeepsFriendWhenContactsArriveLater()
     QCOMPARE(mgr->FriendAt(0)->_chat_thread->_thread_id, 451);
     mgr->AppendFriendList(QJsonArray{peer});
     QCOMPARE(mgr->FriendCount(), 1);
+    mgr->ClearSession();
+}
+
+void LocalStoreTest::hiddenConversationStaysSearchableAfterRestart()
+{
+    auto mgr = UserMgr::GetInstance();
+    constexpr qint64 threadId = 51;
+    constexpr int peerUid = 22;
+    const QJsonObject snapshot{{"uid", peerUid}, {"name", "Alice"}, {"is_friend", true},
+        {"thread_id", threadId}, {"thread_type", 1}, {"unread", 1}};
+    const auto text = QStringLiteral("keep this message");
+    const auto draft = QStringLiteral("keep this draft");
+    mgr->AppendChatThreads(QJsonArray{snapshot});
+    QVERIFY(store->SaveMessages(threadId, 1, peerUid, {message(41, peerUid, text)}, 41));
+    store->SaveThreadDraft(threadId, draft);
+
+    ConversationModel source;
+    ConversationFilterModel filter;
+    filter.setSource(&source);
+    QCOMPARE(filter.count(), 1);
+    mgr->SetThreadVisibility(threadId, ThreadVisibility::Hidden);
+    QCOMPARE(source.activeCount(), 0);
+    QCOMPARE(filter.count(), 0);
+    QCOMPARE(mgr->UnreadBadgeTotal(), 0);
+    QCOMPARE(mgr->ThreadUnread(threadId), 1);
+
+    const int accountUid = store->OwnerUid();
+    mgr->ClearSession();
+    QVERIFY(store->Open(accountUid));
+    mgr->RestoreFromCache();
+    mgr->AppendChatThreads(QJsonArray{snapshot}); //相同的登录快照不能使隐藏状态失效。
+    QCOMPARE(filter.count(), 0);
+    QVERIFY(mgr->CheckFriendById(peerUid));
+    const auto history = store->LoadNewest(threadId, 10, nullptr);
+    QCOMPARE(history.size(), 1);
+    QCOMPARE(history.first().content, text);
+    QCOMPARE(store->LoadDraft(threadId), draft);
+    QCOMPARE(store->SyncCursor(threadId), 41);
+    filter.setFilterText(QStringLiteral(" alice "));
+    QCOMPARE(filter.count(), 1);
+    QVERIFY(filter.index(0, 0).data(ConversationModel::HiddenRole).toBool());
+
+    mgr->IncThreadUnread(threadId, 42);
+    filter.setFilterText({});
+    QCOMPARE(filter.count(), 1);
+    QCOMPARE(mgr->UnreadBadgeTotal(), 2);
+    mgr->SetThreadVisibility(threadId, ThreadVisibility::Removed);
+    mgr->ClearThreadHistory(threadId);
+    filter.setFilterText(QStringLiteral("Alice"));
+    QCOMPARE(filter.count(), 0);
+    QVERIFY(store->LoadNewest(threadId, 10, nullptr).isEmpty());
+    QCOMPARE(store->LoadThreads().first().visibility, ThreadVisibility::Removed);
     mgr->ClearSession();
 }
 

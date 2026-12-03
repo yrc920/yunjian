@@ -16,14 +16,14 @@ struct FriendInfo;
 struct GroupInfo;
 
 //会话列表模型：把单聊与群聊合成一张按最近消息排序的表
-//行只保存 {类型, uid, thread_id}，字段实时从 UserMgr 读取，不复制业务数据。
+//各行保存定位键、排序和可见性；显示字段从 UserMgr 读取。
 //单聊和群聊共用列表。解除好友关系后，已有的单聊仍能显示。
 class ConversationModel : public QAbstractListModel
 {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
-    //已经有会话记录的条数：空态判断用它，不能用好友总数
+    //常规列表中的会话数，用于标题计数和空态。
     Q_PROPERTY(int activeCount READ activeCount NOTIFY countChanged)
 
 public:
@@ -45,11 +45,12 @@ public:
         LeftStateRole, //群聊：0 正常 / 1 被移出 / 2 已解散；单聊恒为 0
         PinnedRole, //本机置顶：排在普通会话前
         DraftRole, //草稿纯文本：会话行用它替代最后一条消息
+        HiddenRole, //隐藏的会话可以通过关键词查找。
     };
 
     explicit ConversationModel(QObject *parent = nullptr);
 
-    //返回列表中能显示的会话索引数。
+    //返回包含隐藏会话的源模型行数。
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     //依据索引向 UserMgr 读取预览、头像和时间。
     QVariant data(const QModelIndex &index, int role) const override;
@@ -68,6 +69,7 @@ private:
         int uid = 0;
         qint64 thread = 0;
         bool pinned = false;
+        bool hidden = false; //正常列表隐藏这行，搜索仍可匹配。
     };
 
     //按置顶优先、最后一条消息时间倒序；没有消息的会话排最后，相同时间保持原顺序

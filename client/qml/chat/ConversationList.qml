@@ -17,6 +17,21 @@ ListView {
     signal composerFocusRequested()
     signal menuRequested(real x, real y, var items)
 
+    function revealCurrentConversation() {
+        // 搜索与隐藏都会改变代理行号，用源模型索引找到实际显示的位置。
+        if (!visible || controller.currentThreadId <= 0)
+            return
+        const source = controller.conversations
+        const row = source.indexOfThread(controller.currentThreadId)
+        if (row < 0)
+            return
+        const target = controller.filteredConversations.mapFromSource(source.index(row, 0))
+        if (target.valid) {
+            currentIndex = target.row
+            positionViewAtIndex(target.row, ListView.Contain)
+        }
+    }
+
     // 会话列表用方向键移动、打开会话并保留键盘焦点。
     function step(delta) {
         const count = conversationList.controller.filteredConversations.count
@@ -117,7 +132,6 @@ ListView {
             // 先把当前行的事实抓成常量：菜单开着时列表可能因新消息重排，
             // 闭包不能再依赖已经失效的 delegate model
             const threadId = model.threadId
-            const kind = model.kind
             const title = model.displayName
             const pinned = model.pinned
             const muted = model.muted
@@ -128,16 +142,18 @@ ListView {
             ]
             // 单聊免打扰是本地设置；群免打扰仍在群资料页，避免两套状态打架
             if (!isGroupRow) {
-                items.push({ text: muted ? "消息免打扰：开" : "消息免打扰",
+                items.push({ text: muted ? "取消免打扰" : "消息免打扰",
                              icon: muted ? "bellOff" : "bell",
                              action: () => conversationList.controller.setThreadMuted(threadId, !muted) })
             }
             items.push({ text: "标记为未读", icon: "mail",
                          action: () => conversationList.controller.markThreadUnread(threadId) })
-            items.push({ text: "清除聊天记录", icon: "trash",
-                         action: () => conversationList.controller.askClearHistory(threadId, kind, title) })
+            if (!model.hidden) {
+                items.push({ text: "不显示聊天", icon: "eyeOff",
+                             action: () => conversationList.controller.hideThread(threadId) })
+            }
             items.push({ text: "删除会话", icon: "trash",
-                         action: () => conversationList.controller.askDeleteConversation(threadId, kind, title) })
+                         action: () => conversationList.controller.askDeleteConversation(threadId, title) })
             conversationList.menuRequested(px, py, items)
         }
 

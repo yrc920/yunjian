@@ -180,6 +180,7 @@ Item {
     readonly property int visibleFriendCount: bridge.friends.count
     readonly property int pendingCount: bridge.applies.pendingCount
     readonly property int chatCount: bridge.conversations.activeCount
+    readonly property bool hiddenChatsOnly: chatCount === 0 && bridge.conversations.count > 0
     // 有好友或有申请时，列表顶部保留「新的朋友」入口
     readonly property bool newFriendEntryVisible: bridge.mode === ChatBridge.ContactMode
         && !groupTab && (friendCount > 0 || pendingCount > 0)
@@ -197,7 +198,7 @@ Item {
     // 任一模态浮层打开时，主内容不接收拖拽与快捷键
     readonly property bool modalOpen: dialogs.visible || createGroupDialog.visible
         || profileDialogs.visible || viewer.visible
-        || bridge.clearConfirmVisible || bridge.deleteConfirmVisible || bridge.logoutConfirmVisible
+        || bridge.conversationDeleteVisible || bridge.deleteConfirmVisible || bridge.logoutConfirmVisible
         || forwardDialog.visible
     onModalOpenChanged: {
         if (!modalOpen && (bridge.addFriendOpen || root.localLookupActive))
@@ -277,13 +278,13 @@ Item {
                 return ChatBridge.EmptyPane
             if (pane === ChatBridge.ChatPage && bridge.currentThreadId <= 0 && bridge.currentUid <= 0)
                 return ChatBridge.EmptyPane
-            if (pane === ChatBridge.GroupInfoPage && bridge.currentThreadId <= 0)
+            if (pane === ChatBridge.GroupInfoPage && bridge.groupInfoThreadId <= 0)
                 return ChatBridge.EmptyPane
         } else if (bridge.mode === ChatBridge.ContactMode) {
             if (pane === ChatBridge.ChatPage
                 || pane === ChatBridge.UserInfoPage || pane === ChatBridge.GeneralPage)
                 return ChatBridge.EmptyPane
-            if (pane === ChatBridge.GroupInfoPage && bridge.currentThreadId <= 0)
+            if (pane === ChatBridge.GroupInfoPage && bridge.groupInfoThreadId <= 0)
                 return ChatBridge.EmptyPane
             if (pane === ChatBridge.FriendInfoPage
                 && (!bridge.profile || !(bridge.profile.uid > 0)))
@@ -308,6 +309,8 @@ Item {
             return pendingCount > 0 ? "有 " + pendingCount + " 条好友申请待处理"
                                     : "选择一位联系人，查看资料"
         }
+        if (root.hiddenChatsOnly)
+            return "会话已隐藏"
         return chatCount === 0 ? "还没有会话" : "选择一个会话"
     }
     readonly property string emptyBody: {
@@ -324,6 +327,8 @@ Item {
             return pendingCount > 0 ? "先处理好友申请，再开始聊天。"
                                     : "备注、标签与个性签名都在资料页。"
         }
+        if (root.hiddenChatsOnly)
+            return "可以通过搜索会话或联系人重新打开。"
         if (chatCount === 0)
             return friendCount === 0 ? "先加一位联系人，再开始第一段对话。"
                                      : "在联系人里选一位，开始第一段对话。"
@@ -339,6 +344,8 @@ Item {
                 return "查看申请"
             return friendCount === 0 ? "添加好友" : ""
         }
+        if (root.hiddenChatsOnly)
+            return "搜索会话"
         if (chatCount > 0)
             return ""
         if (friendCount === 0)
@@ -431,6 +438,10 @@ Item {
                 bridge.openApplyList()
             else if (friendCount === 0)
                 bridge.openAddFriend()
+            return
+        }
+        if (root.hiddenChatsOnly) {
+            root.openWorkspaceLookup()
             return
         }
         if (friendCount === 0) {
@@ -1105,6 +1116,7 @@ Item {
                     root.localLookupActive = false // 清掉此处的列表筛选，而不是重建聊天会话。
                     if (chatSearch.text.length > 0)
                         root.clearConversationFilter()
+                    Qt.callLater(conversationList.revealCurrentConversation)
                 }
                 onComposerFocusRequested: { root.localLookupActive = false; chatPage.focusComposer() }
                 onMenuRequested: (x, y, items) => {
@@ -1435,7 +1447,10 @@ Item {
                 Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                 profile: bridge.profile
                 controller: bridge
-                onChatRequested: bridge.openChat(bridge.profile.uid)
+                onChatRequested: {
+                    bridge.openChat(bridge.profile.uid)
+                    Qt.callLater(conversationList.revealCurrentConversation)
+                }
                 onDeleteRequested: bridge.askDeleteFriend(bridge.profile.uid)
                 onBackRequested: bridge.backFromProfile()
                 onEditRelationRequested: profileDialogs.openRemark(bridge.profile.uid,
@@ -1453,6 +1468,10 @@ Item {
                 controller: bridge
                 onBackRequested: bridge.mode === ChatBridge.ContactMode
                     ? bridge.backToContactList() : bridge.backToChat()
+                onChatRequested: {
+                    bridge.openGroupFromInfo()
+                    Qt.callLater(conversationList.revealCurrentConversation)
+                }
             }
             ApplyFriendPage {
                 anchors.fill: parent
@@ -1596,30 +1615,23 @@ Item {
         anchors.fill: parent
     }
 
-    // 会话整理菜单：置顶、免打扰、标记未读、清除记录、删除会话。
+    // 会话整理菜单：置顶、免打扰、标记未读、隐藏和删除会话。
     // 发消息由点击会话完成，删除好友只在资料页出现
     ContextMenu {
         id: friendMenu
         anchors.fill: parent
     }
 
-    // 清除、删除、退出共用一套确认骨架：标题、后果、动词按钮
+    // 删除会话需要确认。打开搜索命中的会话时会恢复其列表入口。
     ConfirmDialog {
-        id: clearConfirm
-        title: bridge.clearConfirmDelete ? "删除会话" : "清除聊天记录"
-        body: bridge.clearConfirmDelete
-            ? "删除与「" + bridge.clearConfirmTitle + "」的会话？聊天记录只从这台设备移除，"
-              + "好友关系和服务端记录都会保留，收到新消息时会话会重新出现。"
-            : "清除与「" + bridge.clearConfirmTitle + "」的聊天记录？只删除这台设备上的内容，"
-              + "服务器与对方的记录不受影响。"
-        confirmText: bridge.clearConfirmDelete ? "删除会话" : "清除聊天记录"
+        id: deleteConversationConfirm
+        title: "删除会话"
+        body: "删除「" + bridge.conversationDeleteTitle + "」的会话？"
+            + "这台设备上的聊天记录会被清除。收到新消息时，会话会重新出现。"
+        confirmText: "删除会话"
         danger: true
-        onConfirmed: {
-            // 确认后才把选定的目标交给业务入口，关闭弹层本身不会提交。
-            bridge.confirmClearHistory()
-            close()
-        }
-        onCancelled: bridge.cancelClearHistory()
+        onConfirmed: bridge.confirmDeleteConversation()
+        onCancelled: bridge.cancelDeleteConversation()
     }
 
     ConfirmDialog {
@@ -1654,11 +1666,11 @@ Item {
 
     Connections {
         target: bridge
-        function onClearConfirmChanged() {
-            if (bridge.clearConfirmVisible)
-                clearConfirm.ask()
+        function onConversationDeleteChanged() {
+            if (bridge.conversationDeleteVisible)
+                deleteConversationConfirm.ask()
             else
-                clearConfirm.close()
+                deleteConversationConfirm.close()
         }
         function onDeleteConfirmChanged() {
             if (bridge.deleteConfirmVisible)

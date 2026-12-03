@@ -177,21 +177,19 @@ bool UserMgr::RemoveChatMessage(const ConversationRef &conv, const QString &msg_
     return true;
 }
 
-//未读只对"别人发来的消息"累加；正在看的会话由 SetActiveThread 直接清零，不计数
+//只为未在阅读的会话累加来自对方的消息。
 void UserMgr::IncThreadUnread(qint64 thread_id, qint64 message_id)
 {
     if (thread_id <= 0 || thread_id == _active_thread)
         return;
     std::lock_guard<std::recursive_mutex> lock(_mtx);
-    if (auto data = findThreadData(thread_id);
-        data && message_id > 0 &&
-        (data->_first_unread_id == 0 || message_id < data->_first_unread_id))
-        data->_first_unread_id = message_id;
-    //被本地删除的会话收到新消息时自动回到列表，不能因为隐藏而漏掉消息
-    if (auto data = findThreadData(thread_id); data && data->_hidden) {
-        data->_hidden = false; //设置本地隐藏标记。
-        LocalStore::GetInstance()->SaveThreadFlags(thread_id, data->_pinned, data->_muted, false);
-        emit ConversationChanged(thread_id, FriendIdByThread(thread_id));
+    if (auto data = findThreadData(thread_id)) {
+        if (message_id > 0 &&
+            (data->_first_unread_id == 0 || message_id < data->_first_unread_id))
+            data->_first_unread_id = message_id;
+        //收到新的实时消息时，让隐藏或删除过的会话回到列表。
+        if (data->_visibility != ThreadVisibility::Visible)
+            SetThreadVisibility(thread_id, ThreadVisibility::Visible);
     }
     ++_unread[thread_id];
     LocalStore::GetInstance()->SaveThreadUnread(
@@ -248,8 +246,7 @@ int UserMgr::UnreadTotal() const
     return total;
 }
 
-//导航角标用的总数：免打扰的群与单聊都不计入，会话行仍然自己显示小圆点。
-//这样"消息免打扰"才真的不打扰，而不是只把会话行的数字换成圆点
+//导航角标跳过免打扰和隐藏会话，保留这些会话自己的未读状态。
 int UserMgr::UnreadBadgeTotal() const
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
@@ -259,28 +256,16 @@ int UserMgr::UnreadBadgeTotal() const
         if (group != _group_map.constEnd() && *group && (*group)->_muted)
             continue;
         auto data = findThreadData(it.key());
-        if (data && data->_muted)
+        if (data && (data->_muted || data->_visibility == ThreadVisibility::Hidden))
             continue;
         total += it.value();
     }
     return total;
 }
 
-//切换当前会话：进入时清零未读，离开时置0；同一会话重复调用不会重复通知
+//只记录当前正在阅读的会话，由已读上报处理游标。
 void UserMgr::SetActiveThread(qint64 thread_id)
 {
-    //从资料页或通知重新打开一个被隐藏的会话时，先让它回到列表
-    if (thread_id > 0) {
-        std::lock_guard<std::recursive_mutex> lock(_mtx);
-        if (auto data = findThreadData(thread_id); data && data->_hidden) {
-            data->_hidden = false; //设置本地隐藏标记。
-            LocalStore::GetInstance()->SaveThreadFlags(
-                thread_id, data->_pinned, data->_muted, false);
-            emit ConversationChanged(thread_id, FriendIdByThread(thread_id));
-        }
-    }
-    if (_active_thread == thread_id)
-        return;
     _active_thread = thread_id;
 }
 
@@ -294,7 +279,8 @@ void UserMgr::SetThreadPinned(qint64 thread_id, bool pinned)
     if (!data || data->_pinned == pinned)
         return;
     data->_pinned = pinned;
-    LocalStore::GetInstance()->SaveThreadFlags(thread_id, pinned, data->_muted, data->_hidden);
+    LocalStore::GetInstance()->SaveThreadFlags(
+        thread_id, pinned, data->_muted, data->_visibility);
     emit ConversationChanged(thread_id, FriendIdByThread(thread_id));
 }
 
@@ -308,33 +294,36 @@ void UserMgr::SetThreadMuted(qint64 thread_id, bool muted)
     if (!data || data->_muted == muted)
         return;
     data->_muted = muted;
-    LocalStore::GetInstance()->SaveThreadFlags(thread_id, data->_pinned, muted, data->_hidden);
+    LocalStore::GetInstance()->SaveThreadFlags(
+        thread_id, data->_pinned, muted, data->_visibility);
     emit ThreadStateChanged(thread_id);
     emit UnreadChanged(); //导航角标要跳过免打扰的会话
 }
 
-//删除会话只在本机隐藏并清空消息，好友关系与服务端记录都不动
-void UserMgr::SetThreadHidden(qint64 thread_id, bool hidden)
+//隐藏只改可见性。删除会话时再清理这条会话在列表上的未读和窗口状态。
+void UserMgr::SetThreadVisibility(qint64 thread_id, ThreadVisibility visibility)
 {
     if (thread_id <= 0)
         return;
     std::lock_guard<std::recursive_mutex> lock(_mtx);
     auto data = findThreadData(thread_id);
-    if (!data || data->_hidden == hidden)
+    if (!data || data->_visibility == visibility)
         return;
-    data->_hidden = hidden;
-    LocalStore::GetInstance()->SaveThreadFlags(thread_id, data->_pinned, data->_muted, hidden);
-    if (hidden) {
-        _unread.remove(thread_id); //按键移除未读计数。
+    const auto previous = data->_visibility;
+    data->_visibility = visibility;
+    LocalStore::GetInstance()->SaveThreadFlags(thread_id, data->_pinned, data->_muted, visibility);
+    if (visibility == ThreadVisibility::Removed) {
+        data->_first_unread_id = 0;
+        _unread.remove(thread_id);
         _at_me_threads.remove(thread_id);
         LocalStore::GetInstance()->SaveThreadUnread(thread_id, 0, false);
         if (_active_thread == thread_id)
             _active_thread = 0;
-        //会话被删掉后不再需要为它保留消息窗口
         if (_window_thread == thread_id)
-            _window_thread = 0; //重置消息窗口所属会话。
-        emit UnreadChanged();
+            _window_thread = 0;
     }
+    if (visibility != ThreadVisibility::Visible || previous == ThreadVisibility::Hidden)
+        emit UnreadChanged();
     emit ConversationChanged(thread_id, FriendIdByThread(thread_id));
 }
 
@@ -344,12 +333,7 @@ void UserMgr::MarkThreadUnread(qint64 thread_id, int count)
     if (thread_id <= 0)
         return;
     std::lock_guard<std::recursive_mutex> lock(_mtx);
-    auto data = findThreadData(thread_id);
-    if (data && data->_hidden) {
-        data->_hidden = false; //设置本地隐藏标记。
-        LocalStore::GetInstance()->SaveThreadFlags(thread_id, data->_pinned, data->_muted, false);
-        emit ConversationChanged(thread_id, FriendIdByThread(thread_id));
-    }
+    SetThreadVisibility(thread_id, ThreadVisibility::Visible);
     _unread[thread_id] = qMax(1, count);
     LocalStore::GetInstance()->SaveThreadUnread(
         thread_id, _unread.value(thread_id, 0), _at_me_threads.contains(thread_id));

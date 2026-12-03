@@ -134,17 +134,17 @@ public:
     bool ThreadAtMe(qint64 thread_id) const; //判断这个会话是否还有未读提及。
     //未读里出现 @我：会话行显示"[有人@我]"，打开会话时随未读一起清掉
     void MarkThreadAtMe(qint64 thread_id);
-    //本机会话整理：置顶、单聊免打扰、删除会话后隐藏；只影响这台设备
+    //本机会话整理只影响这台设备。
     void SetThreadPinned(qint64 thread_id, bool pinned);
     void SetThreadMuted(qint64 thread_id, bool muted);
-    void SetThreadHidden(qint64 thread_id, bool hidden);
+    void SetThreadVisibility(qint64 thread_id, ThreadVisibility visibility); //更新列表与搜索可见性。
     //手动标为未读：至少显示 1，打开会话时照常清零
     void MarkThreadUnread(qint64 thread_id, int count = 1);
     //收到未知群的消息时先建占位，避免系统消息与首条聊天没有容器可放
     void EnsureGroup(qint64 thread_id);
     int UnreadTotal() const; //读取所有会话的未读总数，包含免打扰群。
-    int UnreadBadgeTotal() const; //导航角标：跳过免打扰的群，其余的未读照常累加
-    //当前正在看的会话；设置后该会话的未读立即清零，收到新消息也不再计数
+    int UnreadBadgeTotal() const; //导航角标跳过隐藏和免打扰的会话。
+    //当前正在看的会话不积累新消息未读。
     void SetActiveThread(qint64 thread_id);
     //当前参与已读判断的会话。0 表示没有。
     qint64 ActiveThread() const { return _active_thread; }

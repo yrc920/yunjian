@@ -85,7 +85,11 @@ ConversationModel::ConversationModel(QObject *parent) : QAbstractListModel(paren
                 const int row = indexOfRow(target);
                 if (row >= 0) {
                     const auto idx = index(row, 0);
-                    emit dataChanged(idx, idx, {LastTextRole, LastTimeRole});
+                    const bool visibilityChanged = _rows[row].hidden != next[row].hidden;
+                    _rows[row].hidden = next[row].hidden;
+                    emit dataChanged(idx, idx, {LastTextRole, LastTimeRole, HiddenRole});
+                    if (visibilityChanged)
+                        emit countChanged();
                 }
                 return;
             }
@@ -179,28 +183,31 @@ QVector<ConversationModel::Row> ConversationModel::computeRows() const
         //还没建立会话的好友只在联系人里出现；打开会话（4001）后才进这张表
         if (thread <= 0)
             continue;
-        //本地删除的会话不占列表位置；收到新消息时由 UserMgr 取消隐藏。
-        //隐藏标记与未读不一致时（例如上次异常退出），先让未读把会话带回来
-        if (info->_chat_thread->_hidden && mgr->ThreadUnread(thread) == 0)
+        const auto visibility = info->_chat_thread->_visibility;
+        //删除过的会话在同步到未读后可重新出现。隐藏的会话始终进入搜索源。
+        if (visibility == ThreadVisibility::Removed && mgr->ThreadUnread(thread) == 0)
             continue;
         Row row;
         row.kind = 1;
         row.uid = info->_uid;
         row.thread = thread;
         row.pinned = info->_chat_thread->_pinned;
+        row.hidden = visibility == ThreadVisibility::Hidden;
         rows.push_back(row); //追加到查询结果。
     }
     for (int i = 0; i < mgr->GroupCount(); ++i) {
         auto group = mgr->GroupAt(i);
         if (!group)
             continue;
-        if (group->_chat_thread && group->_chat_thread->_hidden &&
-            mgr->ThreadUnread(group->_thread_id) == 0)
+        const auto visibility = group->_chat_thread ? group->_chat_thread->_visibility
+                                                     : ThreadVisibility::Visible;
+        if (visibility == ThreadVisibility::Removed && mgr->ThreadUnread(group->_thread_id) == 0)
             continue;
         Row row;
         row.kind = 2;
         row.thread = group->_thread_id;
         row.pinned = group->_chat_thread && group->_chat_thread->_pinned;
+        row.hidden = visibility == ThreadVisibility::Hidden;
         rows.push_back(row); //追加到查询结果。
     }
     //置顶优先；同一组里没有消息的会话排在后面，stable_sort 让同时间的行保持原顺序
@@ -287,12 +294,8 @@ int ConversationModel::rowCount(const QModelIndex &parent) const
 
 int ConversationModel::activeCount() const
 {
-    int count = 0;
-    for (const auto &row : _rows) {
-        if (row.kind == 2 || row.thread > 0)
-            ++count;
-    }
-    return count;
+    return static_cast<int>(std::count_if(
+        _rows.cbegin(), _rows.cend(), [](const Row &row) { return !row.hidden; }));
 }
 
 QVariant ConversationModel::data(const QModelIndex &index, int role) const
@@ -307,6 +310,8 @@ QVariant ConversationModel::data(const QModelIndex &index, int role) const
         return row.kind;
     if (role == ThreadIdRole)
         return QVariant::fromValue(row.thread);
+    if (role == HiddenRole)
+        return row.hidden;
 
     if (row.kind == 2) {
         auto group = mgr->GetGroup(row.thread);
@@ -418,6 +423,7 @@ QHash<int, QByteArray> ConversationModel::roleNames() const
         {SubtitleRole, "subtitle"},
         {PinnedRole, "pinned"},
         {DraftRole, "draft"},
+        {HiddenRole, "hidden"},
     };
 }
 

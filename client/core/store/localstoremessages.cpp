@@ -171,8 +171,9 @@ void LocalStore::SaveThreadDraft(qint64 thread_id, const QString &html)
         logError(query);
 }
 
-//三个整理标记一起写：调用方本来就知道完整状态，分开写只会多两次往返
-void LocalStore::SaveThreadFlags(qint64 thread_id, bool pinned, bool muted, bool hidden)
+//一起写回三个本机整理状态，保留独立的消息与草稿数据。
+void LocalStore::SaveThreadFlags(
+    qint64 thread_id, bool pinned, bool muted, ThreadVisibility visibility)
 {
     if (!IsOpen() || thread_id <= 0)
         return;
@@ -182,7 +183,7 @@ void LocalStore::SaveThreadFlags(qint64 thread_id, bool pinned, bool muted, bool
         QStringLiteral("UPDATE thread SET pinned = ?, muted = ?, hidden = ? WHERE thread_id = ?"));
     query.addBindValue(pinned ? 1 : 0);
     query.addBindValue(muted ? 1 : 0);
-    query.addBindValue(hidden ? 1 : 0);
+    query.addBindValue(static_cast<int>(visibility));
     query.addBindValue(thread_id);
     if (!query.exec())
         logError(query);
@@ -230,7 +231,7 @@ QVector<StoredThread> LocalStore::LoadThreads() const
         thread.last_recalled = query.value(12).toBool(); //把撤回状态和预览正文分开存。
         thread.pinned = query.value(13).toBool();
         thread.muted = query.value(14).toBool();
-        thread.hidden = query.value(15).toBool();
+        thread.visibility = static_cast<ThreadVisibility>(query.value(15).toInt());
         threads.push_back(thread);
     }
     return threads;

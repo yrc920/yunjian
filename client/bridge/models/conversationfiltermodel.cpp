@@ -50,9 +50,12 @@ bool ConversationFilterModel::filterAcceptsRow(
     int source_row, const QModelIndex &source_parent) const
 {
     const QString keyword = _filter.trimmed();
-    if (keyword.isEmpty() || !sourceModel())
+    if (!sourceModel())
         return true;
     const QModelIndex idx = sourceModel()->index(source_row, 0, source_parent);
+    //默认只展示可见会话，输入关键词后也匹配隐藏的会话。
+    if (keyword.isEmpty())
+        return !idx.data(ConversationModel::HiddenRole).toBool();
     const QString name = idx.data(_nameRole).toString();
     const QString text = idx.data(_textRole).toString();
     return name.contains(keyword, Qt::CaseInsensitive) ||

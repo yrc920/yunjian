@@ -2,8 +2,11 @@
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
 
-add_executable(yunjian_test_local_store local_store_test.cpp)
-target_link_libraries(yunjian_test_local_store PRIVATE yunjian_core Qt6::Test)
+add_executable(yunjian_test_local_store
+    local_store_test.cpp
+    ../bridge/models/conversationmodel.cpp
+    ../bridge/models/conversationfiltermodel.cpp)
+target_link_libraries(yunjian_test_local_store PRIVATE yunjian_core Qt6::Test Qt6::Qml)
 add_test(NAME client.unit.local_store COMMAND yunjian_test_local_store)
 set_tests_properties(client.unit.local_store PROPERTIES LABELS unit TIMEOUT 30)
 

@@ -17,6 +17,10 @@ Item {
     readonly property var candidates: controller ? controller.groupCandidates : []
     readonly property bool canManage: controller ? controller.canManageGroup : false
     readonly property bool isOwner: controller ? controller.isGroupOwner : false
+    readonly property var profileThreadId: controller ? controller.groupInfoThreadId : 0
+    readonly property bool hasGroup: (info.threadId || 0) > 0
+    readonly property bool canOpenChat: hasGroup && info.leftState === 0
+        && controller.mode === ChatBridge.ContactMode
     readonly property int memberCount: info.memberCount || members.length
     readonly property string notice: String(info.notice || "")
     readonly property bool muted: info.muted === true
@@ -31,8 +35,32 @@ Item {
 
     property bool batchSaving: false
     property string batchError: ""
+    property bool ready: false
 
     signal backRequested()
+    signal chatRequested()
+
+    Component.onCompleted: ready = true
+    onProfileThreadIdChanged: if (ready) resetGroupControls()
+    onVisibleChanged: if (ready && !visible) resetGroupControls()
+
+    function resetGroupControls() {
+        // 编辑内容和成员操作只对打开它们的群有效。
+        nameField.cancel()
+        noticeField.cancel()
+        nickField.cancel()
+        body.contentY = 0
+        savingField = ""
+        batchSaving = false
+        batchError = ""
+        iconError = ""
+        memberMenu.close()
+        for (const popup of [memberCard, editProfile, invitePopup, removeConfirm, leaveConfirm,
+                             transferConfirm, dismissConfirm, iconPicker]) {
+            if (popup.visible)
+                popup.close()
+        }
+    }
 
     // 群资料单列居中，左右至少各留 48，和好友/个人资料同一套留白
     readonly property real contentWidth: Math.min(width - 96, 680)
@@ -71,7 +99,7 @@ Item {
 
     function saveField(key, action, value) {
         // 将编辑后的值交给群设置入口，实际生效由回包确认。
-        if (!controller || !canManage)
+        if (!controller || (action !== "nickname" && !canManage))
             return
         savingField = key
         controller.updateGroupField(action, String(value).trim())
@@ -129,6 +157,18 @@ Item {
         onBackRequested: root.backRequested()
     }
 
+    Text {
+        anchors.centerIn: body
+        width: root.contentWidth
+        visible: !root.hasGroup
+        text: root.controller && root.controller.groupMessage.length > 0
+            ? root.controller.groupMessage : "正在获取群资料…"
+        color: Theme.textSecondary
+        font.pixelSize: Theme.fontSmall
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+    }
+
     Flickable {
         id: body
         anchors.left: parent.left
@@ -137,6 +177,7 @@ Item {
         anchors.bottom: parent.bottom
         contentWidth: width
         contentHeight: content.height + 56
+        visible: root.hasGroup
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -217,7 +258,7 @@ Item {
                 }
             }
 
-            // 分区标题：左"群资料"，右批量入口；两者贴同一条基线
+            // 和好友资料共用右对齐的操作节奏，隐藏编辑入口后按钮自然靠右。
             Item {
                 width: parent.width
                 height: 32
@@ -231,19 +272,27 @@ Item {
                     font.weight: Font.Medium
                 }
 
-                Text {
+                Row {
                     anchors.right: parent.right
+                    anchors.rightMargin: 6
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: root.canManage
-                    text: "编辑群资料"
-                    color: Theme.primary
-                    font.pixelSize: Theme.fontSmall
-                    MouseArea {
-                        anchors.fill: parent
-                        anchors.margins: -8
-                        cursorShape: Qt.PointingHandCursor
+                    spacing: 12
+
+                    AppButton {
+                        width: 92
+                        height: 32
+                        text: "发消息"
+                        visible: root.canOpenChat
+                        onClicked: root.chatRequested()
+                    }
+
+                    AppLink {
+                        height: 32
+                        verticalAlignment: Text.AlignVCenter
+                        text: "编辑群资料"
+                        visible: root.canManage
                         onClicked: {
-                            root.batchError = "" // 点击后打开对应的页面或浮层。
+                            root.batchError = ""
                             editProfile.openWith(root.info.name || "", root.notice)
                         }
                     }
@@ -416,22 +465,20 @@ Item {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                // 可管理的普通成员先打开操作菜单，其他情况显示资料卡。
-                                if (root.canManage && !modelData.isSelf && modelData.role !== 2) {
+                                // 管理员只可移出普通成员，设管理员和转让由群主操作。
+                                const canRemove = root.canManage && !modelData.isSelf
+                                    && modelData.role !== 2 && (root.isOwner || modelData.role === 0)
+                                if (canRemove) {
                                     const point = mapToItem(root, 10, 10)
                                     const member = modelData
-                                    const actions = [
-                                        { text: member.role === 1 ? "取消管理员" : "设为管理员",
-                                          action: () => controller.setGroupAdmin(member.uid,
-                                              member.role !== 1) },
-                                        { text: "移出群聊",
-                                          action: () => {
-                                              root.pendingRemoveUid = member.uid
-                                              root.pendingRemoveName = member.name
-                                              removeConfirm.ask()
-                                          } }
-                                    ]
+                                    const actions = [{ text: "移出群聊", action: () => {
+                                        root.pendingRemoveUid = member.uid
+                                        root.pendingRemoveName = member.name
+                                        removeConfirm.ask()
+                                    } }]
                                     if (root.isOwner) {
+                                        actions.unshift({ text: member.role === 1 ? "取消管理员" : "设为管理员",
+                                            action: () => controller.setGroupAdmin(member.uid, member.role !== 1) })
                                         actions.push({ text: "转让群主", action: () => {
                                             root.transferTarget = member
                                             transferConfirm.ask()

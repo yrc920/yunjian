@@ -11,6 +11,8 @@
 #include <QVariant>
 #include <QVector>
 
+enum class ThreadVisibility;
+
 //本地缓存库：会话、消息、好友、群与成员的 SQLite 持久化
 //服务端仍是唯一权威：这里只保存"已经拿到过的数据"，用于重启后立刻可读、
 //断线可翻历史、登录只拉增量。库文件按账号隔离，损坏时删掉重同步即可。
@@ -62,9 +64,9 @@ struct StoredThread {
     bool last_recalled = false;
     QString draft;
     qint64 sync_cursor = 0;
-    bool pinned = false; //本机会话整理状态：置顶、单聊免打扰、删除会话后隐藏
+    bool pinned = false; //本机置顶。
     bool muted = false;
-    bool hidden = false;
+    ThreadVisibility visibility{}; //本机可见性，默认显示。
 };
 
 struct StoredFriend {
@@ -135,7 +137,7 @@ public:
     //保存输入框的 HTML，恢复时连同富文本格式一起装载。
     void SaveThreadDraft(qint64 thread_id, const QString &html);
     //置顶、私聊免打扰、隐藏会话只影响本机，三者一起写，避免多次往返
-    void SaveThreadFlags(qint64 thread_id, bool pinned, bool muted, bool hidden);
+    void SaveThreadFlags(qint64 thread_id, bool pinned, bool muted, ThreadVisibility visibility);
     QVector<StoredThread> LoadThreads() const; //加载本机已有会话，供登录时恢复列表。
     QString LoadDraft(qint64 thread_id) const; //没有保存过草稿时返回空字符串。
     //读取最近已提交的消息或变更游标。空会话的起点是 0。

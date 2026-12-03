@@ -5,6 +5,7 @@
 #include "core/service/profileservice.h"
 #include "core/service/sessionservice.h"
 #include "core/state/chatdata.h"
+#include "core/state/groupdata.h"
 #include "core/state/userdata.h"
 #include "core/state/usermgr.h"
 #include "core/store/localstore.h"
@@ -24,6 +25,24 @@
 //结果按最新在前，点击后由 openMessageResult 切会话并装载上下文
 
 //打开会话时一起确定消息窗口、标题和未读起点。打开资料等操作不等同于正在读消息。
+
+namespace {
+//会话切换和群状态更新共用副标题，退群后显示相应的只读状态。
+QString groupSubtitle(const GroupInfo &group)
+{
+    switch (group._left_state) {
+    case 1:
+        return ChatBridge::tr("已被移出群聊");
+    case 2:
+        return ChatBridge::tr("群聊已解散");
+    case 3:
+        return ChatBridge::tr("已不在该群");
+    default:
+        return group._member_count > 0 ? ChatBridge::tr("%1 人").arg(group._member_count)
+                                       : QString();
+    }
+}
+}
 
 //后台查询只接收数据库路径和搜索参数，不读取正在显示的模型。
 void ChatBridge::searchMessages(const QString &query, bool currentOnly)
@@ -194,77 +213,48 @@ void ChatBridge::clearConversation()
     emit chatBlockedChanged();
 }
 
-//清除会话历史：只清本机。服务端与其他设备的数据不受影响，
-//所以既要二次确认，也要在文案里说清楚
-void ChatBridge::askClearHistory(qint64 threadId, int kind, const QString &title)
+//隐藏当前会话时收起右侧视图，消息和草稿仍可在下次打开时恢复。
+void ChatBridge::hideThread(qint64 threadId)
 {
     if (threadId <= 0)
         return;
-    _clearThreadId = threadId;
-    _clearKind = kind;
-    _clearConfirmTitle = title.isEmpty() ? tr("清除聊天记录") : title;
-    _clearConfirmDelete = false;
-    _clearConfirmVisible = true;
-    emit clearConfirmChanged();
+    UserMgr::GetInstance()->SetThreadVisibility(threadId, ThreadVisibility::Hidden);
+    if (_currentThreadId == threadId)
+        clearConversation();
 }
 
-//删除会话：清掉本机记录后隐藏这一行。好友关系、群成员身份与服务端历史都不动，
-//重新从联系人打开或收到新消息时会回到列表
-void ChatBridge::askDeleteConversation(qint64 threadId, int kind, const QString &title)
+//保存确认目标，列表重排或切换选择时仍删除原先的会话。
+void ChatBridge::askDeleteConversation(qint64 threadId, const QString &title)
 {
     if (threadId <= 0)
         return;
-    _clearThreadId = threadId;
-    _clearKind = kind;
-    _clearConfirmTitle = title.isEmpty() ? tr("这个会话") : title;
-    _clearConfirmDelete = true;
-    _clearConfirmVisible = true;
-    emit clearConfirmChanged();
+    _deleteConversationId = threadId;
+    _deleteConversationTitle = title.isEmpty() ? tr("这个会话") : title;
+    emit conversationDeleteChanged();
 }
 
-//删入口和清历史都会清本机消息，但只有前者会把会话从列表隐藏。
-void ChatBridge::confirmClearHistory()
+//删除会话同时移出本机列表并清除本机聊天记录。
+void ChatBridge::confirmDeleteConversation()
 {
-    if (!_clearConfirmVisible)
-        return;
-    const qint64 threadId = _clearThreadId;
-    const int kind = _clearKind;
-    const bool deleting = _clearConfirmDelete;
-    _clearConfirmVisible = false;
-    _clearConfirmDelete = false;
-    _clearThreadId = 0; //重置会话标识。
-    _clearConfirmTitle.clear();
-    emit clearConfirmChanged();
+    const qint64 threadId = _deleteConversationId;
     if (threadId <= 0)
         return;
 
-    const bool was_current = _currentThreadId == threadId && _currentKind == kind;
-    if (deleting)
-        UserMgr::GetInstance()->SetThreadHidden(threadId, true);
-    UserMgr::GetInstance()->ClearThreadHistory(threadId);
-    if (deleting && was_current) {
-        _currentThreadId = 0; //当前会话被删掉：右侧回到空态，输入区与标题一起清空
-        _currentUid = 0; //重置当前对端 UID。
-        _currentName.clear();
-        _currentSubtitle.clear();
-        _messages->setConversation(0, _currentKind, 0);
-        if (_mode == ChatMode)
-            setPane(EmptyPane);
-        emit currentChanged();
-        emit groupChanged();
-        emit chatBlockedChanged();
-    }
+    cancelDeleteConversation();
+    auto *mgr = UserMgr::GetInstance().get();
+    mgr->SetThreadVisibility(threadId, ThreadVisibility::Removed);
+    mgr->ClearThreadHistory(threadId);
+    if (_currentThreadId == threadId)
+        clearConversation();
 }
 
-void ChatBridge::cancelClearHistory()
+void ChatBridge::cancelDeleteConversation()
 {
-    if (!_clearConfirmVisible)
+    if (_deleteConversationId <= 0)
         return;
-    _clearConfirmVisible = false;
-    _clearConfirmDelete = false;
-    _clearThreadId = 0; //重置会话标识。
-    _clearConfirmTitle.clear();
-    emit clearConfirmChanged();
+    _deleteConversationId = 0;
+    _deleteConversationTitle.clear();
+    emit conversationDeleteChanged();
 }
 
 //本机会话整理：只改当前账号的本地库，不通知服务端
@@ -300,6 +290,7 @@ void ChatBridge::openChat(int uid)
     auto info = UserMgr::GetInstance()->GetFriendById(uid);
     if (!info)
         return;
+    _pendingOpenGroup = 0; //用户已选择单聊，旧的群资料回包不再切换会话。
 
     //已经停在这个会话上：只补拉资料与已读，不重置消息模型——
     //重置会把滚动位置打回第一条，长会话里非常难受
@@ -334,6 +325,8 @@ void ChatBridge::openChat(int uid)
     emit chatBlockedChanged();
 
     navigate(ChatMode, ChatPage);
+    //从联系人或搜索明确打开时，恢复会话列表入口。
+    UserMgr::GetInstance()->SetThreadVisibility(_currentThreadId, ThreadVisibility::Visible);
     SessionService::GetInstance()->syncHistory(_currentThreadId, true);
 }
 
@@ -349,7 +342,9 @@ void ChatBridge::openGroup(qint64 threadId)
         GroupService::GetInstance()->RequestGroupInfo(threadId);
         return;
     }
-
+    _pendingOpenGroup = 0;
+    //明确打开聊天时恢复列表入口，包括仍保留在当前窗口里的会话。
+    UserMgr::GetInstance()->SetThreadVisibility(threadId, ThreadVisibility::Visible);
     if (threadId == _currentThreadId && _currentKind == static_cast<int>(ThreadType::Group)) {
         showChatMode();
         return;
@@ -357,21 +352,11 @@ void ChatBridge::openGroup(qint64 threadId)
 
     closeAddFriend();
     setChatAtBottom(false);
-    _pendingOpenGroup = 0;
     _currentKind = static_cast<int>(ThreadType::Group);
     _currentUid = 0; //重置当前对端 UID。
     _currentThreadId = threadId;
     _currentName = group->_name;
-    //离开的群用状态说明替代人数，标题下面一眼能看出这个群不能再发言
-    if (group->_left_state == 1)
-        _currentSubtitle = tr("已被移出群聊");
-    else if (group->_left_state == 2)
-        _currentSubtitle = tr("群聊已解散");
-    else if (group->_left_state == 3)
-        _currentSubtitle = tr("已不在该群");
-    else
-        _currentSubtitle =
-            group->_member_count > 0 ? tr("%1 人").arg(group->_member_count) : QString();
+    _currentSubtitle = groupSubtitle(*group);
 
     loadLatestWindow();
     _messages->setConversation(threadId, _currentKind, 0);
@@ -454,8 +439,7 @@ void ChatBridge::refreshConversation()
         if (!group)
             return;
         _currentName = group->_name;
-        _currentSubtitle =
-            group->_member_count > 0 ? tr("%1 人").arg(group->_member_count) : QString();
+        _currentSubtitle = groupSubtitle(*group);
     } else {
         auto info = UserMgr::GetInstance()->GetFriendById(_currentUid);
         if (!info)
@@ -465,6 +449,7 @@ void ChatBridge::refreshConversation()
     }
     emit currentChanged();
     emit groupChanged();
+    emit chatBlockedChanged();
 }
 
 //当前是否真的在看某个会话：窗口在前台、停在会话页、列表在底部，三者同时成立才算。
