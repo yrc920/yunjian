@@ -48,6 +48,7 @@ bool UserMgr::UpdateFriendRelation(int uid, const QString &remark, const QString
         return false;
     (*find_it)->_back = remark;
     (*find_it)->_tags = tags;
+    noteFriendChange(uid);
     LocalStore::GetInstance()->SaveFriends({storedFromFriend(**find_it, 0)});
     emit FriendRelationChanged(uid);
     emit FriendTagsChanged(); //标签集合可能新增或消失，筛选条要重算
@@ -67,8 +68,9 @@ void UserMgr::MarkFriendAccountClosed(int uid)
     info->_is_friend = false;
     info->_icon.clear();
     info->_desc.clear();
-    info->_sex = 0; //设置资料中的性别值。
-    //移除好友索引。
+    info->_sex = 0;
+    noteFriendChange(uid);
+    //从联系人列表移除，保留索引里的对象供历史会话读取。
     _friend_list.erase(
         std::remove(_friend_list.begin(), _friend_list.end(), info), _friend_list.end());
     LocalStore::GetInstance()->SaveFriend(storedFromFriend(*info, 0));
@@ -103,6 +105,7 @@ bool UserMgr::UpdateFriendProfile(int uid, const QString &nick, const QString &d
     }
 
     if (changed) {
+        noteFriendChange(uid);
         LocalStore::GetInstance()->SaveFriend(storedFromFriend(**find_it, 0));
         emit FriendProfileChanged(uid);
     }
@@ -126,7 +129,8 @@ void UserMgr::RestoreFriend(int uid)
 
     emit FriendListAboutToChange();
     (*find_it)->_is_friend = true;
-    _friend_list.push_back(*find_it); //追加到好友索引。
+    _friend_list.push_back(*find_it);
+    noteFriendChange(uid);
     LocalStore::GetInstance()->SetFriendActive(uid, true);
     emit FriendListChanged(); //通知联系人列表刷新索引。
     emit FriendTagsChanged();
@@ -214,46 +218,70 @@ void UserMgr::AppendApplyList(QJsonArray array)
     emit ApplyListChanged(); //通知界面重新读取申请列表。
 }
 
-void UserMgr::AppendFriendList(QJsonArray array)
+void UserMgr::BeginFriendSync()
 {
     std::lock_guard<std::recursive_mutex> lock(_mtx);
+    _friend_sync_changes.emplace();
+}
+
+void UserMgr::CancelFriendSync()
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    _friend_sync_changes.reset();
+}
+
+void UserMgr::noteFriendChange(int uid)
+{
+    if (_friend_sync_changes)
+        _friend_sync_changes->insert(uid);
+}
+
+void UserMgr::AppendFriendList(const QJsonArray &friends)
+{
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    //前几页可能早于通过申请或修改资料。跳过这些 UID，也不按缺失关系删除它们。
+    QSet<int> incoming = _friend_sync_changes.value_or(QSet<int>{});
+    _friend_sync_changes.reset();
     emit FriendListAboutToChange();
-    QSet<int> incoming;
     QSet<int> listed;
     for (const auto &info : _friend_list)
         if (info)
             listed.insert(info->_uid);
     QVector<StoredFriend> stored;
     QVector<int> changed_relations;
+    QVector<int> changed_profiles;
     qint64 order = 0;
-    for (const QJsonValue &value : array) {
+    for (const QJsonValue &value : friends) {
         auto name = value["name"].toString();
         auto desc = value["desc"].toString();
         auto icon = value["icon"].toString();
         auto nick = value["nick"].toString();
-        auto sex = value["sex"].toInt(); //取出本次处理用的资料中的性别值。
+        const int sex = value["sex"].toInt();
         auto uid = value["uid"].toInt();
         auto back = value["back"].toString();
         if (uid <= 0 || incoming.contains(uid))
             continue;
-        QStringList tags; //标签随好友列表下发；缺字段时是空数组，不影响旧数据
+        QStringList tags; //好友页带的是完整标签，空数组表示没有标签。
         for (const auto &tag : value["tags"].toArray()) {
             const QString text = tag.toString();
             if (!text.isEmpty() && !tags.contains(text))
-                tags.append(text); //追加到联系人标签。
+                tags.append(text);
         }
 
-        //本地缓存里已经有这个人时原地更新：登录前恢复过一份，直接 push 会出现两行
+        //缓存和会话摘要都可能先创建对象。原地更新，保留已经读入的消息。
         auto info = _friend_map.value(uid);
         if (info && info->isAccountClosed())
             continue;
         incoming.insert(uid);
         if (!info) {
             info = std::make_shared<FriendInfo>(uid, name, nick, icon, sex, desc, back);
-            _friend_map.insert(uid, info); //登记到好友索引。
+            _friend_map.insert(uid, info);
         } else {
             if (!info->_is_friend || info->_back != back || info->_tags != tags)
                 changed_relations.push_back(uid);
+            else if (info->_name != name || info->_nick != nick || info->_desc != desc ||
+                     info->_sex != sex)
+                changed_profiles.push_back(uid); //只有资料变化时也要刷新当前聊天和资料页。
             info->_name = name;
             info->_nick = nick;
             info->_icon = icon;
@@ -286,6 +314,8 @@ void UserMgr::AppendFriendList(QJsonArray array)
     //会话可能在好友页同步完成前就已打开。合并备注后也要刷新右侧标题。
     for (int uid : changed_relations)
         emit FriendRelationChanged(uid);
+    for (int uid : changed_profiles)
+        emit FriendProfileChanged(uid);
     emit FriendTagsChanged(); //整表重建后筛选条按新的标签并集刷新
 }
 
@@ -392,6 +422,7 @@ void UserMgr::AddFriend(const AuthRsp &approval)
     }
     info->_is_friend = true;
     info->_tags = approval._tags;
+    noteFriendChange(info->_uid);
     //对象在索引中不代表已进入联系人列表，例如会话先同步到达，或曾经删除过好友。
     if (std::find(_friend_list.begin(), _friend_list.end(), info) == _friend_list.end())
         _friend_list.push_back(info);
@@ -456,11 +487,6 @@ void UserMgr::AppendChatThreads(const QJsonArray &threads)
             _friend_map[uid] = info;
             //落一条最小资料：否则重启后这个会话没有对象可挂，历史也读不回来
             LocalStore::GetInstance()->SaveFriend(storedFromFriend(*info, 0));
-        } else if (item.contains("is_friend") && !info->isAccountClosed() &&
-                   info->_is_friend != item.value("is_friend").toBool()) {
-            info->_is_friend = item.value("is_friend").toBool();
-            LocalStore::GetInstance()->SaveFriend(storedFromFriend(*info, 0));
-            emit FriendRelationChanged(uid);
         }
         info->_chat_thread->_thread_id = thread_id;
         auto &latest = info->_chat_thread->_latest_snapshot_id;
@@ -535,7 +561,8 @@ void UserMgr::RemoveFriend(int uid)
 
     emit FriendListAboutToChange();
     (*find_it)->_is_friend = false;
-    //移除好友索引。
+    noteFriendChange(uid);
+    //好友列表移除这行，会话索引继续持有对象。
     _friend_list.erase(std::remove_if(_friend_list.begin(), _friend_list.end(),
                            [uid](const auto &info) { return !info || info->_uid == uid; }),
         _friend_list.end());

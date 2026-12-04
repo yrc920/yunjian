@@ -107,28 +107,28 @@ if(APPLE)
     )
 endif()
 
-#  构建后部署（三平台统一）：把运行必需的 config.ini 拷到产物同目录
-#  （Windows/Linux 为 bin/，macOS 为 .app/Contents/MacOS/），
-#  保证程序可直接运行
-# config.ini 含服务器地址与密钥，仓库只有 config.ini.example，缺失时用它代替
+# 开发可用示例配置。正式打包前在源码目录保存实际网关地址和 TLS 开关。
 set(YUNJIAN_CLIENT_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/config.ini")
 if(NOT EXISTS "${YUNJIAN_CLIENT_CONFIG}")
     set(YUNJIAN_CLIENT_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/config.ini.example")
 endif()
 
-add_custom_command(TARGET yunjian POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${YUNJIAN_CLIENT_CONFIG}"
-        "$<TARGET_FILE_DIR:yunjian>/config.ini"
-    COMMENT "Copy config.ini to output"
-)
+if(APPLE)
+    # 配置作为 bundle 资源随包签名，Contents/MacOS 只放可执行文件。
+    set(BUNDLE_CONFIG "${CMAKE_CURRENT_BINARY_DIR}/config.ini")
+    configure_file("${YUNJIAN_CLIENT_CONFIG}" "${BUNDLE_CONFIG}" COPYONLY)
+    set_source_files_properties("${BUNDLE_CONFIG}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+    target_sources(yunjian PRIVATE "${BUNDLE_CONFIG}")
+else()
+    add_custom_command(TARGET yunjian POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${YUNJIAN_CLIENT_CONFIG}" "$<TARGET_FILE_DIR:yunjian>/config.ini"
+        COMMENT "Copy config.ini to output"
+    )
+endif()
 
-#  Qt 运行库部署（仅 Windows 需要）：macOS/Linux 的 Qt 库位于系统
-#  标准路径，构建产物直接可运行；Windows 的 Qt 为绿色安装，
-#  DLL 不在系统路径，需通过 windeployqt 把 Qt6*.dll、平台插件
-#  （platforms/qwindows.dll）与 MinGW 运行时（libgcc/libstdc++/
-#  libwinpthread）拷到产物同目录，保证双击即可运行，无需配置
-#  Qt 的 PATH
+# Windows 构建后用 windeployqt 收齐 DLL、QML 插件和 MinGW 运行库。
+# macOS 发布时另用 macdeployqt 部署 Qt，再对应用包签名。
 if(WIN32)
     find_program(WINDEPLOYQT_EXECUTABLE windeployqt
         HINTS "$ENV{QT_ROOT}/bin" "${CMAKE_PREFIX_PATH}/bin")

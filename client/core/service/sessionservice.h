@@ -28,10 +28,7 @@ public:
     void closeSession(); //主动断开（被踢或异常下线时调用）
     void logout(); //主动登出：先通知服务端吊销令牌，收到回包或超时后再断开
 
-    //TCP 连接与聊天登录都完成后才可发业务请求。
-    //判断会话就绪状态。
-    //判断会话就绪状态。
-    bool isReady() const { return _ready; }
+    bool isReady() const { return _ready; } //聊天登录成功后才可发送业务请求。
     //返回当前会话信息的副本，供资源服务和认证流程读取。
     ServerInfo session() const { return _current; }
 
@@ -80,9 +77,10 @@ private:
     void loadMoreThreads(qint64 lastThreadId, qint64 lastTime);
     //会话列表全部页到齐：用差集找出服务端已经没有的群（解散/被移出）
     void finishThreadList();
-    void loadFriendPage(int after); //按 UID 游标继续取好友页，完整快照到齐后再交给模型。
+    void loadFriendPage(int after); //从 UID 游标继续取页，0 开始新一轮好友同步。
+    void clearFriendPages(); //丢弃未收齐的好友页，同时结束这一轮实时变更记录。
     QJsonArray _friend_snapshot; //本轮分页收集到的好友资料。
-    int _friend_cursor = 0; //最近请求的好友起点，用于推进分页。
+    int _friend_cursor = -1; //最近请求的起点，-1 表示没有在拉好友页。
 
     ServerInfo _current{}; //当前已经认证的聊天路由。
     ServerInfo _pending{}; //等待连接的会话信息

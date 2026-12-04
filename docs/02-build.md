@@ -56,7 +56,15 @@ cmake --build --preset macos-clang
 open build/macos-clang/bin/yunjian.app
 ```
 
-本机的默认网关是 `http://127.0.0.1:8080`。修改地址时，编辑可执行文件同目录下的 `config.ini`，macOS 下在应用包的 `Contents/MacOS/`。完成构建后，可以注册测试账号，或用已有的测试账号登录。
+本机的默认网关是 `http://127.0.0.1:8080`。修改网关时，在 `client/` 中把 `config.ini.example` 复制为 `config.ini` 后填写。macOS 的产物配置位于应用包的 `Contents/Resources/config.ini`，Windows 的配置位于可执行文件旁。完成构建后，可以注册测试账号，或用已有的测试账号登录。
+
+macOS 发布时，从干净的 Release 构建目录生成应用包，先核对包内的网关地址和 TLS 设置，再在 `client/` 下部署 Qt 框架和 QML 插件。`-appstore-compliant` 会跳过云笺用不到的 ODBC 和 PostgreSQL 驱动。
+
+```sh
+"$QT_ROOT/bin/macdeployqt" build/macos-clang-release/bin/yunjian.app -qmldir=qml -appstore-compliant
+```
+
+配置应在签名前写好，签名后改动包内资源会使校验失败。
 
 ## 各平台预设
 

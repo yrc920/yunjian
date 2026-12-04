@@ -383,6 +383,7 @@ void UserMgr::ClearSession()
     _apply_list.clear(); //清空好友申请列表。
     _friend_list.clear(); //清空好友索引。
     _friend_map.clear(); //清空好友索引。
+    _friend_sync_changes.reset();
     _group_list.clear(); //清空群聊索引。
     _group_map.clear(); //清空群聊索引。
     _pending_private_chats.clear();

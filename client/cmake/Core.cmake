@@ -28,6 +28,7 @@ set(CORE_SOURCES
 )
 
 set(CORE_HEADERS
+    core/config.h
     core/log.h
     core/singleton.h
     core/state/chatdata.h

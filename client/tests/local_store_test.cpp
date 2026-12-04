@@ -1,6 +1,7 @@
 #include "bridge/models/conversationfiltermodel.h"
 #include "bridge/models/conversationmodel.h"
 #include "core/service/groupservice.h"
+#include "core/service/profileservice.h"
 #include "core/service/sessionservice.h"
 #include "core/state/chatdata.h"
 #include "core/state/userdata.h"
@@ -48,6 +49,9 @@ private slots:
     void autoLoginKeepsTokenWithoutCachedRoutes();
     void threadSnapshotKeepsFriendWhenContactsArriveLater();
     void friendApprovalSavesAndPublishesFirstTag(); //覆盖首次入库与会话摘要先到的两条路径。
+    void friendPagesKeepLiveChanges(); //好友通过、改标签和删除与旧页交错时，保留最新状态。
+    void friendRemarkIgnoresEarlierReply(); //迟到的成功回包不能结束新的编辑。
+    void groupSnapshotRefreshesInfoAndSavesLocalFlags(); //空群也能保存本机设置。
     void hiddenConversationStaysSearchableAfterRestart(); //覆盖隐藏与删除不同的本机语义。
     void hiddenConversationReturnsForMessagesReceivedWhileAway(); //重连时区分旧消息和新消息。
     void muteStateFollowsLocalSettingsAndGroupReplies(); //核对两个来源的刷新和落盘。
@@ -301,6 +305,14 @@ void LocalStoreTest::threadSnapshotKeepsFriendWhenContactsArriveLater()
     mgr->AppendFriendList({peer});
     QCOMPARE(mgr->FriendCount(), 1);
     QCOMPARE(relationChanged.size(), 1);
+
+    QSignalSpy profileChanged(mgr.get(), &UserMgr::FriendProfileChanged);
+    auto refreshed = peer;
+    refreshed["nick"] = "new nickname";
+    refreshed["desc"] = "new signature";
+    mgr->AppendFriendList({refreshed});
+    QCOMPARE(profileChanged.size(), 1); //备注相同时，昵称和签名仍要通知打开的页面。
+    QCOMPARE(mgr->FriendAt(0)->_desc, QStringLiteral("new signature"));
     mgr->ClearSession();
 }
 
@@ -361,6 +373,103 @@ void LocalStoreTest::friendApprovalSavesAndPublishesFirstTag()
     emit tcp->sig_auth_rsp(first);
     QCOMPARE(mgr->FriendCount(), 2);
     QCOMPARE(mgr->AllTags(), QStringList{secondTag}); //重加时按新关系清掉已删好友的旧标签。
+}
+
+void LocalStoreTest::friendPagesKeepLiveChanges()
+{
+    auto mgr = UserMgr::GetInstance();
+    constexpr int editedUid = 22;
+    constexpr int removedUid = 23;
+    constexpr int addedUid = 24;
+    const QJsonObject oldFriend{{"uid", editedUid}, {"name", "Alice"},
+        {"back", "old"}, {"tags", QJsonArray{"old"}}};
+    const QJsonObject deletedFriend{{"uid", removedUid}, {"name", "Bob"}};
+    mgr->AppendFriendList({oldFriend, deletedFriend});
+
+    mgr->BeginFriendSync();
+    QVERIFY(mgr->UpdateFriendRelation(editedUid, "new", {"work"}));
+    mgr->RemoveFriend(removedUid);
+    AuthRsp approval(addedUid, "Carol", "", "", 0, 56);
+    approval._tags = {"team"};
+    mgr->AddFriend(approval);
+
+    //旧会话页也可能在关系建立之后才到，不能把新好友标成陌生人。
+    mgr->AppendChatThreads({QJsonObject{{"thread_id", 56}, {"uid", addedUid},
+        {"name", "Carol"}, {"is_friend", false}}});
+    mgr->AppendFriendList({oldFriend, deletedFriend});
+
+    QCOMPARE(mgr->FriendCount(), 2);
+    QVERIFY(!mgr->CheckFriendById(removedUid));
+    QVERIFY(mgr->CheckFriendById(addedUid));
+    QCOMPARE(mgr->GetFriendById(editedUid)->_back, QStringLiteral("new"));
+    const QStringList tags{"team", "work"};
+    QCOMPARE(mgr->AllTags(), tags);
+
+    //后续独立同步仍以服务端为准，不能一直跳过上一轮的 UID。
+    mgr->BeginFriendSync();
+    mgr->AppendFriendList({oldFriend});
+    QCOMPARE(mgr->FriendCount(), 1);
+    QCOMPARE(mgr->AllTags(), QStringList{"old"});
+}
+
+void LocalStoreTest::friendRemarkIgnoresEarlierReply()
+{
+    auto mgr = UserMgr::GetInstance();
+    auto service = ProfileService::GetInstance();
+    auto tcp = TcpMgr::GetInstance();
+    constexpr int earlierUid = 22;
+    constexpr int currentUid = 23;
+    mgr->AppendFriendList({QJsonObject{{"uid", earlierUid}, {"name", "Alice"}},
+        QJsonObject{{"uid", currentUid}, {"name", "Bob"}}});
+    QSignalSpy results(service.get(), &ProfileService::remarkUpdated);
+
+    QVERIFY(service->updateFriendRelation(currentUid, "new", {"team"}));
+    emit tcp->sig_friend_remark_updated({{"error", 0}, {"touid", earlierUid},
+        {"remark", "earlier"}, {"tags", QJsonArray{"team"}}});
+    emit tcp->sig_friend_remark_updated({{"error", 0}, {"touid", currentUid},
+        {"remark", "earlier"}, {"tags", QJsonArray{"team"}}});
+    QCOMPARE(results.size(), 0);
+    QVERIFY(mgr->GetFriendById(earlierUid)->_back.isEmpty());
+    QVERIFY(mgr->GetFriendById(currentUid)->_back.isEmpty());
+
+    emit tcp->sig_friend_remark_updated({{"error", 0}, {"touid", currentUid},
+        {"remark", "new"}, {"tags", QJsonArray{"team"}}});
+    QCOMPARE(results.size(), 1);
+    QCOMPARE(mgr->GetFriendById(currentUid)->_back, QStringLiteral("new"));
+    QVERIFY(service->updateFriendRelation(currentUid, "rejected", {}));
+    emit tcp->sig_friend_remark_updated({{"error", ErrorCodes::UidInvalid}});
+    QCOMPARE(results.size(), 2);
+    QVERIFY(!results.last().at(0).toBool());
+    QCOMPARE(results.last().at(1).toInt(), currentUid); //失败回包也能结束当前好友的编辑。
+}
+
+void LocalStoreTest::groupSnapshotRefreshesInfoAndSavesLocalFlags()
+{
+    auto mgr = UserMgr::GetInstance();
+    constexpr qint64 thread = 52;
+    mgr->UpsertGroupThread({{"thread_id", thread}, {"group_name", "Team"},
+        {"my_role", 0}, {"unread", 2}});
+    QSignalSpy infoChanged(mgr.get(), &UserMgr::GroupInfoChanged);
+
+    //没有消息的群也要有会话行。只补资料时保留未读，并通知资料页更新名字和开关。
+    mgr->SetThreadPinned(thread, true);
+    mgr->SetThreadVisibility(thread, ThreadVisibility::Hidden);
+    mgr->UpsertGroupThread({{"thread_id", thread}, {"group_name", "New Team"}, {"muted", true}});
+    QCOMPARE(infoChanged.size(), 1);
+    QCOMPARE(mgr->ThreadUnread(thread), 2);
+    const auto threads = store->LoadThreads();
+    QCOMPARE(threads.size(), 1);
+    QCOMPARE(threads.first().thread_id, thread);
+    QVERIFY(threads.first().pinned);
+    QCOMPARE(threads.first().visibility, ThreadVisibility::Hidden);
+
+    const int accountUid = store->OwnerUid();
+    mgr->ClearSession();
+    QVERIFY(store->Open(accountUid));
+    mgr->RestoreFromCache();
+    QVERIFY(mgr->ThreadMuted(thread));
+    QCOMPARE(mgr->ThreadTitle(thread), QStringLiteral("New Team"));
+    QCOMPARE(mgr->ThreadData(thread)->_visibility, ThreadVisibility::Hidden);
 }
 
 void LocalStoreTest::hiddenConversationStaysSearchableAfterRestart()

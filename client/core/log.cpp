@@ -1,5 +1,7 @@
 #include "log.h"
 
+#include "core/config.h"
+
 #include <cstdio>
 #include <QAtomicInt>
 #include <QByteArray>
@@ -193,9 +195,7 @@ namespace Log {
 
 void Init()
 {
-    QSettings settings(
-        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("config.ini")),
-        QSettings::IniFormat);
+    QSettings settings(ClientConfigPath(), QSettings::IniFormat);
     settings.beginGroup(QStringLiteral("Log"));
 #ifndef QT_NO_DEBUG
     const int default_level = kLevelDebug;

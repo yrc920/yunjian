@@ -301,7 +301,7 @@ public:
     bool logoutConfirmVisible() const { return _logoutConfirmVisible; }
     //好友资料页返回：从聊天进来就回会话，从联系人进来就回联系人空态
     Q_INVOKABLE void backFromProfile();
-    Q_INVOKABLE void deleteFriend(int uid); //删除好友：双向删除，不通知对方；会话与历史保留
+    Q_INVOKABLE void deleteFriend(int uid); //只解除本人一侧的好友关系，会话与本机历史保留。
     //删除确认：入口只负责发起，真正的删除等用户确认后再执行
     Q_PROPERTY(bool deleteConfirmVisible READ deleteConfirmVisible NOTIFY deleteConfirmChanged)
     Q_PROPERTY(QString deleteTargetName READ deleteTargetName NOTIFY deleteConfirmChanged)

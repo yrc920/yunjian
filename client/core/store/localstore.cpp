@@ -1,9 +1,9 @@
 #include "localstore.h"
 
+#include "core/config.h"
 #include "core/log.h"
 
 #include <QByteArray>
-#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -42,10 +42,7 @@ void RestrictPermissions(const QString &path, bool directory)
 //关闭本地缓存时跳过持久化，当前会话仍可使用内存状态。
 bool CacheEnabled()
 {
-    //通过 Qt 的本机设置读取或写回该项偏好。
-    QSettings settings(
-        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("config.ini")),
-        QSettings::IniFormat);
+    QSettings settings(ClientConfigPath(), QSettings::IniFormat);
     const QString text =
         settings.value(QStringLiteral("Storage/localCache"), QStringLiteral("true"))
             .toString()

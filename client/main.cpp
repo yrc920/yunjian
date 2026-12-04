@@ -1,3 +1,4 @@
+#include "core/config.h"
 #include "core/log.h"
 #include "core/service/authservice.h"
 #include "core/service/chatservice.h"
@@ -14,8 +15,6 @@
 #include "network/tcpthread.h"
 
 #include <QApplication>
-#include <QCoreApplication>
-#include <QDir>
 #include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
@@ -24,8 +23,7 @@
 #include <QString>
 #include <QUrl>
 
-//入口负责应用级资源的生存顺序：网络线程先于界面建立，退出时先关界面与连接，最后释放 Qt 里的全局对
-//象。
+//先建立网络线程再打开界面。退出时先收起界面和连接，最后释放 Qt 全局对象。
 
 int main(int argc, char *argv[])
 {
@@ -50,10 +48,7 @@ int main(int argc, char *argv[])
     //窗口图标从资源加载，macOS 的 Dock 图标随应用包提供。
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/res/yunjian.png")));
 
-    //config.ini 与可执行文件同目录（构建后由 CMake 拷到产物目录）
-    const QString config_path =
-        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("config.ini"));
-    QSettings settings(config_path, QSettings::IniFormat);
+    QSettings settings(ClientConfigPath(), QSettings::IniFormat);
     //网关协议默认使用 HTTP，显式配置 https 时启用 TLS。
     QString scheme = settings.value(QStringLiteral("GateServer/scheme"), QStringLiteral("http"))
                          .toString()

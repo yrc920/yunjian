@@ -163,7 +163,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
         });
     //备注刷新由 UserMgr::FriendRelationChanged 统一处理，这里只结束等待状态
     connect(profileService, &ProfileService::remarkUpdated, this,
-        [this](bool ok, int uid, const QString &, const QStringList &, const QString &message) {
+        [this](bool ok, int uid, const QString &message) {
             _remarkSaving = false;
             _remarkMessage = message;
             emit remarkStateChanged();

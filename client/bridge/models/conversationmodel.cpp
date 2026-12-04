@@ -106,7 +106,8 @@ ConversationModel::ConversationModel(QObject *parent) : QAbstractListModel(paren
         const auto idx = index(row, 0);
         //成员表更新后，群消息预览里的发送者名字也要重算
         emit dataChanged(idx, idx,
-            {DisplayNameRole, InitialRole, MemberCountRole, SubtitleRole, MutedRole, LastTextRole});
+            {DisplayNameRole, InitialRole, MemberCountRole, SubtitleRole, MutedRole, LeftStateRole,
+                LastTextRole});
     });
     //刷新会话行和左栏的未读角标。
     connect(mgr, &UserMgr::UnreadChanged, this, [this] {

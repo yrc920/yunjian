@@ -10,6 +10,7 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <QByteArray>
 #include <QHash>
 #include <QJsonArray>
@@ -81,8 +82,10 @@ public:
     QString GroupIconPath(qint64 thread_id) const;
 
     void AppendApplyList(QJsonArray array); //合并登录或重连下发的申请。UID 和申请方向共同确定一项。
-    //把服务端好友页合到本地索引。每页只更新列表中出现的 UID。
-    void AppendFriendList(QJsonArray array);
+    //分页期间记录更新过的联系人，完整快照提交时保留这些实时变更。
+    void BeginFriendSync();
+    void CancelFriendSync(); //连接断开或分页失败时，丢弃这一轮的记录。
+    void AppendFriendList(const QJsonArray &friends); //合并完整好友快照，移除缺失的关系。
     bool AlreadySentApply(int uid); //是否已经向这个人发过还未通过的申请
     void AddApplyList(std::shared_ptr<ApplyInfo> app); //别人申请我，追加到申请列表
     //将服务端确认的出站好友申请加入「新的朋友」。
@@ -244,7 +247,7 @@ signals:
     void UserIconChanged();
     void UserProfileChanged(); //本人昵称/性别/签名变化，资料页与侧栏据此刷新
     void FriendRelationChanged(int uid); //备注或标签变化，列表只刷新对应行
-    void FriendProfileChanged(int uid); //好友昵称/签名变化，来自 3014 资料刷新
+    void FriendProfileChanged(int uid); //好友的昵称、签名等资料变化，标题与资料页一起刷新。
     void FriendTagsChanged(); //标签集合变化，联系人页筛选条重算
     void FriendListAboutToChange();
     void ApplyListAboutToChange();
@@ -275,6 +278,7 @@ private:
     //消息容器与对应的会话引用，找不到时 out 为空
     bool resolveConversation(
         const ConversationRef &conv, std::shared_ptr<ChatThreadData> &data, ThreadType &kind) const;
+    void noteFriendChange(int uid); //调用方持有 _mtx，记录分页期间收到的联系人更新。
 
     mutable std::recursive_mutex _mtx; //数据被主线程与网络线程共同访问
     std::shared_ptr<UserInfo> _user_info; //已经登录的账号资料，与好友索引各自保存。
@@ -284,6 +288,7 @@ private:
     long long _apply_seq = 0; //申请列表的自增序号，保证新条目一定比旧的大
     std::vector<std::shared_ptr<FriendInfo>> _friend_list; //列表模型按行读取的顺序容器
     QMap<int, std::shared_ptr<FriendInfo>> _friend_map; //uid 索引, 与列表指向同一对象
+    std::optional<QSet<int>> _friend_sync_changes; //分页未完成时，保存本轮已实时更新的好友 UID。
     std::vector<std::shared_ptr<GroupInfo>> _group_list; //群会话按加入顺序保存
     QMap<qint64, std::shared_ptr<GroupInfo>> _group_map; //thread_id 索引
     QMap<int, bool> _pending_private_chats; //正在等待建会话回包的好友, 防止重复请求

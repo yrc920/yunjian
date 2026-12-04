@@ -321,20 +321,26 @@ SessionService::SessionService() : _ready(false)
         ChatService::GetInstance()->MarkSessionRead(threadId);
     });
     connect(tcp, &TcpMgr::sig_friend_page, this, [this](const QJsonObject &data) {
+        if (_friend_cursor < 0)
+            return;
         if (data.value("error").toInt(-1) != 0) {
-            _friend_snapshot = {};
+            clearFriendPages();
             return;
         }
         for (const auto &item : data.value("friends").toArray())
             _friend_snapshot.append(item);
-        const int next = data.value("next_uid").toInt();
         if (data.value("load_more").toBool()) {
+            const int next = data.value("next_uid").toInt();
             if (next > _friend_cursor)
                 loadFriendPage(next);
+            else
+                clearFriendPages(); //游标不前进时，半份列表不能作为删除依据。
             return;
         }
+
+        //只有最后一页到齐才合并。期间收到的好友变化由 UserMgr 保留。
         UserMgr::GetInstance()->AppendFriendList(_friend_snapshot);
-        _friend_snapshot = {};
+        clearFriendPages();
         FileService::GetInstance()->RefreshFriendIcons();
     });
     connect(tcp, &TcpMgr::sig_chat_threads, this, [this](const QJsonObject &data) {
@@ -546,6 +552,7 @@ SessionService::SessionService() : _ready(false)
     });
     //把断开事件交给会话层。
     connect(tcp, &TcpMgr::sig_connection_closed, this, [this] {
+        clearFriendPages();
         _history_timeout.stop();
         _history_active = {};
         _history_queue.clear();
@@ -624,6 +631,7 @@ void SessionService::connectToChat(const ServerInfo &info)
     emit historySyncChanged();
     _seen_threads.clear(); //清空本轮同步见到的会话。
     _threads_complete = false;
+    clearFriendPages();
     UserMgr::GetInstance()->ClearSession(); //内部会关闭上一个账号的本地库
 
     //先开库并恢复缓存：网络回来之前会话列表与历史就已经可读，
@@ -679,6 +687,7 @@ void SessionService::finishLogout()
 //主动结束会话：停心跳、停超时、断开连接
 void SessionService::closeSession()
 {
+    clearFriendPages();
     _history_timeout.stop();
     _history_active = {};
     _history_queue.clear();
@@ -784,7 +793,7 @@ void SessionService::onChatLoggedIn(const QJsonObject &data)
     self_info->_desc = data["desc"].toString(); //个性签名只在资料页展示，单独补上
     mgr->SetUserInfo(self_info);
     mgr->AppendApplyList(data["apply_list"].toArray());
-    _friend_snapshot = {};
+    clearFriendPages();
     if (data.value("paged_friends").toBool())
         loadFriendPage(0);
     else if (data.contains("friend_list"))
@@ -1011,8 +1020,17 @@ void SessionService::failAndReset(const QString &msg, int code)
 
 void SessionService::loadFriendPage(int after)
 {
+    if (after == 0)
+        UserMgr::GetInstance()->BeginFriendSync();
     _friend_cursor = after;
     const QJsonObject frame{{"after_uid", after}};
     emit TcpMgr::GetInstance()->sig_send_data(
         ReqId::ID_LIST_FRIENDS_REQ, QJsonDocument(frame).toJson(QJsonDocument::Compact));
+}
+
+void SessionService::clearFriendPages()
+{
+    _friend_cursor = -1;
+    _friend_snapshot = {};
+    UserMgr::GetInstance()->CancelFriendSync();
 }

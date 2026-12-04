@@ -44,12 +44,11 @@ ProfileService::ProfileService()
             finishProfile(false, QStringLiteral("保存超时，请检查网络后重试"));
     });
 
-    _remarkTimer.setSingleShot(true); //这个定时器只触发一次。
+    _remarkTimer.setSingleShot(true);
     _remarkTimer.setInterval(8000);
     connect(&_remarkTimer, &QTimer::timeout, this, [this] {
-        if (_remarking)
-            finishRemark(false, _pendingRemarkUid, _pendingRemark, _pendingTags,
-                QStringLiteral("保存超时，请检查网络后重试"));
+        if (_pendingRemarkUid > 0)
+            finishRemark(false, tr("保存超时，请检查网络后重试"));
     });
 
     connect(TcpMgr::GetInstance().get(), &TcpMgr::sig_profile_updated, this,
@@ -71,20 +70,25 @@ ProfileService::ProfileService()
 
     connect(TcpMgr::GetInstance().get(), &TcpMgr::sig_friend_remark_updated, this,
         [this](const QJsonObject &data) {
-            if (!_remarking)
+            if (_pendingRemarkUid <= 0)
                 return;
             const int uid = data.value("touid").toInt();
+            if (uid > 0 && uid != _pendingRemarkUid)
+                return; //较早的回包可能属于另一个好友。
             const int error = data.value("error").toInt(kErrorInvalid);
             if (error != ErrorCodes::Success) {
-                finishRemark(false, uid, _pendingRemark, _pendingTags,
-                    error == kErrorUidInvalid ? QStringLiteral("好友关系已失效，请重新登录")
-                                              : QStringLiteral("资料没有保存成功，请稍后重试"));
+                //失败回包可能只带错误码，界面仍要结束原来那个好友的编辑状态。
+                finishRemark(false, error == kErrorUidInvalid ? tr("好友关系已失效，请重新登录")
+                                                               : tr("资料没有保存成功，请稍后重试"));
                 return;
             }
             const QString remark = data.value("remark").toString();
             const QStringList tags = toTagList(data.value("tags").toArray());
-            UserMgr::GetInstance()->UpdateFriendRelation(uid, remark, tags);
-            finishRemark(true, uid, remark, tags, QString());
+            //同一个好友超时后也能重试。回包确认的值要和这次提交一致。
+            if (uid != _pendingRemarkUid || remark != _pendingRemark || tags != _pendingTags)
+                return;
+            const bool ok = UserMgr::GetInstance()->UpdateFriendRelation(uid, remark, tags);
+            finishRemark(ok, ok ? QString() : tr("好友资料已变化，请重新打开后再试"));
         });
 
     //拉取好友资料失败时保持本地缓存，不弹错误：这是后台刷新，用户没有主动触发
@@ -128,13 +132,14 @@ ProfileService::ProfileService()
         });
 
     //断开连接时在途请求不可能再回来，立即结束等待
-    connect(TcpMgr::GetInstance().get(), &TcpMgr::sig_connection_closed, this, [this] {
+    const auto cancelPending = [this] {
         if (_updating)
-            finishProfile(false, QStringLiteral("连接已断开，资料没有保存"));
-        if (_remarking)
-            finishRemark(false, _pendingRemarkUid, _pendingRemark, _pendingTags,
-                QStringLiteral("连接已断开，资料没有保存"));
-    });
+            finishProfile(false, tr("连接已断开，保存结果未确认"));
+        if (_pendingRemarkUid > 0)
+            finishRemark(false, tr("连接已断开，保存结果未确认"));
+    };
+    connect(TcpMgr::GetInstance().get(), &TcpMgr::sig_connection_closed, this, cancelPending);
+    connect(UserMgr::GetInstance().get(), &UserMgr::SessionCleared, this, cancelPending);
 }
 
 ProfileService::~ProfileService()
@@ -148,13 +153,14 @@ void ProfileService::finishProfile(bool ok, const QString &message)
     emit profileUpdated(ok, message);
 }
 
-void ProfileService::finishRemark(
-    bool ok, int uid, const QString &remark, const QStringList &tags, const QString &message)
+void ProfileService::finishRemark(bool ok, const QString &message)
 {
-    _remarking = false;
+    const int uid = _pendingRemarkUid;
+    _pendingRemarkUid = 0;
     _remarkTimer.stop();
+    _pendingRemark.clear();
     _pendingTags.clear();
-    emit remarkUpdated(ok, uid, remark, tags, message);
+    emit remarkUpdated(ok, uid, message);
 }
 
 //修改本人资料：请求里不带 uid，服务端按会话身份写入，客户端无法借此改别人的资料
@@ -178,18 +184,14 @@ bool ProfileService::updateProfile(const QString &nick, int sex, const QString &
 //修改好友备注与标签：只影响自己这一侧的显示名与分组，对方不会收到通知
 bool ProfileService::updateFriendRelation(int uid, const QString &remark, const QStringList &tags)
 {
-    if (uid <= 0 || _remarking)
+    if (uid <= 0 || _pendingRemarkUid > 0)
         return false;
 
     QJsonObject body;
     body["touid"] = uid;
     body["remark"] = remark;
-    QJsonArray tag_array;
-    for (const auto &tag : tags)
-        tag_array.append(tag);
-    body["tags"] = tag_array;
+    body["tags"] = QJsonArray::fromStringList(tags);
 
-    _remarking = true;
     _pendingRemarkUid = uid;
     _pendingRemark = remark;
     _pendingTags = tags;
