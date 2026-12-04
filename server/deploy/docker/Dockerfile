@@ -110,5 +110,6 @@ RUN cmake --preset linux-docker -DBUILD_TESTING=OFF \
 
 WORKDIR /workspace
 VOLUME ["/workspace", "/var/lib/yunjian/storage"]
-EXPOSE 8080 8090 8091 9090
+# 网关端口由 GATE_PORT 决定，不写进 EXPOSE，这里只声明固定端口的三个入口
+EXPOSE 8090 8091 9090
 CMD ["/opt/yunjian/scripts/entrypoint.sh"]

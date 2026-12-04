@@ -82,11 +82,12 @@ services:
       redis:
         condition: service_healthy
     ports:
+      # 显式绑定 0.0.0.0，只监听 IPv4，不额外开 IPv6 端口。
       # 网关：同一端口按 certs 里有没有证书决定 HTTP 还是 HTTPS
-      - "${GATE_PORT:-8843}:${GATE_PORT:-8843}"
-      - "8090:8090"   # chatserver1 TCP/TLS
-      - "8091:8091"   # chatserver2 TCP/TLS
-      - "9090:9090"   # ResourceServer 头像与文件
+      - "0.0.0.0:${GATE_PORT:-8843}:${GATE_PORT:-8843}"
+      - "0.0.0.0:8090:8090"   # chatserver1 TCP/TLS
+      - "0.0.0.0:8091:8091"   # chatserver2 TCP/TLS
+      - "0.0.0.0:9090:9090"   # ResourceServer 头像与文件
     environment:
       MYSQL_HOST: mysql
       MYSQL_PORT: "3306"
