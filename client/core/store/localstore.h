@@ -185,11 +185,10 @@ public:
         const QString &path, const QString &keyword, qint64 threadId, int limit);
 
     //---- 好友与群 ----
-    //写入或更新本机的一条联系人资料。
-    void SaveFriend(const StoredFriend &item);
-    void SaveFriends(const QVector<StoredFriend> &items); //批量保存联系人页，供下次启动恢复。
+    bool SaveFriend(const StoredFriend &item); //只保存资料和关系，成功返回 true。
+    //批量保存联系人资料及各自的完整标签，用于好友同步和本机修改。
+    void SaveFriends(const QVector<StoredFriend> &items);
     void SetFriendActive(int uid, bool active); //删好友只置标志，历史会话仍可读
-    void SaveFriendTags(int uid, const QStringList &tags); //整组替换 UID 对应的本机标签。
     //读取当前账号的联系人资料，包含有历史会话的已删好友。
     QVector<StoredFriend> LoadFriends() const;
 

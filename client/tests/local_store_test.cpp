@@ -1,7 +1,9 @@
 #include "bridge/models/conversationfiltermodel.h"
 #include "bridge/models/conversationmodel.h"
 #include "core/service/groupservice.h"
+#include "core/service/sessionservice.h"
 #include "core/state/chatdata.h"
+#include "core/state/userdata.h"
 #include "core/state/usermgr.h"
 #include "core/store/autologinstore.h"
 #include "core/store/localstore.h"
@@ -45,6 +47,7 @@ private slots:
     void groupSystemMessageMergesWithHistory();
     void autoLoginKeepsTokenWithoutCachedRoutes();
     void threadSnapshotKeepsFriendWhenContactsArriveLater();
+    void friendApprovalSavesAndPublishesFirstTag(); //覆盖首次入库与会话摘要先到的两条路径。
     void hiddenConversationStaysSearchableAfterRestart(); //覆盖隐藏与删除不同的本机语义。
     void hiddenConversationReturnsForMessagesReceivedWhileAway(); //重连时区分旧消息和新消息。
     void muteStateFollowsLocalSettingsAndGroupReplies(); //核对两个来源的刷新和落盘。
@@ -282,20 +285,82 @@ void LocalStoreTest::autoLoginKeepsTokenWithoutCachedRoutes()
 void LocalStoreTest::threadSnapshotKeepsFriendWhenContactsArriveLater()
 {
     auto mgr = UserMgr::GetInstance();
-    const QJsonObject peer{{"uid", 22}, {"name", "friend"}};
-    auto thread = peer;
-    thread.insert("thread_id", 451); //登记到会话编号。
-    thread.insert("thread_type", 1); //登记到会话编号。
-    thread.insert("is_friend", true);
-    mgr->AppendChatThreads(QJsonArray{thread});
+    const QJsonObject thread{{"uid", 22}, {"name", "friend"}, {"thread_id", 451},
+        {"thread_type", 1}, {"is_friend", true}};
+    mgr->AppendChatThreads({thread});
     QVERIFY(mgr->CheckFriendById(22));
 
-    mgr->AppendFriendList(QJsonArray{peer});
+    const QJsonObject peer{{"uid", 22}, {"name", "friend"}, {"back", "colleague"},
+        {"tags", QJsonArray{"work"}}};
+    QSignalSpy relationChanged(mgr.get(), &UserMgr::FriendRelationChanged);
+    mgr->AppendFriendList({peer});
     QCOMPARE(mgr->FriendCount(), 1);
     QCOMPARE(mgr->FriendAt(0)->_chat_thread->_thread_id, 451);
-    mgr->AppendFriendList(QJsonArray{peer});
+    QCOMPARE(mgr->FriendAt(0)->_back, QStringLiteral("colleague"));
+    QCOMPARE(relationChanged.size(), 1); //当前会话能刷新从好友页补到的备注。
+    mgr->AppendFriendList({peer});
     QCOMPARE(mgr->FriendCount(), 1);
+    QCOMPARE(relationChanged.size(), 1);
     mgr->ClearSession();
+}
+
+void LocalStoreTest::friendApprovalSavesAndPublishesFirstTag()
+{
+    auto mgr = UserMgr::GetInstance();
+    auto tcp = TcpMgr::GetInstance();
+    auto session = SessionService::GetInstance();
+    QSignalSpy tagsChanged(mgr.get(), &UserMgr::FriendTagsChanged);
+    QSignalSpy relationChanged(mgr.get(), &UserMgr::FriendRelationChanged);
+    QSignalSpy approved(session.get(), &SessionService::friendApproved);
+    QSignalSpy added(session.get(), &SessionService::friendAdded);
+
+    //空联系人列表中收到第一次通过通知，首个标签应立即进入筛选项。
+    constexpr int firstUid = 22;
+    const QString firstTag = QStringLiteral("同事");
+    auto first = std::make_shared<AuthRsp>(firstUid, "Alice", "", "", 0, 51);
+    first->_back = QStringLiteral("项目搭档");
+    first->_tags = {firstTag};
+    emit tcp->sig_auth_rsp(first);
+    QCOMPARE(approved.size(), 1);
+    QCOMPARE(mgr->FriendCount(), 1);
+    QCOMPARE(tagsChanged.size(), 1);
+    QCOMPARE(mgr->AllTags(), QStringList{firstTag});
+
+    //会话摘要先标记了好友，随后同意回包仍要合并资料，原有会话对象要保留。
+    constexpr int secondUid = 23;
+    constexpr qint64 secondThread = 52;
+    mgr->AppendChatThreads({QJsonObject{{"uid", secondUid}, {"name", "Bob"},
+        {"thread_id", secondThread}, {"thread_type", 1}, {"is_friend", true}}});
+    const auto previous = mgr->GetFriendById(secondUid);
+    QVERIFY(previous && previous->_is_friend);
+    const QString secondTag = QStringLiteral("同学");
+    auto second = std::make_shared<AuthRsp>(secondUid, "Bob", "", "", 0, secondThread);
+    second->_back = QStringLiteral("老同学");
+    second->_tags = {secondTag};
+    emit tcp->sig_auth_friend_rsp(second);
+    QCOMPARE(added.size(), 1);
+    QCOMPARE(mgr->FriendCount(), 2);
+    QVERIFY(mgr->GetFriendById(secondUid) == previous);
+    QCOMPARE(previous->_back, second->_back);
+    QCOMPARE(previous->_tags, second->_tags);
+    QCOMPARE(relationChanged.last().at(0).toInt(), secondUid); //已打开的标题可立即重读备注。
+
+    const int accountUid = store->OwnerUid();
+    mgr->ClearSession();
+    QVERIFY(store->Open(accountUid));
+    mgr->RestoreFromCache();
+    QCOMPARE(mgr->FriendCount(), 2);
+    QCOMPARE(mgr->GetFriendById(firstUid)->_tags, QStringList{firstTag});
+    QCOMPARE(mgr->GetFriendById(secondUid)->_tags, QStringList{secondTag});
+    QCOMPARE(mgr->GetFriendById(firstUid)->_back, first->_back);
+    QCOMPARE(mgr->GetFriendById(secondUid)->_back, second->_back);
+
+    mgr->RemoveFriend(firstUid);
+    first->_back.clear();
+    first->_tags.clear();
+    emit tcp->sig_auth_rsp(first);
+    QCOMPARE(mgr->FriendCount(), 2);
+    QCOMPARE(mgr->AllTags(), QStringList{secondTag}); //重加时按新关系清掉已删好友的旧标签。
 }
 
 void LocalStoreTest::hiddenConversationStaysSearchableAfterRestart()

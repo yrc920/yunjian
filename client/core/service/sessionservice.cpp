@@ -495,8 +495,8 @@ SessionService::SessionService() : _ready(false)
         //两个方向都置为已通过：申请方那侧是"我发出的"，同意方那侧是"别人申请我"
         mgr->SetApplyStatus(rsp->_uid, 1, 0);
         mgr->SetApplyStatus(rsp->_uid, 1, 1);
-        if (!mgr->CheckFriendById(rsp->_uid))
-            mgr->AddFriend(rsp);
+        //关系标志可能已随会话摘要到达，仍需合并本人设置的备注和标签。
+        mgr->AddFriend(*rsp);
         mgr->SetThreadId(rsp->_uid, rsp->_thread_id); //补上已确认的会话编号。
         ConversationRef conv;
         conv._thread_id = rsp->_thread_id;

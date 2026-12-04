@@ -90,8 +90,8 @@ public:
         const QString &desc);
     void SetApplyStatus(int uid, int status, int direction = 0); //0 待处理 / 1 已通过
     bool CheckFriendById(int uid); //检查指定用户ID是否是好友
-    void AddFriend(std::shared_ptr<AuthRsp> auth_rsp);
-    void AddFriend(std::shared_ptr<AuthInfo> auth_info);
+    //合并通过结果里的好友关系，保存备注和标签，再通知会话与联系人页面。
+    void AddFriend(const AuthRsp &approval);
 
     //---- 会话与消息：单聊、群聊统一按 thread_id 访问 ----
     //按会话追加消息：单聊写好友对象里的容器，群聊写群对象；随后发出对应的变化通知。

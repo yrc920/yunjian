@@ -56,6 +56,7 @@ POST 请求体使用 `application/json`。认证接口以响应中的 `error` �
 | 5005 / 5006 | 修改群资料或个人设置 | `fromuid`、`thread_id`、`action`、`value`。免打扰带 `request_id`，应答原样返回 |
 | 5007 / 5008 | 管理群成员 | `fromuid`、`thread_id`、`action`，按操作带 `members` 或 `target` |
 
+- **通过好友申请**后，同意方的应答 `3007` 和申请方的推送 `3008` 都包含 `back`、`tags`，取各接收者给对方设置的备注与标签。
 - **会话目标**根据单聊或群聊设置。单聊用 `touid`，群聊用 `thread_id`、`thread_type: 2` 和 `touid: 0`。单聊类型为 `1`。
 - **消息条目**通过 `text_array` 提交，每项含 `msgid` 和 `content`，可选 `type`。`0` 为文本，`7` 为合并转发，后者的正文是聊天记录快照。图片、视频、文件、群系统消息的类型依次为 `1`、`2`、`3`、`4`。
 - **历史游标**指定 `4005` 从哪里继续取消息。使用 `changes: true` 时，`message_id` 字段传入最后同步的变更序号。回包仍用 `change_seq` 标识每条记录的变更位置。按 `load_more` 继续取页。

@@ -31,6 +31,55 @@ Json::Value SendText(ChatClient& user, int peer, Json::Int64 thread, const std::
 	return sent;
 }
 
+void CheckFriendSettings(ChatClient& user, int peer, const Json::Value& expected)
+{
+	const auto page = user.Request(ID_LIST_FRIENDS_REQ, Object({{"after_uid", peer - 1}}));
+	const auto& friends = page["friends"];
+	const auto entry = std::find_if(friends.begin(), friends.end(), [peer](const auto& item) {
+		return item["uid"].asInt() == peer;
+	});
+	CHECK(entry != friends.end());
+	CHECK((*entry)["back"] == expected["back"]);
+	CHECK((*entry)["tags"] == expected["tags"]);
+}
+
+void AddFriendsWithSettings(ChatClient& applicant, ChatClient& approver)
+{
+	const auto profile = applicant.Request(
+	    ID_SEARCH_USER_REQ, Object({{"uid", std::to_string(approver.Uid())}}));
+	if (profile["relation"].asInt() == 1)
+		return; //有现成好友关系时直接走消息测试，保留测试账号原有备注和标签。
+
+	Json::Value applicantTags(Json::arrayValue);
+	applicantTags.append("同事");
+	Json::Value approverTags(Json::arrayValue);
+	approverTags.append("同学");
+	const auto apply = Object({{"uid", applicant.Uid()}, {"touid", approver.Uid()},
+	    {"applyname", "CTest"}, {"bakname", "项目搭档"}, {"tags", applicantTags}});
+	const auto approve = Object({{"fromuid", approver.Uid()}, {"touid", applicant.Uid()},
+	    {"back", "老同学"}, {"tags", approverTags}});
+	applicant.Request(ID_ADD_FRIEND_REQ, apply);
+	const auto reply = approver.Request(ID_AUTH_FRIEND_REQ, approve);
+	const auto notice = applicant.Wait(ID_NOTIFY_AUTH_FRIEND_REQ);
+	CHECK_EQ(reply["back"].asString(), "老同学");
+	CHECK(reply["tags"] == approverTags);
+	CHECK_EQ(notice["back"].asString(), "项目搭档");
+	CHECK(notice["tags"] == applicantTags);
+	CheckFriendSettings(approver, applicant.Uid(), reply);
+	CheckFriendSettings(applicant, approver.Uid(), notice);
+
+	//一方删除后重新申请，留在对方关系里的备注和标签仍应出现在通过回包里。
+	applicant.Request(ID_DELETE_FRIEND_REQ, Object({{"touid", approver.Uid()}}));
+	applicant.Request(ID_ADD_FRIEND_REQ, apply);
+	const auto readded = approver.Request(ID_AUTH_FRIEND_REQ,
+	    Object({{"fromuid", approver.Uid()}, {"touid", applicant.Uid()}, {"back", ""}}));
+	const auto restored = applicant.Wait(ID_NOTIFY_AUTH_FRIEND_REQ);
+	CHECK(readded["back"] == reply["back"]);
+	CHECK(readded["tags"] == reply["tags"]);
+	CHECK(restored["tags"] == notice["tags"]);
+	CHECK(readded["thread_id"] == reply["thread_id"]); //重新添加保留同一会话。
+}
+
 void ChatFlow()
 {
 	const auto settings = Settings::Read();
@@ -44,7 +93,7 @@ void ChatFlow()
 	CHECK(!resume["host"].asString().empty());
 	ChatClient sender(account);
 	ChatClient reader(Login(settings.gate, settings.peer));
-	EnsureFriends(sender, reader);
+	AddFriendsWithSettings(sender, reader);
 	const auto thread = sender
 	                        .Request(ID_CREATE_PRIVATE_CHAT_REQ, Object({
 	                                                                 {"fromuid", sender.Uid()},

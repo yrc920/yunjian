@@ -33,7 +33,7 @@ FocusScope {
         overlay = "" // 关闭表单本身，由工作区恢复原搜索或列表。
     }
 
-    // 同意方不需要写留言，只确认备注名；服务端会补一句默认欢迎语
+    // 同意方可以填写自己的备注和标签，欢迎语由服务端生成。
     function openAuthDialog(uid, name, desc) {
         pendingUid = uid // 用收到的申请资料和对方标识准备通过表单。
         pendingName = name
@@ -41,6 +41,7 @@ FocusScope {
         pendingIcon = ""
         authRemarkInput.text = ""
         authTags = []
+        approvalTagEditor.clearInput()
         overlay = "auth"
         content.contentY = 0
         authRemarkInput.forceInputFocus()
@@ -60,6 +61,7 @@ FocusScope {
         pendingDesc = controller.searchResult.desc || ""
         pendingIcon = controller.searchResult.icon || ""
         selectedTags = []
+        applicationTagEditor.clearInput()
         verifyInput.text = defaultWelcome()
         applyRemarkInput.text = "" // 备注是可选项：不填就不写库，之后在好友资料页随时可以补
         overlay = "apply"
@@ -69,6 +71,7 @@ FocusScope {
 
     function submit() {
         if (overlay === "apply") {
+            applicationTagEditor.commitInput()
             // 留空就原样发空，由服务端回退到默认留言；不要在这里再补一次默认句
             controller.applyTo(pendingUid, pendingName, pendingNick, pendingIcon,
                                verifyInput.text.trim(),
@@ -76,6 +79,7 @@ FocusScope {
                                selectedTags)
             overlay = "" // 浮层留在原地，由它显示「发送中 / 已发送 / 失败」
         } else if (overlay === "auth") {
+            approvalTagEditor.commitInput()
             controller.authApply(pendingUid, authRemarkInput.text.trim(), authTags)
             overlay = ""
         } else {
@@ -260,7 +264,7 @@ FocusScope {
                         width: parent.width
                         maximumLength: 20
                         placeholder: "可选，之后也能在资料页修改"
-                        onAccepted: tagInput.forceInputFocus()
+                        onAccepted: applicationTagEditor.forceInputFocus()
                     }
                     Spacer { gap: 20 }
                     Text {
@@ -271,6 +275,7 @@ FocusScope {
                     Spacer { gap: 10 }
                     // 标签随申请一起提交，通过后直接成为自己的好友分组
                     TagEditor {
+                        id: applicationTagEditor
                         width: parent.width
                         tags: root.selectedTags
                         onCommitted: (list) => root.selectedTags = list
@@ -303,6 +308,7 @@ FocusScope {
                     }
                     Spacer { gap: 6 }
                     TagEditor {
+                        id: approvalTagEditor
                         width: parent.width
                         tags: root.authTags
                         onCommitted: (list) => root.authTags = list

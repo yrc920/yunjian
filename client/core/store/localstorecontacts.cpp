@@ -8,10 +8,10 @@
 
 //联系人和群资料是客户端缓存。把一组标签或一页成员写入时尽量保持同一份快照。
 
-void LocalStore::SaveFriend(const StoredFriend &item)
+bool LocalStore::SaveFriend(const StoredFriend &item)
 {
     if (!IsOpen() || item.uid <= 0)
-        return;
+        return false;
     QSqlQuery query(_db);
     //把本次收到的数据写入好友关系。
     query.prepare(QStringLiteral(
@@ -30,8 +30,10 @@ void LocalStore::SaveFriend(const StoredFriend &item)
     query.addBindValue(textValue(item.signature));
     query.addBindValue(item.is_friend ? 1 : 0);
     query.addBindValue(item.added_at);
-    if (!query.exec())
-        logError(query);
+    if (query.exec())
+        return true;
+    logError(query);
+    return false;
 }
 
 void LocalStore::SaveFriends(const QVector<StoredFriend> &items)
@@ -44,8 +46,12 @@ void LocalStore::SaveFriends(const QVector<StoredFriend> &items)
     }
     QSqlQuery clear(_db);
     bool ok = true;
+    //资料和标签可能来自刚通过的申请。整组保存，重启后还能用同一份备注和标签。
     for (const StoredFriend &item : items) {
-        SaveFriend(item);
+        if (!SaveFriend(item)) {
+            ok = false;
+            break;
+        }
         clear.prepare(QStringLiteral("DELETE FROM friend_tag WHERE uid = ?"));
         clear.addBindValue(item.uid);
         if (!clear.exec()) {
@@ -69,10 +75,11 @@ void LocalStore::SaveFriends(const QVector<StoredFriend> &items)
         if (!ok)
             break;
     }
+    if (ok && _db.commit())
+        return;
     if (ok)
-        _db.commit();
-    else
-        _db.rollback();
+        logError(QStringLiteral("COMMIT"));
+    _db.rollback();
 }
 
 void LocalStore::SetFriendActive(int uid, bool active)
@@ -86,46 +93,6 @@ void LocalStore::SetFriendActive(int uid, bool active)
     query.addBindValue(uid);
     if (!query.exec())
         logError(query);
-}
-
-void LocalStore::SaveFriendTags(int uid, const QStringList &tags)
-{
-    if (!IsOpen() || uid <= 0)
-        return;
-
-    //旧标签的删除和新标签的写入必须一起提交。
-    if (!_db.transaction()) {
-        logError(QStringLiteral("BEGIN"));
-        return;
-    }
-
-    QSqlQuery clear(_db);
-    clear.prepare(QStringLiteral("DELETE FROM friend_tag WHERE uid = ?"));
-    clear.addBindValue(uid);
-    bool ok = clear.exec();
-    if (!ok)
-        logError(clear);
-
-    QSqlQuery insert(_db);
-    insert.prepare(QStringLiteral("INSERT OR IGNORE INTO friend_tag(uid, tag) VALUES(?, ?)"));
-    for (const QString &value : tags) {
-        if (!ok)
-            break;
-        if (value.isEmpty())
-            continue;
-
-        insert.bindValue(0, uid);
-        insert.bindValue(1, textValue(value));
-        if (!insert.exec()) {
-            logError(insert);
-            ok = false;
-        }
-    }
-
-    if (ok)
-        _db.commit();
-    else
-        _db.rollback();
 }
 
 QVector<StoredFriend> LocalStore::LoadFriends() const

@@ -109,8 +109,8 @@ int MysqlDao::AddFriendApply(const int& from, const int& to, const std::string& 
 	}
 }
 
-bool MysqlDao::AddFriend(const int& from, const int& to, std::string back_name,
-    const std::vector<std::string>& tags, std::string& apply_desc, std::string& reverse_back,
+bool MysqlDao::AddFriend(const int& from, const int& to, std::string& back_name,
+    std::vector<std::string>& tags, std::string& apply_desc, std::string& reverse_back,
     std::vector<std::string>& reverse_tags, bool& first_approve)
 {
 	auto con = pool_->Acquire();
@@ -142,7 +142,7 @@ bool MysqlDao::AddFriend(const int& from, const int& to, std::string back_name,
 		//reverse_back / reverse_tags 是申请方当初给通过方设的备注与分组，回传给申请方用于本地显示
 		reverse_back = apply[2].isNull() ? std::string() : apply[2].get<std::string>();
 		reverse_tags = JsonToTags(apply[3].isNull() ? std::string() : apply[3].get<std::string>());
-		//申请已确认时再次设为1不会产生额外状态变化，后续INSERT IGNORE也可避免重复插入好友关系
+		//申请状态与双向关系同事务写入，避免登录时看到申请已通过、好友还没建立。
 		con->sql("UPDATE friend_apply SET status = 1 WHERE from_uid = ? AND to_uid = ?")
 		    .bind(to)
 		    .bind(from)
@@ -189,6 +189,23 @@ bool MysqlDao::AddFriend(const int& from, const int& to, std::string back_name,
 		    .bind(higher_back)
 		    .bind(higher_tags)
 		    .execute();
+
+		//单向关系还在时，空表单可能沿用已有设置。回包以两条关系实际保存的值为准。
+		auto saved = con->sql("SELECT self_id, `back`, tags FROM friend "
+		                      "WHERE (self_id = ? AND friend_id = ?) OR "
+		                      "(self_id = ? AND friend_id = ?)")
+		                 .bind(from)
+		                 .bind(to)
+		                 .bind(to)
+		                 .bind(from)
+		                 .execute();
+		for (auto row = saved.fetchOne(); !row.isNull(); row = saved.fetchOne()) {
+			const bool mine = row[0].get<int>() == from;
+			auto& saved_back = mine ? back_name : reverse_back;
+			auto& saved_tags = mine ? tags : reverse_tags;
+			saved_back = row[1].isNull() ? std::string() : row[1].get<std::string>();
+			saved_tags = JsonToTags(row[2].isNull() ? std::string() : row[2].get<std::string>());
+		}
 
 		con->commit(); //提交事务
 		return true;

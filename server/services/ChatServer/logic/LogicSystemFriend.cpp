@@ -222,8 +222,12 @@ void LogicSystem::AuthFriendApply(
 		rtvalue["error"] = ErrorCodes::RPCFailed;
 		return;
 	}
-	//同意方自己填的备注随回包返回，客户端不必等下一次登录才看到
+	//3007 和 3008 各带接收者自己的备注和标签。即使没有欢迎消息也要带回设置。
 	rtvalue["back"] = back_name;
+	rtvalue["tags"] = Json::arrayValue;
+	for (const auto& tag : my_tags)
+		rtvalue["tags"].append(tag);
+
 	//好友关系已经提交, 会话和欢迎消息属于附加内容; 写失败只记日志, 不回滚也不让审批失败
 	long long thread_id = MysqlDao::GetInstance()->GetOrCreatePrivateChat(uid, touid);
 	if (thread_id > 0)

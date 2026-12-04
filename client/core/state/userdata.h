@@ -6,7 +6,6 @@
 #include <QMetaType>
 #include <QString>
 #include <QStringList>
-#include <utility>
 #include <vector>
 
 //用户数据结构
@@ -75,48 +74,24 @@ struct ApplyInfo {
 
 struct TextChatData;
 
-//用户认证信息数据结构
-struct AuthInfo {
-    AuthInfo(int uid, QString name, QString nick, QString icon, int sex, qint64 thread_id = 0,
-        qint64 message_id = 0, QString welcome_msg_id = {})
-        : _uid(uid), _name(name), _nick(nick), _icon(icon), _sex(sex), _thread_id(thread_id),
-          _message_id(message_id), _welcome_msg_id(std::move(welcome_msg_id))
-    {
-    }
-
-    int _uid;
-    QString _name;
-    QString _nick;
-    QString _icon;
-    int _sex;
-    qint64 _thread_id = 0; //两人共用的单聊会话ID, 0 表示尚未建立
-    qint64 _message_id = 0; //欢迎消息中的最后一条, 便于定位
-    QString _welcome_msg_id; //欢迎消息的客户端ID前缀
-    QString _back; //我当初给对方设的备注，通过申请后由服务端回传
-    QStringList _tags; //我当初给对方选的分组，通过申请后一并生效
-    std::vector<std::shared_ptr<TextChatData>> _welcome_msgs; //通过申请时写入的两条欢迎消息
-};
-
-//用户认证响应数据结构
+//好友申请通过结果。申请方的推送和同意方的回包都使用这组字段。
 struct AuthRsp {
     AuthRsp(int peer_uid, QString peer_name, QString peer_nick, QString peer_icon, int peer_sex,
-        qint64 thread_id = 0, qint64 message_id = 0, QString welcome_msg_id = {})
+        qint64 thread_id = 0)
         : _uid(peer_uid), _name(peer_name), _nick(peer_nick), _icon(peer_icon), _sex(peer_sex),
-          _thread_id(thread_id), _message_id(message_id), _welcome_msg_id(std::move(welcome_msg_id))
+          _thread_id(thread_id)
     {
     }
 
-    int _uid;
-    QString _name;
-    QString _nick;
-    QString _icon;
-    int _sex;
-    qint64 _thread_id = 0;
-    qint64 _message_id = 0;
-    QString _welcome_msg_id;
-    QString _back; //同意时自己给对方设的备注
-    QStringList _tags; //同意时自己给对方设的分组，当前弹层不选，保持为空
-    std::vector<std::shared_ptr<TextChatData>> _welcome_msgs;
+    int _uid; //对方的 UID。
+    QString _name; //对方的用户名。
+    QString _nick; //对方的昵称。
+    QString _icon; //对方的头像资源名。
+    int _sex; //对方资料中的性别。
+    qint64 _thread_id = 0; //两人共用的单聊编号，0 表示尚未建立。
+    QString _back; //当前账号给对方设置的备注。
+    QStringList _tags; //当前账号给对方设置的完整标签。空列表表示没有标签。
+    std::vector<std::shared_ptr<TextChatData>> _welcome_msgs; //通过申请时生成的欢迎消息。
 };
 
 struct FriendInfo {
@@ -126,26 +101,6 @@ struct FriendInfo {
         : _uid(uid), _name(name), _nick(nick), _icon(icon), _sex(sex), _desc(desc), _back(back),
           _last_msg(last_msg), _chat_thread(std::make_shared<ChatThreadData>())
     {
-    }
-
-    FriendInfo(std::shared_ptr<AuthInfo> auth_info)
-        : _uid(auth_info->_uid), _nick(auth_info->_nick), _icon(auth_info->_icon),
-          _name(auth_info->_name), _sex(auth_info->_sex), _back(auth_info->_back),
-          _tags(auth_info->_tags),
-          _chat_thread(std::make_shared<ChatThreadData>(auth_info->_thread_id))
-    {
-        //好友关系建立时也要把回包附带的欢迎消息装进该会话。
-        _chat_thread->_chat_msgs = auth_info->_welcome_msgs;
-    }
-
-    FriendInfo(std::shared_ptr<AuthRsp> auth_rsp)
-        : _uid(auth_rsp->_uid), _nick(auth_rsp->_nick), _icon(auth_rsp->_icon),
-          _name(auth_rsp->_name), _sex(auth_rsp->_sex), _back(auth_rsp->_back),
-          _tags(auth_rsp->_tags),
-          _chat_thread(std::make_shared<ChatThreadData>(auth_rsp->_thread_id))
-    {
-        //好友关系建立时也要把回包附带的欢迎消息装进该会话。
-        _chat_thread->_chat_msgs = auth_rsp->_welcome_msgs;
     }
 
     int _uid;
@@ -171,20 +126,8 @@ struct UserInfo {
     {
     }
 
-    UserInfo(std::shared_ptr<AuthInfo> auth)
-        : _uid(auth->_uid), _name(auth->_name), _nick(auth->_nick), _icon(auth->_icon),
-          _sex(auth->_sex), _last_msg("")
-    {
-    }
-
     UserInfo(int uid, QString name, QString icon)
         : _uid(uid), _name(name), _nick(_name), _icon(icon), _sex(0), _last_msg("")
-    {
-    }
-
-    UserInfo(std::shared_ptr<AuthRsp> auth)
-        : _uid(auth->_uid), _name(auth->_name), _nick(auth->_nick), _icon(auth->_icon),
-          _sex(auth->_sex), _last_msg("")
     {
     }
 
@@ -223,5 +166,4 @@ inline QString DisplayName(const QString &remark, const QString &nick, const QSt
 
 Q_DECLARE_METATYPE(std::shared_ptr<SearchInfo>)
 Q_DECLARE_METATYPE(std::shared_ptr<AddFriendApply>)
-Q_DECLARE_METATYPE(std::shared_ptr<AuthInfo>)
 Q_DECLARE_METATYPE(std::shared_ptr<AuthRsp>)

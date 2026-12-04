@@ -12,6 +12,7 @@
 #include <QByteArray>
 #include <QDebug>
 #include <QIODevice>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QList>
@@ -28,6 +29,18 @@ namespace {
 void LogBadBody(ReqId id)
 {
     qCWarning(lcNet, "msg %d: body is not a json object", static_cast<int>(id));
+}
+
+//3007 和 3008 的备注与标签都是接收者给好友设置的值。
+void ReadFriendSettings(const QJsonObject &data, AuthRsp &approval)
+{
+    approval._back = data.value("back").toString();
+    const auto tags = data.value("tags").toArray();
+    for (const auto &item : tags) {
+        const QString tag = item.toString();
+        if (!tag.isEmpty() && !approval._tags.contains(tag))
+            approval._tags.append(tag);
+    }
 }
 }
 
@@ -153,7 +166,6 @@ void TcpMgr::registerMetaType()
     qRegisterMetaType<ReqId>("ReqId");
     qRegisterMetaType<std::shared_ptr<SearchInfo>>("std::shared_ptr<SearchInfo>");
     qRegisterMetaType<std::shared_ptr<AddFriendApply>>("std::shared_ptr<AddFriendApply>");
-    qRegisterMetaType<std::shared_ptr<AuthInfo>>("std::shared_ptr<AuthInfo>");
     qRegisterMetaType<std::shared_ptr<AuthRsp>>("std::shared_ptr<AuthRsp>");
     qRegisterMetaType<std::shared_ptr<TextChatMsg>>("std::shared_ptr<TextChatMsg>");
 }
@@ -494,13 +506,7 @@ void TcpMgr::initHandlers()
         //否则通过语不会计未读、顶部关系提示也不会清
         auto auth_info = std::make_shared<AuthRsp>(
             from_uid, name, nick, icon, sex, jsonObj["thread_id"].toVariant().toLongLong());
-        //申请时填过备注和标签的话，通过后立刻能按备注显示、按分组筛选，不必重新登录
-        auth_info->_back = jsonObj["back"].toString();
-        for (const auto &value : jsonObj["tags"].toArray()) {
-            const QString tag = value.toString();
-            if (!tag.isEmpty() && !auth_info->_tags.contains(tag))
-                auth_info->_tags.append(tag);
-        }
+        ReadFriendSettings(jsonObj, *auth_info);
         for (const auto &value : jsonObj["welcome_msgs"].toArray()) {
             const auto item = value.toObject();
             auto welcome = std::make_shared<TextChatData>(item["msgid"].toString(),
@@ -547,7 +553,7 @@ void TcpMgr::initHandlers()
         auto uid = jsonObj["uid"].toInt();
         auto rsp = std::make_shared<AuthRsp>(
             uid, name, nick, icon, sex, jsonObj["thread_id"].toVariant().toLongLong());
-        rsp->_back = jsonObj["back"].toString(); //同意时填写的备注随回包返回，本地好友列表立即使用
+        ReadFriendSettings(jsonObj, *rsp);
         for (const auto &value : jsonObj["welcome_msgs"].toArray()) {
             const auto item = value.toObject();
             auto welcome = std::make_shared<TextChatData>(item["msgid"].toString(),

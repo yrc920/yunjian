@@ -30,10 +30,10 @@ public:
 	//新增或重新提交好友申请，保存申请方的留言、备注和标签。
 	int AddFriendApply(const int& from, const int& to, const std::string& desc,
 	    const std::string& back_name, const std::vector<std::string>& tags);
-	//建立双向好友关系并置申请为已通过; 输出申请方当初给通过方设的备注与标签。
-	//first_approve 表示这次调用之前申请还是未处理状态, 用来避免重复同意时再写一遍欢迎语
-	bool AddFriend(const int& from, const int& to, std::string back_name,
-	    const std::vector<std::string>& tags, std::string& apply_desc, std::string& reverse_back,
+	//通过申请并建立双向关系。back_name / tags 补回同意方实际保存的设置，reverse_* 返回申请方的设置。
+	//first_approve 表示这次处理的是待通过申请，调用方据此决定是否写欢迎消息。
+	bool AddFriend(const int& from, const int& to, std::string& back_name,
+	    std::vector<std::string>& tags, std::string& apply_desc, std::string& reverse_back,
 	    std::vector<std::string>& reverse_tags, bool& first_approve);
 	//更新本人可编辑的资料字段; 昵称与签名的长度由调用方按字符数校验
 	bool UpdateUserProfile(int uid, const std::string& nick, int sex, const std::string& desc);

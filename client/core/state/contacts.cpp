@@ -48,8 +48,7 @@ bool UserMgr::UpdateFriendRelation(int uid, const QString &remark, const QString
         return false;
     (*find_it)->_back = remark;
     (*find_it)->_tags = tags;
-    LocalStore::GetInstance()->SaveFriend(storedFromFriend(**find_it, 0));
-    LocalStore::GetInstance()->SaveFriendTags(uid, tags);
+    LocalStore::GetInstance()->SaveFriends({storedFromFriend(**find_it, 0)});
     emit FriendRelationChanged(uid);
     emit FriendTagsChanged(); //标签集合可能新增或消失，筛选条要重算
     return true;
@@ -225,6 +224,7 @@ void UserMgr::AppendFriendList(QJsonArray array)
         if (info)
             listed.insert(info->_uid);
     QVector<StoredFriend> stored;
+    QVector<int> changed_relations;
     qint64 order = 0;
     for (const QJsonValue &value : array) {
         auto name = value["name"].toString();
@@ -252,6 +252,8 @@ void UserMgr::AppendFriendList(QJsonArray array)
             info = std::make_shared<FriendInfo>(uid, name, nick, icon, sex, desc, back);
             _friend_map.insert(uid, info); //登记到好友索引。
         } else {
+            if (!info->_is_friend || info->_back != back || info->_tags != tags)
+                changed_relations.push_back(uid);
             info->_name = name;
             info->_nick = nick;
             info->_icon = icon;
@@ -281,6 +283,9 @@ void UserMgr::AppendFriendList(QJsonArray array)
 
     LocalStore::GetInstance()->SaveFriends(stored);
     emit FriendListChanged(); //通知联系人列表刷新索引。
+    //会话可能在好友页同步完成前就已打开。合并备注后也要刷新右侧标题。
+    for (int uid : changed_relations)
+        emit FriendRelationChanged(uid);
     emit FriendTagsChanged(); //整表重建后筛选条按新的标签并集刷新
 }
 
@@ -365,83 +370,37 @@ bool UserMgr::CheckFriendById(int uid)
     return it != _friend_map.constEnd() && *it && (*it)->_is_friend;
 }
 
-//把已有对象恢复成好友：删过好友后对象还留在 _friend_map 里（会话与历史要保留），
-//重新通过验证时不能直接 return，否则联系人列表永远少这个人
-static void restoreFriendEntry(
-    std::vector<std::shared_ptr<FriendInfo>> &list, const std::shared_ptr<FriendInfo> &info)
+void UserMgr::AddFriend(const AuthRsp &approval)
 {
-    if (!info)
+    std::lock_guard<std::recursive_mutex> lock(_mtx);
+    auto info = _friend_map.value(approval._uid);
+    if (info && info->isAccountClosed())
         return;
+
+    emit FriendListAboutToChange();
+    if (info) {
+        //会话摘要也会建出好友对象。原地补资料，保留已打开的消息窗口。
+        info->_name = approval._name;
+        info->_nick = approval._nick;
+        info->_icon = approval._icon;
+        info->_sex = approval._sex;
+        info->_back = approval._back;
+    } else {
+        info = std::make_shared<FriendInfo>(approval._uid, approval._name, approval._nick,
+            approval._icon, approval._sex, QString(), approval._back);
+        _friend_map.insert(info->_uid, info);
+    }
     info->_is_friend = true;
-    //在中检查是否有一项符合条件。
-    const bool listed = std::any_of(list.begin(), list.end(),
-        [&info](const auto &item) { return item && item->_uid == info->_uid; });
-    if (!listed)
-        list.push_back(info);
-}
+    info->_tags = approval._tags;
+    //对象在索引中不代表已进入联系人列表，例如会话先同步到达，或曾经删除过好友。
+    if (std::find(_friend_list.begin(), _friend_list.end(), info) == _friend_list.end())
+        _friend_list.push_back(info);
 
-void UserMgr::AddFriend(std::shared_ptr<AuthRsp> auth_rsp)
-{
-    std::lock_guard<std::recursive_mutex> lock(_mtx);
-    auto existing = _friend_map.value(auth_rsp->_uid);
-    if (existing) {
-        if (existing->isAccountClosed())
-            return;
-        emit FriendListAboutToChange();
-        existing->_name = auth_rsp->_name;
-        existing->_nick = auth_rsp->_nick;
-        existing->_icon = auth_rsp->_icon;
-        existing->_sex = auth_rsp->_sex;
-        existing->_back = auth_rsp->_back;
-        if (!auth_rsp->_tags.isEmpty())
-            existing->_tags = auth_rsp->_tags;
-        restoreFriendEntry(_friend_list, existing);
-        LocalStore::GetInstance()->SaveFriend(storedFromFriend(*existing, 0));
-        if (!auth_rsp->_tags.isEmpty())
-            LocalStore::GetInstance()->SaveFriendTags(existing->_uid, existing->_tags);
-        emit FriendListChanged(); //通知联系人列表刷新索引。
-        emit FriendTagsChanged();
-        return;
-    }
-    auto friend_info = std::make_shared<FriendInfo>(auth_rsp);
-    emit FriendListAboutToChange();
-    _friend_map[friend_info->_uid] = friend_info;
-    _friend_list.push_back(friend_info); //列表与索引必须同时维护，否则新好友不会出现在列表里
-    LocalStore::GetInstance()->SaveFriend(
-        storedFromFriend(*friend_info, QDateTime::currentSecsSinceEpoch()));
-    emit FriendListChanged(); //通知联系人列表刷新索引。
-}
-
-void UserMgr::AddFriend(std::shared_ptr<AuthInfo> auth_info)
-{
-    std::lock_guard<std::recursive_mutex> lock(_mtx);
-    auto existing = _friend_map.value(auth_info->_uid);
-    if (existing) {
-        if (existing->isAccountClosed())
-            return;
-        emit FriendListAboutToChange();
-        existing->_name = auth_info->_name;
-        existing->_nick = auth_info->_nick;
-        existing->_icon = auth_info->_icon;
-        existing->_sex = auth_info->_sex;
-        existing->_back = auth_info->_back;
-        if (!auth_info->_tags.isEmpty())
-            existing->_tags = auth_info->_tags;
-        restoreFriendEntry(_friend_list, existing);
-        LocalStore::GetInstance()->SaveFriend(storedFromFriend(*existing, 0));
-        if (!auth_info->_tags.isEmpty())
-            LocalStore::GetInstance()->SaveFriendTags(existing->_uid, existing->_tags);
-        emit FriendListChanged(); //通知联系人列表刷新索引。
-        emit FriendTagsChanged();
-        return;
-    }
-    auto friend_info = std::make_shared<FriendInfo>(auth_info);
-    emit FriendListAboutToChange();
-    _friend_map[friend_info->_uid] = friend_info;
-    _friend_list.push_back(friend_info); //追加到好友索引。
-    LocalStore::GetInstance()->SaveFriend(
-        storedFromFriend(*friend_info, QDateTime::currentSecsSinceEpoch()));
-    emit FriendListChanged(); //通知联系人列表刷新索引。
+    LocalStore::GetInstance()->SaveFriends(
+        {storedFromFriend(*info, QDateTime::currentSecsSinceEpoch())});
+    emit FriendListChanged();
+    emit FriendRelationChanged(info->_uid); //右侧聊天标题和打开的资料页也要跟随备注。
+    emit FriendTagsChanged(); //首个标签同样要更新筛选条。
 }
 
 //登录返回的会话列表是分页的，这里只负责把本页的会话合并进来。

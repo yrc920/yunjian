@@ -96,8 +96,9 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
     //标签并集变化后筛选条重算；当前选中的标签被删空时退回"全部"
     connect(UserMgr::GetInstance().get(), &UserMgr::FriendTagsChanged, this, [this] {
         if (!_tagFilter.isEmpty() && !tagOptions().contains(_tagFilter))
-            _tagFilter.clear(); //清空联系人标签。
-        emit tagFilterChanged();
+            setTagFilter({}); //筛选值和列表模型一起回到「全部」。
+        else
+            emit tagFilterChanged();
     });
     //未读总数变化：左侧栏徽标跟着刷新
     connect(

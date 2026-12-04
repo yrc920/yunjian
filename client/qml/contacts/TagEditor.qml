@@ -21,11 +21,20 @@ Column {
     width: parent ? parent.width : implicitWidth
 
     function forceInputFocus() {
-        tagInput.forceInputFocus() // 让新标签从编辑输入框继续输入。
+        tagInput.forceInputFocus()
+    }
+
+    function clearInput() {
+        tagInput.text = ""
+    }
+
+    // 回车加入标签，直接提交好友表单时也收下输入框里最后一项。
+    function commitInput() {
+        addTag(tagInput.text)
+        clearInput()
     }
 
     function addTag(text) {
-        // 添加联系人标签。
         const value = text.trim()
         if (value.length === 0 || value.length > maxTagLength)
             return
@@ -99,10 +108,7 @@ Column {
         maximumLength: root.maxTagLength
         placeholder: root.tags.length >= root.maxTags ? "最多 10 个标签" : "输入标签后按回车"
         enabled: root.tags.length < root.maxTags
-        onAccepted: {
-            root.addTag(text) // 确认当前输入后提交给对应操作，具体结果由调用方处理。
-            text = ""
-        }
+        onAccepted: root.commitInput()
     }
 
     // 预设标签：已选的再点一次即取消
