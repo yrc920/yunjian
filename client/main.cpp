@@ -86,8 +86,7 @@ int main(int argc, char *argv[])
             exitCode = app.exec();
     } //先销毁 QML 引擎与网络线程，两个网络管理器在这里被迁回主线程
 
-    //本地缓存库要先 checkpoint 再关连接：放在这里，QGuiApplication 还活着，
-    //QSqlDatabase 的清理才安全
+    //程序退出前先合并缓存库的 WAL，再关闭连接。
     LocalStore::GetInstance()->Close();
 
     //QObject 单例必须在 QGuiApplication 销毁前释放；否则静态 shared_ptr 会在

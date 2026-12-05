@@ -47,10 +47,33 @@ QString MessageKey(const std::shared_ptr<TextChatData> &message)
     if (message->_msg_type == ChatMsgType::System && message->_message_id > 0)
         return QStringLiteral("s:") + QString::number(message->_message_id);
     if (!message->_msg_id.isEmpty() && !message->_msg_id.startsWith(QLatin1String("srv:")))
-        return QStringLiteral("c:") + message->_msg_id;
+        return QStringLiteral("c:%1:%2").arg(message->_from_uid).arg(message->_msg_id);
     if (message->_message_id > 0)
         return QStringLiteral("s:") + QString::number(message->_message_id);
     return message->_msg_id;
+}
+
+std::shared_ptr<TextChatData> ChatThreadData::FindByClientId(int sender, const QString &id) const
+{
+    const auto sending = _sending_media.value(id);
+    if (sending && sending->_from_uid == sender)
+        return sending;
+    const auto row = std::find_if(_chat_msgs.cbegin(), _chat_msgs.cend(),
+        [sender, &id](const auto &message) {
+            return message && message->_from_uid == sender && message->_msg_id == id;
+        });
+    return row == _chat_msgs.cend() ? nullptr : *row;
+}
+
+void ChatThreadData::AppendSendingMedia()
+{
+    if (_sending_media.isEmpty())
+        return;
+    std::vector<std::shared_ptr<TextChatData>> sending;
+    sending.reserve(_sending_media.size());
+    for (const auto &message : _sending_media)
+        sending.push_back(message);
+    AppendMsgs(sending);
 }
 
 //按消息身份去重后追加：同一条消息可能先以「发送中」进入列表，
@@ -66,6 +89,9 @@ void ChatThreadData::AppendMsgs(const std::vector<std::shared_ptr<TextChatData>>
             [&](const auto &item) { return MessageKey(item) == key; });
         if (existing == _chat_msgs.end()) {
             _chat_msgs.push_back(text);
+        } else if (_sending_media.value(text->_msg_id) == text) {
+            //切回会话或重试时沿用在途对象，不能用库里读出的旧状态覆盖它。
+            *existing = text;
         } else if ((*existing)->_message_id == 0 || text->_message_id > 0) {
             (*existing)->_message_id = text->_message_id;
             (*existing)->_thread_id = text->_thread_id;
@@ -80,6 +106,8 @@ void ChatThreadData::AppendMsgs(const std::vector<std::shared_ptr<TextChatData>>
             } else if (!(*existing)->_recalled) {
                 (*existing)->_msg_content = text->_msg_content;
                 (*existing)->_mentions = text->_mentions;
+                if (!text->_resource_name.isEmpty())
+                    (*existing)->_resource_name = text->_resource_name;
                 if (!(*existing)->_resource_ready && text->_resource_ready) {
                     (*existing)->_resource_ready = true;
                     (*existing)->_transfer_state = text->_transfer_state;

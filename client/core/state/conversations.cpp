@@ -6,6 +6,7 @@
 #include "usermgr.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -70,7 +71,8 @@ bool UserMgr::MarkMessagesReadTo(qint64 thread_id, qint64 last_read_id)
     bool changed = false;
     for (const auto &msg : thread._chat_msgs) {
         if (!msg || msg->_from_uid != self_uid || msg->_message_id <= 0 ||
-            msg->_message_id > last_read_id || msg->_status == ChatMessageStatus::Read)
+            msg->_message_id > last_read_id || msg->_status == ChatMessageStatus::Read ||
+            !msg->_resource_ready)
             continue;
         msg->_status = ChatMessageStatus::Read;
         changed = true;
@@ -145,9 +147,8 @@ bool UserMgr::MarkMessageFailed(const ConversationRef &conv, const QString &msg_
     if (!resolveConversation(conv, thread, kind) || !thread)
         return false;
 
-    for (const auto &msg : thread->_chat_msgs) {
-        if (!msg || msg->_msg_id != msg_id || msg->_status != ChatMessageStatus::Sending)
-            continue;
+    if (const auto msg = thread->FindByClientId(GetUid(), msg_id);
+        msg && msg->_status == ChatMessageStatus::Sending) {
         msg->_status = ChatMessageStatus::Failed;
         emit ConversationChanged(thread->_thread_id, conv._peer_uid);
         return true;
@@ -379,6 +380,37 @@ bool UserMgr::AppendChatMsgs(const ConversationRef &conv,
                            return message && store->IsMessageHidden(thread_id, message->_msg_id);
                        }),
             msgs.end());
+    }
+
+    //历史可能先看到一条尚未上传的附件。保留本机发送对象及其文件路径，
+    //只接受服务端的编号、撤回和资源就绪结果。
+    for (auto &message : msgs) {
+        if (!message)
+            continue;
+        const auto sending = thread->_sending_media.value(message->_msg_id);
+        if (!sending || sending == message || sending->_from_uid != message->_from_uid)
+            continue;
+        if (message->_recalled) {
+            thread->_sending_media.remove(message->_msg_id);
+            continue;
+        }
+        if (message->_message_id <= 0)
+            continue;
+        sending->_message_id = message->_message_id;
+        sending->_thread_id = thread_id;
+        if (message->_time > 0)
+            sending->_time = message->_time;
+        if (message->_resource_ready) {
+            sending->_resource_ready = true;
+            sending->_transfer_state = ResourceTransferState::Done;
+            sending->_transferProgress = 100;
+            sending->_status = message->_status;
+            thread->_sending_media.remove(message->_msg_id);
+        }
+        message = sending;
+    }
+
+    if (thread_id > 0 && store->IsOpen()) {
         QVector<StoredMessage> stored;
         stored.reserve(static_cast<int>(msgs.size()));
         for (const auto &message : msgs) {
@@ -397,12 +429,23 @@ bool UserMgr::AppendChatMsgs(const ConversationRef &conv,
     }
     if (msgs.empty())
         return true;
+    for (const auto &message : msgs) {
+        if (message && message->IsAttachment() && message->_status == ChatMessageStatus::Sending)
+            thread->_sending_media.insert(message->_msg_id, message);
+    }
 
     //只有窗口里正在显示的会话保留整段消息；其余会话只留最新一条做列表预览。
     //这里必须用 _window_thread 而不是 _active_thread：后者在切窗口/上翻时会变成 0，
     //拿它判断会把正在看的历史替换成一条
     const bool keep_window = thread_id > 0 && thread_id == _window_thread;
-    if (keep_window && _window_has_newer) {
+    if (!store->IsOpen()) {
+        //用户关闭持久化或密钥暂不可用时，各会话仍保留一段本次登录的历史。
+        constexpr std::size_t max_memory_messages = 120;
+        thread->AppendMsgs(msgs);
+        auto &rows = thread->_chat_msgs;
+        if (rows.size() > max_memory_messages)
+            rows.erase(rows.begin(), rows.end() - max_memory_messages);
+    } else if (keep_window && _window_has_newer) {
         for (const auto &message : msgs) {
             if (message && (!thread->_later_preview || message->_message_id == 0 ||
                                (thread->_later_preview->_message_id > 0 &&
@@ -536,7 +579,7 @@ void UserMgr::SetThreadWindow(
     auto data = findThreadData(thread_id);
     if (!data)
         return;
-    if (thread_id != _window_thread) {
+    if (thread_id != _window_thread && LocalStore::GetInstance()->IsOpen()) {
         if (auto previous = findThreadData(_window_thread)) {
             auto &rows = previous->_chat_msgs; //等待回执的消息仍需保留，供网络与资源回调更新
             const auto latest = previous->LatestMessage();
@@ -559,7 +602,14 @@ void UserMgr::SetThreadWindow(
     else
         data->_later_preview.reset();
     data->_thread_id = thread_id;
+    for (auto &message : msgs) {
+        const auto sending = message ? data->_sending_media.value(message->_msg_id) : nullptr;
+        if (sending && sending->_from_uid == message->_from_uid && !message->_recalled)
+            message = sending;
+    }
     data->_chat_msgs = std::move(msgs);
+    if (!has_newer)
+        data->AppendSendingMedia();
     //从这里开始，这条会话的消息窗口就由内存保留；切走/失焦/上翻都不改变它
     _window_thread = thread_id;
 }
@@ -587,12 +637,17 @@ void UserMgr::AppendWindowPage(
         return;
 
     auto &rows = data->_chat_msgs;
-    rows.insert(rows.end(), msgs.begin(), msgs.end()); //登记到查询结果。
+    for (const auto &message : msgs) {
+        const auto sending = message ? data->_sending_media.value(message->_msg_id) : nullptr;
+        const bool matches = sending && sending->_from_uid == message->_from_uid && !message->_recalled;
+        rows.push_back(matches ? sending : message);
+    }
     _window_has_newer = has_newer;
     if (!has_newer) {
         if (data->_later_preview && data->_later_preview->_message_id == 0)
             data->AppendMsgs({data->_later_preview});
         data->_later_preview.reset();
+        data->AppendSendingMedia();
     }
     emit ConversationChanged(thread_id, FriendIdByThread(thread_id));
 }
@@ -730,9 +785,9 @@ void UserMgr::UpdateChatMessage(
     ThreadType kind = ThreadType::Private;
     if (!resolveConversation(conv, thread, kind) || !thread)
         return;
-    for (const auto &message : thread->_chat_msgs) {
-        if (!message || message->_msg_id != msg_id)
-            continue;
+    if (const auto message = thread->FindByClientId(GetUid(), msg_id)) {
+        const bool was_in_window = std::find(thread->_chat_msgs.cbegin(),
+            thread->_chat_msgs.cend(), message) != thread->_chat_msgs.cend();
         if (message_id > 0)
             message->_message_id = message_id;
         if (conv._thread_id > 0)
@@ -741,7 +796,16 @@ void UserMgr::UpdateChatMessage(
                                    message->_message_id <= thread->_peer_read_id
                                ? ChatMessageStatus::Read
                                : status;
-        thread->AppendMsgs({message});
+        if (status == ChatMessageStatus::Failed && message->IsAttachment()) {
+            message->_transfer_state = ResourceTransferState::Failed;
+            message->_transferProgress = -1;
+        }
+        if (message->_status == ChatMessageStatus::Sending && message->IsAttachment())
+            thread->_sending_media.insert(msg_id, message);
+        else
+            thread->_sending_media.remove(msg_id);
+        if (was_in_window)
+            thread->AppendMsgs({message});
         //整条重新落库：发消息时会话可能还没有 thread_id，那时库里并没有这一行，
         //只做 UPDATE 会永远补不上；这里按主键合并，存在就改、不存在就插
         const qint64 tid = conv._thread_id > 0 ? conv._thread_id : thread->_thread_id;
@@ -790,32 +854,29 @@ std::shared_ptr<TextChatData> UserMgr::FindMessage(qint64 message_id, qint64 *th
     return {};
 }
 
-std::shared_ptr<TextChatData> UserMgr::FindMessageByUniqueId(
+std::shared_ptr<TextChatData> UserMgr::FindOwnMessage(
     const QString &msg_id, qint64 *thread_id) const
 {
     if (msg_id.isEmpty())
         return {};
     std::lock_guard<std::recursive_mutex> lock(_mtx);
-    for (const auto &info : _friend_list) {
+    const int sender = _user_info ? _user_info->_uid : 0; //发送回调只按本人的客户端消息号查找。
+    for (const auto &info : std::as_const(_friend_map)) {
         if (!info)
             continue;
-        for (const auto &message : info->_chat_thread->_chat_msgs) {
-            if (message && message->_msg_id == msg_id) {
-                if (thread_id)
-                    *thread_id = info->_chat_thread->_thread_id;
-                return message;
-            }
+        if (auto message = info->_chat_thread->FindByClientId(sender, msg_id)) {
+            if (thread_id)
+                *thread_id = info->_chat_thread->_thread_id;
+            return message;
         }
     }
     for (const auto &group : _group_list) {
         if (!group)
             continue;
-        for (const auto &message : group->_chat_thread->_chat_msgs) {
-            if (message && message->_msg_id == msg_id) {
-                if (thread_id)
-                    *thread_id = group->_thread_id;
-                return message;
-            }
+        if (auto message = group->_chat_thread->FindByClientId(sender, msg_id)) {
+            if (thread_id)
+                *thread_id = group->_thread_id;
+            return message;
         }
     }
     return {};
@@ -831,36 +892,33 @@ void UserMgr::FailPendingMessages()
             return;
         bool changed = false;
         for (const auto &message : thread->_chat_msgs) {
-            if (!message || message->_status != ChatMessageStatus::Sending)
+            if (!message || message->_status != ChatMessageStatus::Sending ||
+                message->IsAttachment())
                 continue;
             message->_status = ChatMessageStatus::Failed;
-            //视频/文件可能停在准备或上传阶段，状态一起复位，否则卡片会一直显示“准备中”
-            if (message->_msg_type == ChatMsgType::Video ||
-                message->_msg_type == ChatMsgType::File) {
-                if (message->_transfer_state == ResourceTransferState::Preparing ||
-                    message->_transfer_state == ResourceTransferState::Uploading ||
-                    message->_transfer_state == ResourceTransferState::UploadPaused) {
-                    message->_transfer_state = ResourceTransferState::Failed;
-                    message->_transferProgress = -1;
-                }
-            }
             changed = true;
         }
         if (changed)
             notify(thread->_thread_id, peer);
     };
-    for (const auto &info : _friend_list) {
+    //附件可能在当前窗口之外。先收集编号，再用统一的失败入口逐条落库。
+    QStringList uploads;
+    for (const auto &info : std::as_const(_friend_map)) {
         if (!info)
             continue;
         fail(info->_chat_thread, info->_uid,
             [this](qint64 thread, int peer) { emit ConversationChanged(thread, peer); });
+        uploads.append(info->_chat_thread->_sending_media.keys());
     }
     for (const auto &group : _group_list) {
         if (!group)
             continue;
         fail(group->_chat_thread, 0,
             [this](qint64 thread, int peer) { emit ConversationChanged(thread, peer); });
+        uploads.append(group->_chat_thread->_sending_media.keys());
     }
+    for (const auto &id : uploads)
+        FailResourceUpload(id);
 }
 
 //会话与好友是 1:1 映射，两个方向互相查找；都只在已加好友范围内有效

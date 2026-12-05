@@ -242,32 +242,8 @@ SessionService::SessionService() : _ready(false)
         UserMgr::GetInstance()->MarkMessageRecalled(
             data.value("message_id").toVariant().toLongLong());
     });
-    //图片消息回执：补上 message_id/thread_id 后启动资源上传；失败则结束本地消息
-    connect(tcp, &TcpMgr::sig_chat_img_rsp, this, [](const QJsonObject &data) {
-        auto *mgr = UserMgr::GetInstance().get();
-        const QString uniqueId = data.value("unique_id").toString();
-        if (uniqueId.isEmpty())
-            return;
-
-        ConversationRef conv;
-        conv._thread_id = data.value("thread_id").toVariant().toLongLong();
-        //把收到的会话类型记入该对象。
-        conv._kind = static_cast<ThreadType>(data.value("thread_type").toInt(1));
-        conv._peer_uid = conv._kind == ThreadType::Private ? data.value("touid").toInt() : 0;
-
-        if (data.value("error").toInt(1) != 0) {
-            ChatService::GetInstance()->discardPendingImage(uniqueId);
-            mgr->UpdateChatMessage(conv, uniqueId, 0, ChatMessageStatus::Failed);
-            return;
-        }
-
-        if (conv._kind == ThreadType::Private && conv._thread_id > 0)
-            mgr->SetThreadId(conv._peer_uid, conv._thread_id); //补上已确认的会话编号。
-        //消息已落库但资源还没上传；状态保持发送中，由资源上传进度推进到已发送
-        const qint64 messageId = data.value("message_id").toVariant().toLongLong();
-        mgr->UpdateChatMessage(conv, uniqueId, messageId, ChatMessageStatus::Sending);
-        ChatService::GetInstance()->uploadPendingImage(uniqueId, messageId, conv);
-    });
+    connect(tcp, &TcpMgr::sig_chat_img_rsp, this,
+        [](const QJsonObject &data) { ChatService::GetInstance()->HandleImageRsp(data); });
     //接收方图片上传完成：补消息并下载资源，界面先在会话里显示占位和进度
     connect(tcp, &TcpMgr::sig_image_notify, this, [this](const QJsonObject &data) {
         auto *mgr = UserMgr::GetInstance().get();

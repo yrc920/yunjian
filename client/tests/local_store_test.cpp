@@ -1,5 +1,6 @@
 #include "bridge/models/conversationfiltermodel.h"
 #include "bridge/models/conversationmodel.h"
+#include "core/service/chatservice.h"
 #include "core/service/groupservice.h"
 #include "core/service/profileservice.h"
 #include "core/service/sessionservice.h"
@@ -7,6 +8,7 @@
 #include "core/state/userdata.h"
 #include "core/state/usermgr.h"
 #include "core/store/autologinstore.h"
+#include "core/store/cachekey.h"
 #include "core/store/localstore.h"
 #include "network/tcpmgr.h"
 #include "protocol/Protocol.h"
@@ -16,6 +18,8 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -39,6 +43,9 @@ private slots:
     void init();
     void cleanupTestCase();
     void pagesAndSearchUseMessageIds();
+    void cacheEncryptsPagesAndMigratesPlaintext(); //确认主库与日志不再暴露正文。
+    void attachmentsSurviveSwitchingWindows(); //切换窗口后仍可更新上传状态并落库。
+    void imageHistoryUsesResourceName(); //服务端历史与本机保存的图片使用同一资源名。
     void liveDeliveryDoesNotMoveSyncCursor();
     void readReceiptSurvivesReplay();
     void localDeleteSurvivesNewSync();
@@ -125,9 +132,119 @@ void LocalStoreTest::pagesAndSearchUseMessageIds()
     QCOMPARE(hits.first().message.server_id, 4);
     QCOMPARE(hits.first().peer_uid, 20);
     const auto fileHits =
-        LocalStore::SearchHistoryFile(store->HistoryFilePath(), QStringLiteral("100%_"), 1, 10);
+        LocalStore::SearchHistoryFile(store->HistoryFilePath(), account, QStringLiteral("100%_"), 1, 10);
     QCOMPARE(fileHits.size(), 1);
     QCOMPARE(fileHits.first().message.server_id, 4);
+}
+
+void LocalStoreTest::cacheEncryptsPagesAndMigratesPlaintext()
+{
+    const auto path = store->HistoryFilePath();
+    const QString secret = QStringLiteral("encrypted cache regression content");
+    QVERIFY(store->SaveMessages(1, 1, 20, {message(1, 20, secret)}, 1));
+    for (const auto &fileName : {path, path + QStringLiteral("-wal")}) {
+        QFile file(fileName);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto bytes = file.readAll();
+        QVERIFY(!bytes.isEmpty() && !bytes.contains(secret.toUtf8()));
+        QVERIFY(!bytes.startsWith("SQLite format 3"));
+    }
+    Sqlite other;
+    QVERIFY(!other.open(path, QByteArray(32, 'x'), true));
+    QVERIFY(!other.open(path, {}, true));
+    QCOMPARE(LocalStore::SearchHistoryFile(path, account, secret, 1, 10).size(), 1);
+
+    store->Close();
+    const int legacyUid = account + 1000;
+    const QDir legacy(QDir(testRoot).filePath(QStringLiteral("users/%1").arg(legacyUid)));
+    QVERIFY(QDir().mkpath(legacy.path()));
+    const auto legacyPath = legacy.filePath(QStringLiteral("chat.db"));
+    QVERIFY(other.open(legacyPath, {}));
+    {
+        SqlQuery query(other);
+        QVERIFY(query.exec(QStringLiteral("CREATE TABLE fixture(value TEXT)")));
+        QVERIFY(query.exec(QStringLiteral("INSERT INTO fixture VALUES ('keep me')")));
+    }
+    other.close();
+    QVERIFY(store->Open(legacyUid));
+    QVERIFY(other.open(legacyPath, LoadCacheKey(legacyUid, legacy.path(), false), true));
+    {
+        SqlQuery query(other);
+        QVERIFY(query.exec(QStringLiteral("SELECT value FROM fixture")) && query.next());
+        QCOMPARE(query.value(0).toString(), QStringLiteral("keep me"));
+    }
+}
+
+void LocalStoreTest::attachmentsSurviveSwitchingWindows()
+{
+    auto mgr = UserMgr::GetInstance();
+    mgr->SetUserInfo(std::make_shared<UserInfo>(account, "Self", "", "", 0));
+    constexpr qint64 first = 60;
+    constexpr qint64 second = 61;
+    mgr->AppendChatThreads({QJsonObject{{"uid", 22}, {"thread_id", first}, {"is_friend", true}},
+        QJsonObject{{"uid", 23}, {"thread_id", second}, {"is_friend", true}}});
+    const ConversationRef conv{first, ThreadType::Private, 22};
+    auto chat = ChatService::GetInstance();
+    chat->OpenWindow(first);
+    auto outgoing = std::make_shared<TextChatData>("photo", QString(), account, 22, 0, first);
+    outgoing->_msg_type = ChatMsgType::Image;
+    outgoing->_resource_name = QStringLiteral("photo.png");
+    outgoing->_resource_ready = false;
+    outgoing->_transfer_state = ResourceTransferState::Uploading;
+    outgoing->_imageSource = QStringLiteral("file:///test/image.jpg");
+    QVERIFY(mgr->AppendChatMsgs(conv, {outgoing}));
+
+    chat->OpenWindow(second);
+    chat->OpenWindow(first);
+    QVERIFY(mgr->ThreadData(first)->_chat_msgs.back() == outgoing);
+
+    auto received = std::make_shared<TextChatData>("photo", "peer text", 22, account, 26,
+        first, ChatMessageStatus::Unread);
+    QVERIFY(mgr->AppendChatMsgs(conv, {received}));
+    QCOMPARE(mgr->ThreadData(first)->_chat_msgs.size(), std::size_t{2});
+    mgr->UpdateChatMessage(conv, "photo", 27, ChatMessageStatus::Sending);
+    mgr->MarkMessagesReadTo(first, 27);
+    QCOMPARE(outgoing->_status, ChatMessageStatus::Sending);
+
+    //在旧消息窗口中完成上传。回到最新时应从库里读到完成和已读状态。
+    mgr->SetThreadWindow(first, {}, true);
+    mgr->UpdateUploadProgress("photo", 500, 1000);
+    QCOMPARE(outgoing->_transferProgress, 50);
+    mgr->FinishResourceUpload("photo");
+    QCOMPARE(outgoing->_status, ChatMessageStatus::Read);
+    chat->OpenWindow(first);
+    const auto rows = store->LoadNewest(first, 10, nullptr);
+    QCOMPARE(rows.size(), 2);
+    QVERIFY(rows.last().resource_ready);
+    QCOMPARE(rows.last().status, static_cast<int>(ChatMessageStatus::Read));
+}
+
+void LocalStoreTest::imageHistoryUsesResourceName()
+{
+    auto mgr = UserMgr::GetInstance();
+    mgr->SetUserInfo(std::make_shared<UserInfo>(account, "Self", "", "", 0));
+    const QString name = QStringLiteral("test-photo.png");
+    const QString cache = UserMgr::ChatImagePath(name);
+    QVERIFY(QDir().mkpath(QFileInfo(cache).absolutePath()));
+    QImage image(32, 32, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    QVERIFY(image.save(cache));
+
+    StoredMessage row = message(42, account, name);
+    row.thread_id = 16;
+    row.msg_type = static_cast<int>(ChatMsgType::Image);
+    const auto chat = ChatService::GetInstance();
+    const auto cached = chat->MessageFromStored(row, account);
+    QCOMPARE(cached->_resource_name, name);
+    QCOMPARE(cached->_local_path, cache);
+    QVERIFY(!cached->_imageSource.isEmpty());
+
+    //新设备无本机文件时，历史仍可按服务端提供的图片名排队下载。
+    row.sender_id = 22;
+    const auto remote = chat->MessageFromStored(row, account);
+    QCOMPARE(remote->_resource_name, name);
+    QCOMPARE(remote->_transfer_state, ResourceTransferState::Downloading);
+    mgr->ClearSession();
 }
 
 void LocalStoreTest::liveDeliveryDoesNotMoveSyncCursor()

@@ -3,6 +3,7 @@
 #include "protocol/Protocol.h"
 
 #include <memory>
+#include <QHash>
 #include <QJsonArray>
 #include <QMetaType>
 #include <QString>
@@ -79,6 +80,12 @@ struct TextChatData {
     bool _recalled = false; //已撤回：正文已清空，界面只显示一行提示，不再显示气泡
     //自己撤回时本地保留原文，供「重新编辑」填回输入框；服务端那份已经清空
     QString _recalled_text;
+
+    bool IsAttachment() const
+    {
+        return _msg_type == ChatMsgType::Image || _msg_type == ChatMsgType::Video ||
+               _msg_type == ChatMsgType::File;
+    }
 };
 
 struct TextChatMsg {
@@ -105,9 +112,13 @@ struct ChatThreadData {
     //按 msgid 去重合并：同一条消息可能先以「发送中」进入列表，
     //回执或历史同步再带服务端 message_id 回来，这里只做原地更新并重新排序
     void AppendMsgs(const std::vector<std::shared_ptr<TextChatData>> &msgs);
+    void AppendSendingMedia(); //回到最新一页时，一并显示仍在发送的附件。
+    //回包先查在途附件，再查当前窗口。翻到旧消息时，附件仍能继续发送。
+    std::shared_ptr<TextChatData> FindByClientId(int sender, const QString &id) const;
 
     qint64 _thread_id = 0;
     std::vector<std::shared_ptr<TextChatData>> _chat_msgs;
+    QHash<QString, std::shared_ptr<TextChatData>> _sending_media; //按客户端编号保留在途附件。
     //会话在本机的整理状态：置顶、单聊免打扰和列表可见性。
     //群免打扰从群资料读取。
     bool _pinned = false;
@@ -127,7 +138,7 @@ struct ChatThreadData {
     QString _draft_preview; //草稿纯文本，会话列表用它替代最后一条消息
 };
 
-//系统消息用服务端号；普通消息优先用客户端号匹配待发送气泡。
+//系统消息用服务端号。普通消息按发送者和客户端号匹配待发送气泡。
 QString MessageKey(const std::shared_ptr<TextChatData> &message);
 
 Q_DECLARE_METATYPE(std::shared_ptr<TextChatMsg>)

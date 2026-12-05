@@ -39,7 +39,7 @@ MySQL 保存账号、联系人、会话与消息，Redis 保存在线路由和�
 
 ## 本地 SQLite 与文件
 
-每个账号在应用数据目录的 `users/<uid>/chat.db` 中保存独立的 SQLite 数据库。会话、消息、好友、标签、群资料和本地隐藏记录由 [`LocalStore`](../client/core/store/localstore.h) 维护。账号切换后使用对应的本地目录，聊天搜索在当前设备可用的历史内进行。
+每个账号在应用数据目录的 `users/<uid>/chat.db` 中保存独立的加密 SQLite 数据库。会话、消息、好友、标签、群资料和本地隐藏记录由 [`LocalStore`](../client/core/store/localstore.h) 维护。账号切换后使用对应的本地目录，聊天搜索在当前设备可用的历史内进行。
 
 服务端文件目录由 ResourceServer 的 `[Storage] Path` 指定，Docker 中挂载到 `resource-data` 卷。过期的上传中间文件和失去业务引用的孤立资源会由清理任务巡检。备份聊天数据时，应同时备份 MySQL 和资源目录，以保留附件引用对应的文件。
 

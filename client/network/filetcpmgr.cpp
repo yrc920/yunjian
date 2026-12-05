@@ -561,9 +561,23 @@ void FileTcpMgr::initHandlers()
             return;
         }
 
-        const int seq = object.value("seq").toInt(info->_seq);
+        const int seq = object.value("seq").toInt();
+        const qint64 offset = (static_cast<qint64>(seq) - 1) * wire::fileChunkBytes;
+        const qint64 current = object.value("current_size").toInteger();
+        const qint64 total = object.value("total_size").toInteger();
+        const bool last = object.value("is_last").toBool();
+        //回包必须接在上一片之后。缺片或截断的文件不能交给解码器。
+        if (seq <= 0 || offset != info->_current_size || chunk.isEmpty() ||
+            chunk.size() > wire::fileChunkBytes || current != offset + chunk.size() ||
+            current > total || last != (current == total) ||
+            (!last && chunk.size() != wire::fileChunkBytes) ||
+            (info->_total_size > 0 && info->_total_size != total)) {
+            UserMgr::GetInstance()->RemoveDownloadFile(name);
+            emit sig_download_failed(name, ResourceError::FileDataInvalid);
+            return;
+        }
 
-        //本地目录可能还不存在；首片覆盖旧文件，后续分片严格按seq追加
+        //首片覆盖旧的临时文件，后续分片按服务端偏移依次追加。
         QDir().mkpath(QFileInfo(info->_client_path).absolutePath());
         QFile file(info->_client_path);
         QIODevice::OpenMode mode = QIODevice::WriteOnly;
@@ -577,13 +591,11 @@ void FileTcpMgr::initHandlers()
         file.close();
 
         info->_seq = seq;
-        //取出本次处理用的已下载字节数。
-        info->_current_size = object.value("current_size").toVariant().toLongLong();
-        //取出本次处理用的资源总字节数。
-        info->_total_size = object.value("total_size").toVariant().toLongLong();
+        info->_current_size = current;
+        info->_total_size = total;
         emit sig_download_progress(name, info->_current_size, info->_total_size);
 
-        if (object.value("is_last").toBool()) {
+        if (last) {
             const QString path = info->_client_path;
             UserMgr::GetInstance()->RemoveDownloadFile(name);
             emit sig_download_finished(name, path);

@@ -12,6 +12,7 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QList>
+#include <QSet>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -28,7 +29,7 @@ public:
     //type 默认 0；7 表示合并转发的聊天记录，content 直接放快照 JSON
     bool sendText(const ConversationRef &conv, const QString &text,
         const QStringList &mentions = {}, int type = 0, const QString &retryId = {});
-    //图片先发 4010 落库，收到回执后由 uploadPendingImage 启动 6001 断点上传；
+    //图片先发 4010 落库，收到回执后才上传压缩图。
     //thumbnail 是气泡用的缩略图，uploadPath 是输入区压缩好的上传文件
     bool sendImage(const ConversationRef &conv, const QString &thumbnail, const QString &uploadPath,
         int width, int height, const QString &retryId = {});
@@ -38,9 +39,7 @@ public:
     //文件不需要预览，直接落库并在回执后上传
     bool sendFile(const ConversationRef &conv, const QString &path, const QString &fileName,
         qint64 fileSize, const QString &retryId = {});
-    //图片消息拿到服务端 ID 后，才允许上传对应的压缩文件。
-    void uploadPendingImage(const QString &uniqueId, qint64 messageId, const ConversationRef &conv);
-    void discardPendingImage(const QString &uniqueId); //服务端拒绝时丢掉待上传记录
+    void HandleImageRsp(const QJsonObject &data); //4011 确认归属和消息号后上传图片。
     //把会话已读到最新：只在"正在看"的时候调用，同一位置不会重复上报
     void MarkSessionRead(qint64 threadId, qint64 presentedId = 0);
     //撤回自己发的消息：服务端校验时间窗与归属，成功回执后本地换成提示
@@ -135,12 +134,12 @@ private:
         qint64 file_size = 0;
     };
     QHash<QString, PendingVideo> _pending_videos; //unique_id -> 准备中的视频
-    QHash<QString, QString> _video_by_thumb; //首帧资源名 -> unique_id
+    QSet<QString> _uploading_video_thumbs; //正在上传首帧的视频消息号，首帧回包不结算视频本体。
 
     //一次接收方下载：完成后按资源名找到所有引用它的消息
     struct ChatDownload {
         QString name;
-        QString path; //半截文件位置，断线/换账号时要删掉
+        QString path; //完整文件的位置。在途分片先写旁边的临时文件。
         int sender = 0; //资源所属的发送者，下载时据此找目录。
         qint64 message_id = 0; //接收方下载对应的服务端消息号，用于鉴权和更新状态。
         qint64 thread_id = 0; //引用该资源的会话，下载完成后用它刷新对应消息。
@@ -150,6 +149,7 @@ private:
         qint64 expected_size = 0; //视频/文件用于识别上次中断留下的半截文件
         //资源以发送者和资源名组成键，避免同名文件互相覆盖。
         QString key() const { return QString::number(sender) + QLatin1Char(':') + name; }
+        QString stagingPath() const { return path + QStringLiteral(".part"); }
     };
     //登录会一次拉到很多历史图片，排队后最多同时下两个，避免占满资源连接、进度条一起乱跳
     static constexpr int MaxConcurrentImageDownloads = 2;

@@ -1,7 +1,6 @@
 #include "localstore.h"
 
 #include <QHash>
-#include <QSqlQuery>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -12,7 +11,7 @@ bool LocalStore::SaveFriend(const StoredFriend &item)
 {
     if (!IsOpen() || item.uid <= 0)
         return false;
-    QSqlQuery query(_db);
+    SqlQuery query(_db);
     //把本次收到的数据写入好友关系。
     query.prepare(QStringLiteral(
         "INSERT INTO friend(uid, name, nick, remark, icon, sex, signature, is_friend, added_at) "
@@ -44,7 +43,7 @@ void LocalStore::SaveFriends(const QVector<StoredFriend> &items)
         logError(QStringLiteral("BEGIN"));
         return;
     }
-    QSqlQuery clear(_db);
+    SqlQuery clear(_db);
     bool ok = true;
     //资料和标签可能来自刚通过的申请。整组保存，重启后还能用同一份备注和标签。
     for (const StoredFriend &item : items) {
@@ -59,7 +58,7 @@ void LocalStore::SaveFriends(const QVector<StoredFriend> &items)
             ok = false;
             break;
         }
-        QSqlQuery tag(_db);
+        SqlQuery tag(_db);
         tag.prepare(QStringLiteral("INSERT OR IGNORE INTO friend_tag(uid, tag) VALUES(?, ?)"));
         for (const QString &value : item.tags) {
             if (value.isEmpty())
@@ -86,7 +85,7 @@ void LocalStore::SetFriendActive(int uid, bool active)
 {
     if (!IsOpen() || uid <= 0)
         return;
-    QSqlQuery query(_db);
+    SqlQuery query(_db);
     //写回好友关系，只修改条件命中的记录。
     query.prepare(QStringLiteral("UPDATE friend SET is_friend = ? WHERE uid = ?"));
     query.addBindValue(active ? 1 : 0);
@@ -103,7 +102,7 @@ QVector<StoredFriend> LocalStore::LoadFriends() const
 
     QHash<int, QStringList> tags;
     {
-        QSqlQuery query(_db);
+        SqlQuery query(_db);
         if (query.exec(QStringLiteral("SELECT uid, tag FROM friend_tag ORDER BY uid, tag"))) {
             while (query.next())
                 //第一列是 UID，第二列是标签，按联系人把多行归在一起。
@@ -111,7 +110,7 @@ QVector<StoredFriend> LocalStore::LoadFriends() const
         }
     }
 
-    QSqlQuery query(_db);
+    SqlQuery query(_db);
     if (!query.exec(QStringLiteral(
             "SELECT uid, name, nick, remark, icon, sex, signature, is_friend, added_at "
             "FROM friend ORDER BY added_at, uid"))) {
@@ -140,7 +139,7 @@ void LocalStore::SaveGroup(const StoredGroup &item)
     if (!IsOpen() || item.thread_id <= 0)
         return;
     EnsureThread(item.thread_id, 2, 0);
-    QSqlQuery query(_db);
+    SqlQuery query(_db);
     //把本次收到的数据写入本机群资料。
     query.prepare(QStringLiteral(
         "INSERT INTO grp(thread_id, name, notice, owner_id, my_role, my_nick, muted, "
@@ -169,7 +168,7 @@ QVector<StoredGroup> LocalStore::LoadGroups() const
     QVector<StoredGroup> groups;
     if (!IsOpen())
         return groups;
-    QSqlQuery query(_db);
+    SqlQuery query(_db);
     if (!query.exec(QStringLiteral(
             "SELECT thread_id, name, notice, owner_id, my_role, my_nick, muted, "
             "left_state, member_count, created_at FROM grp ORDER BY created_at, thread_id"))) {
@@ -201,14 +200,14 @@ void LocalStore::SaveMembers(qint64 thread_id, const QVector<StoredMember> &memb
         logError(QStringLiteral("BEGIN"));
         return;
     }
-    QSqlQuery clear(_db);
+    SqlQuery clear(_db);
     clear.prepare(QStringLiteral("DELETE FROM group_member WHERE thread_id = ?"));
     clear.addBindValue(thread_id);
     bool ok = clear.exec();
     if (!ok)
         logError(clear);
 
-    QSqlQuery insert(_db);
+    SqlQuery insert(_db);
     insert.prepare(QStringLiteral(
         "INSERT INTO group_member(thread_id, uid, role, group_nick, joined_at, "
         "name, nick, icon, sex) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) "
@@ -242,7 +241,7 @@ void LocalStore::SaveMember(const StoredMember &member)
 {
     if (!IsOpen() || member.thread_id <= 0 || member.uid <= 0)
         return;
-    QSqlQuery insert(_db);
+    SqlQuery insert(_db);
     insert.prepare(QStringLiteral(
         "INSERT INTO group_member(thread_id, uid, role, group_nick, joined_at, "
         "name, nick, icon, sex) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) "
@@ -267,7 +266,7 @@ QVector<StoredMember> LocalStore::LoadMembers() const
     QVector<StoredMember> members;
     if (!IsOpen())
         return members;
-    QSqlQuery query(_db);
+    SqlQuery query(_db);
     if (!query.exec(QStringLiteral(
             "SELECT thread_id, uid, role, group_nick, joined_at, name, nick, icon, sex "
             "FROM group_member ORDER BY thread_id, uid"))) {

@@ -177,8 +177,8 @@ public:
         const QString &local_path, const QSize &pixel_size);
     //按消息号找消息；输出所属会话，单聊与群聊共用
     std::shared_ptr<TextChatData> FindMessage(qint64 message_id, qint64 *thread_id = nullptr) const;
-    //服务端还没分配 ID 时按客户端 msgid 找消息，视频/文件在 4014 前失败时用它重试
-    std::shared_ptr<TextChatData> FindMessageByUniqueId(
+    //按本机生成的消息号找自己发送的消息，上传回包和重试都使用这个编号。
+    std::shared_ptr<TextChatData> FindOwnMessage(
         const QString &msg_id, qint64 *thread_id = nullptr) const;
     //本地文件被用户移动或删除：清掉路径并把状态退回未下载，允许重新下载
     void MarkResourceMissing(qint64 message_id);
@@ -279,6 +279,7 @@ private:
     bool resolveConversation(
         const ConversationRef &conv, std::shared_ptr<ChatThreadData> &data, ThreadType &kind) const;
     void noteFriendChange(int uid); //调用方持有 _mtx，记录分页期间收到的联系人更新。
+    void finishResourceUpload(const QString &id, bool ok); //结束在途附件并把最终状态写到会话库。
 
     mutable std::recursive_mutex _mtx; //数据被主线程与网络线程共同访问
     std::shared_ptr<UserInfo> _user_info; //已经登录的账号资料，与好友索引各自保存。

@@ -44,7 +44,12 @@ std::shared_ptr<TextChatData> ChatService::MessageFromStored(const StoredMessage
     if (message->_msg_id.isEmpty() && row.server_id > 0)
         message->_msg_id = QStringLiteral("srv:%1").arg(row.server_id);
 
-    if (message->_msg_type == ChatMsgType::Video || message->_msg_type == ChatMsgType::File) {
+    if (message->_msg_type == ChatMsgType::Image) {
+        //服务端历史的 content 存图片资源名，本机缓存则把它单独存一列。
+        if (message->_resource_name.isEmpty())
+            message->_resource_name = row.content;
+        message->_msg_content.clear();
+    } else if (message->_msg_type == ChatMsgType::Video || message->_msg_type == ChatMsgType::File) {
         //视频/文件的历史 content 是元数据 JSON；本地库把这些字段拆成了列，
         //两条来源都在这里合并，缺哪边就用另一边的值
         QString fileName = row.file_name;
@@ -71,12 +76,16 @@ std::shared_ptr<TextChatData> ChatService::MessageFromStored(const StoredMessage
         message->_msg_content.clear(); //元数据不是正文，不能画进气泡
     }
 
+    if (row.recalled)
+        return message;
     if (!row.resource_ready && row.sender_id != selfUid) {
         message->_transfer_state = ResourceTransferState::WaitingUpload;
     } else {
         hydrateLocal(message);
-        if (!row.resource_ready)
+        if (!row.resource_ready) {
+            message->_status = ChatMessageStatus::Failed;
             message->_transfer_state = ResourceTransferState::Failed;
+        }
     }
     return message;
 }

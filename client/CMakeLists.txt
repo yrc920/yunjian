@@ -45,7 +45,7 @@ if(WIN32 AND NOT CMAKE_RC_COMPILER AND NOT DEFINED ENV{RC})
         HINTS "${YUNJIAN_MINGW_BIN}" "$ENV{QT_MINGW_ROOT}/bin")
 endif()
 
-project(yunjian VERSION 1.2.0 LANGUAGES CXX)
+project(yunjian VERSION 1.2.0 LANGUAGES C CXX)
 
 # macOS 的窗口装饰要调用 AppKit，单独开 Objective-C++；Windows 侧只有空实现
 if(APPLE)
@@ -79,10 +79,10 @@ endif()
 # Qt 安装路径两种来源（任选其一，互不覆盖）：
 #  1) Qt Creator：选择本机 Qt 6.5 Kit（三平台通用），Kit 自动注入 CMAKE_PREFIX_PATH
 #  2) 命令行/VSCode：QT_ROOT 环境变量
-find_package(Qt6 6.5 QUIET COMPONENTS Core Gui Widgets Network Sql Quick QuickControls2 QuickDialogs2 Multimedia)
+find_package(Qt6 6.5 QUIET COMPONENTS Core Gui Widgets Network Quick QuickControls2 QuickDialogs2 Multimedia)
 if(NOT Qt6_FOUND AND DEFINED ENV{QT_ROOT})
     list(APPEND CMAKE_PREFIX_PATH "$ENV{QT_ROOT}")
-    find_package(Qt6 6.5 QUIET COMPONENTS Core Gui Widgets Network Sql Quick QuickControls2 QuickDialogs2 Multimedia)
+    find_package(Qt6 6.5 QUIET COMPONENTS Core Gui Widgets Network Quick QuickControls2 QuickDialogs2 Multimedia)
 endif()
 if(NOT Qt6_FOUND)
     message(FATAL_ERROR

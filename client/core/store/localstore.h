@@ -2,10 +2,9 @@
 #define LOCALSTORE_H
 
 #include "core/singleton.h"
+#include "sqlite.h"
 
 #include <memory>
-#include <QSqlDatabase>
-#include <QSqlQuery>
 #include <QString>
 #include <QStringList>
 #include <QVariant>
@@ -15,8 +14,7 @@ enum class ThreadVisibility;
 
 //本地缓存库：会话、消息、好友、群与成员的 SQLite 持久化
 //服务端仍是唯一权威：这里只保存"已经拿到过的数据"，用于重启后立刻可读、
-//断线可翻历史、登录只拉增量。库文件按账号隔离，损坏时删掉重同步即可。
-//连接只允许在创建它的线程（主线程）使用，Qt 的 QSqlDatabase 不支持跨线程。
+//断线可翻历史、登录只拉增量。写连接由主线程持有，后台搜索另开只读连接。
 
 //一条消息在库里的形态：字段与 TextChatData 一一对应，瞬态字段（传输进度、
 //本地路径）不入库，读回时由 ChatService 按资源名重新推导
@@ -178,11 +176,10 @@ public:
     //本机已缓存文本消息的模糊搜索；thread_id 为 0 表示全部会话
     QVector<MessageSearchHit> SearchMessages(
         const QString &keyword, qint64 thread_id, int limit) const;
-    //根据当前数据是否可用，选择实际值或默认结果。
-    QString HistoryFilePath() const { return _db.isOpen() ? _db.databaseName() : QString(); }
+    QString HistoryFilePath() const { return _path; } //缓存未打开时为空。
     //在搜索线程另开数据库连接，只读取本机历史。
     static QVector<MessageSearchHit> SearchHistoryFile(
-        const QString &path, const QString &keyword, qint64 threadId, int limit);
+        const QString &path, int uid, const QString &keyword, qint64 threadId, int limit);
 
     //---- 好友与群 ----
     bool SaveFriend(const StoredFriend &item); //只保存资料和关系，成功返回 true。
@@ -212,10 +209,10 @@ private:
     //SQL 失败时把驱动给出的原始错误一起打出来：只打语句本身很难定位是语法还是约束
     static QVariant textValue(const QString &value);
     void logError(const QString &sql) const; //记录数据库连接最近一次错误，以及执行失败的 SQL。
-    void logError(const QSqlQuery &query) const; //记录这次查询本身的错误与语句。
+    void logError(const SqlQuery &query) const; //记录这次查询本身的错误与语句。
 
-    QSqlDatabase _db; //创建它的线程独占使用此连接。
-    QString _path; //当前账号缓存库路径，重建时作为备份来源。
+    Sqlite _db; //创建它的线程独占使用此连接。
+    QString _path; //当前账号的加密缓存库路径。
     int _uid = 0; //正在访问的账号 UID。
     bool _ready = false; //数据库连接和表结构均可用。
 };

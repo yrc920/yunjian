@@ -30,6 +30,7 @@
 #include <QMetaObject>
 #include <QObject>
 #include <QPainter>
+#include <QSaveFile>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -225,12 +226,12 @@ void ChatService::StartSendTimeout(const ConversationRef &conv, const QString &m
 }
 
 //重发失败消息：先取出内容与本地文件，删掉旧记录，再走一遍正常的发送流程。
-//文本直接复用；图片用缩略图重传；视频/文件必须有本机原文件，否则只能重新选择
+//附件重发使用完整的本机资源。缩略图只供气泡显示，不能替代图片正文。
 bool ChatService::RetryMessage(const ConversationRef &conv, const QString &msgId)
 {
     auto *mgr = UserMgr::GetInstance().get();
     //按客户端 msgid 全局查找：会话还没拿到 thread_id 时也能定位到这条占位消息
-    auto target = mgr->FindMessageByUniqueId(msgId);
+    auto target = mgr->FindOwnMessage(msgId);
     if (!target || target->_status != ChatMessageStatus::Failed || target->_recalled)
         return false;
 
@@ -248,13 +249,9 @@ bool ChatService::RetryMessage(const ConversationRef &conv, const QString &msgId
     }
 
     if (type == ChatMsgType::Image) {
-        QString path = thumb;
-        if (path.startsWith(QStringLiteral("file://")))
-            path = QUrl(path).toLocalFile();
-        if (path.startsWith(QStringLiteral("data:")) || !QFileInfo::exists(path)) {
-            return false; //调用方据此提示"原文件已不在本机"
-        }
-        return sendImage(conv, thumb, path, width, height, msgId);
+        if (!QFileInfo::exists(local))
+            return false;
+        return sendImage(conv, thumb, local, width, height, msgId);
     }
 
     if (local.isEmpty() || !QFileInfo::exists(local))
@@ -300,7 +297,9 @@ QString ChatService::EnsureImageThumbnail(const QString &name, QSize *pixelSize)
         image = canvas;
     }
     QDir().mkpath(QFileInfo(thumb).absolutePath()); //先建好保存目录，之后才能创建目标文件。
-    if (!image.save(thumb, "JPG", ThumbQuality))
+    QSaveFile preview(thumb); //气泡的异步读图只会见到已经写完的缩略图。
+    if (!preview.open(QIODevice::WriteOnly) || !image.save(&preview, "JPG", ThumbQuality) ||
+        !preview.commit())
         return {};
     if (pixelSize)
         *pixelSize = image.size();
@@ -351,8 +350,9 @@ bool ChatService::sendImage(const ConversationRef &conv, const QString &thumbnai
         QFileInfo(uploadPath).absoluteFilePath() == QFileInfo(cache).absoluteFilePath();
     if (!same_file) {
         QDir().mkpath(QFileInfo(cache).absolutePath()); //先建好保存目录，之后才能创建目标文件。
-        QFile::remove(cache);
-        if (!QFile::copy(uploadPath, cache)) {
+        QSaveFile output(cache);
+        if (!output.open(QIODevice::WriteOnly) || output.write(data) != data.size() ||
+            !output.commit()) {
             qCWarning(lcApp) << "[chat] cache outgoing image failed:" << cache;
             return false;
         }
@@ -372,7 +372,8 @@ bool ChatService::sendImage(const ConversationRef &conv, const QString &thumbnai
     message->_imageHeight = height;
     message->_transferProgress = 0;
     message->_transfer_state = ResourceTransferState::Uploading;
-    mgr->AppendChatMsgs(conv, {message});
+    if (!mgr->AppendChatMsgs(conv, {message}))
+        return false;
 
     //临时上传文件由 ChatBridge 在整批发送成功后统一删除：同一张图可能被发送两次
     _pending_images.insert(uniqueId, PendingImage{cache, name, md5, conv});
@@ -388,22 +389,32 @@ bool ChatService::sendImage(const ConversationRef &conv, const QString &thumbnai
     return true;
 }
 
-void ChatService::uploadPendingImage(
-    const QString &uniqueId, qint64 messageId, const ConversationRef &conv)
+void ChatService::HandleImageRsp(const QJsonObject &data)
 {
+    const QString uniqueId = data.value("unique_id").toString();
     auto iter = _pending_images.find(uniqueId);
     if (iter == _pending_images.end())
         return;
     const PendingImage image = iter.value();
-    _pending_images.erase(iter); //移除待上传任务表。
+    _pending_images.erase(iter);
 
+    auto *mgr = UserMgr::GetInstance().get();
+    ConversationRef conv = image.conv; //失败回包可能不带会话字段，仍按发出时的目标收尾。
+    const qint64 messageId = data.value("message_id").toInteger();
+    const qint64 threadId = data.value("thread_id").toInteger();
+    if (data.value("error").toInt(-1) != 0 || messageId <= 0 || threadId <= 0) {
+        mgr->FailResourceUpload(uniqueId);
+        return;
+    }
+    conv._thread_id = threadId;
+    if (!conv.IsGroup())
+        mgr->SetThreadId(conv._peer_uid, threadId);
+    const auto current = mgr->FindOwnMessage(uniqueId);
+    if (current && current->_message_id == messageId && current->_resource_ready)
+        return; //变更同步已经确认资源可用，无需重新上传。
+    mgr->UpdateChatMessage(conv, uniqueId, messageId, ChatMessageStatus::Sending);
     FileService::GetInstance()->UploadChatResource(image.name, image.path, image.md5, messageId,
         conv._peer_uid, conv._thread_id, static_cast<int>(conv._kind), uniqueId);
-}
-
-void ChatService::discardPendingImage(const QString &uniqueId)
-{
-    _pending_images.remove(uniqueId); //服务端没落库，图片不需要上传
 }
 
 bool ChatService::sendVideo(const ConversationRef &conv, const QString &path,
@@ -439,10 +450,14 @@ bool ChatService::queueMediaPreparation(ChatMsgType type, const ConversationRef 
     pending->_msg_type = type;
     pending->_file_name = original;
     pending->_file_size = source.size();
+    pending->_time = QDateTime::currentSecsSinceEpoch();
     pending->_local_path = path;
     pending->_transfer_state = ResourceTransferState::Preparing;
     pending->_resource_ready = false;
-    mgr->AppendChatMsgs(conv, {pending});
+    if (!mgr->AppendChatMsgs(conv, {pending})) {
+        _media_jobs.remove(uniqueId);
+        return false;
+    }
 
     _media_pool.start(
         [this, type, conv, path, directory, suffix, cancelled, uid, uniqueId, original] {
@@ -486,12 +501,11 @@ bool ChatService::queueMediaPreparation(ChatMsgType type, const ConversationRef 
                         return;
                     _media_jobs.remove(uniqueId);
                     auto mgr = UserMgr::GetInstance();
-                    auto message = mgr->FindMessageByUniqueId(uniqueId);
+                    auto message = mgr->FindOwnMessage(uniqueId);
                     if (!message)
                         return;
                     if (cancelled->load() || cache.isEmpty() || !ensureConversation(conv)) {
-                        mgr->SetUploadState(conv, uniqueId, ResourceTransferState::Failed, -1);
-                        mgr->MarkMessageFailed(conv, uniqueId);
+                        mgr->FailResourceUpload(uniqueId);
                         return;
                     }
                     message->_resource_name = name;
@@ -550,27 +564,25 @@ void ChatService::startVideoMessage(const QString &uniqueId, const QImage &image
             const QString thumbPath = VideoThumbPath(thumbName);
             if (!thumbPath.isEmpty()) {
                 QDir().mkpath(QFileInfo(thumbPath).absolutePath()); //先建好保存目录，之后才能创建目标文件。
-                QFile file(thumbPath);
-                if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size()) {
-                    file.close();
+                QSaveFile file(thumbPath);
+                if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() &&
+                    file.commit()) {
                     UserMgr::GetInstance()->SetLocalVideoThumb(
                         pending->conv, uniqueId, thumbPath, image.size());
-                    auto message = UserMgr::GetInstance()->FindMessageByUniqueId(uniqueId);
+                    auto message = UserMgr::GetInstance()->FindOwnMessage(uniqueId);
                     if (message)
                         message->_thumb_name = thumbName;
 
-                    _video_by_thumb.insert(uniqueId, thumbName);
+                    _uploading_video_thumbs.insert(uniqueId);
                     FileService::GetInstance()->UploadChatResource(
-                        thumbName, thumbPath, md5, 0, 0, 0, 1, QString());
+                        thumbName, thumbPath, md5, 0, 0, 0, 1, uniqueId);
                     return; //上传完成后由 chatResourceFinished 继续
                 }
-                file.close();
-                QFile::remove(thumbPath);
             }
         }
     }
 
-    sendVideoRequest(uniqueId, thumbName); //没有可用首帧也照常发视频
+    sendVideoRequest(uniqueId, {}); //没有可用首帧也照常发视频。
 }
 
 void ChatService::sendVideoRequest(const QString &uniqueId, const QString &thumbName)
@@ -580,8 +592,12 @@ void ChatService::sendVideoRequest(const QString &uniqueId, const QString &thumb
         return;
     const PendingVideo video = pending.value();
     _pending_videos.erase(pending); //移除待上传任务表。
+    if (!ensureConversation(video.conv)) {
+        UserMgr::GetInstance()->FailResourceUpload(uniqueId);
+        return;
+    }
 
-    auto message = UserMgr::GetInstance()->FindMessageByUniqueId(uniqueId);
+    auto message = UserMgr::GetInstance()->FindOwnMessage(uniqueId);
     if (message)
         message->_thumb_name = thumbName;
 
@@ -636,9 +652,9 @@ void ChatService::HandleResourceRsp(const QJsonObject &data)
     _pending_resources.erase(pending); //移除待上传任务表。
 
     auto *mgr = UserMgr::GetInstance().get();
-    if (data.value("error").toInt(1) != 0) {
-        mgr->UpdateChatMessage(resource.conv, uniqueId, 0, ChatMessageStatus::Failed);
-        mgr->SetUploadState(resource.conv, uniqueId, ResourceTransferState::Failed, -1);
+    const qint64 messageId = data.value("message_id").toInteger();
+    if (data.value("error").toInt(1) != 0 || messageId <= 0) {
+        mgr->FailResourceUpload(uniqueId);
         return;
     }
 
@@ -649,7 +665,9 @@ void ChatService::HandleResourceRsp(const QJsonObject &data)
         if (conv._kind == ThreadType::Private && conv._peer_uid > 0)
             mgr->SetThreadId(conv._peer_uid, threadId); //补上已确认的会话编号。
     }
-    const qint64 messageId = data.value("message_id").toVariant().toLongLong();
+    const auto current = mgr->FindOwnMessage(uniqueId);
+    if (current && current->_message_id == messageId && current->_resource_ready)
+        return;
     mgr->UpdateChatMessage(conv, uniqueId, messageId, ChatMessageStatus::Sending);
     mgr->SetUploadState(conv, uniqueId, ResourceTransferState::Uploading, 0);
     FileService::GetInstance()->UploadChatResource(resource.name, resource.path, resource.md5,

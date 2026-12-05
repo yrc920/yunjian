@@ -68,7 +68,7 @@ ChatBridge::ChatBridge(QObject *parent) : QObject(parent)
         [this](const QString &name, const QString &uniqueId, int error) {
             qint64 thread = 0; //先给会话编号一个空值或默认状态，下面根据结果填写。
             if (!uniqueId.isEmpty() &&
-                UserMgr::GetInstance()->FindMessageByUniqueId(uniqueId, &thread) &&
+                UserMgr::GetInstance()->FindOwnMessage(uniqueId, &thread) &&
                 thread == _currentThreadId) {
                 if (error == ResourceError::FileTooLarge)
                     emit resourceNotice(tr("附件大小超过服务器限制"));

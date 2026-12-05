@@ -1,5 +1,12 @@
 # C++ 核心库只加入业务、状态、存储和网络。界面与测试目标都可以链接这一份。
 
+# 加密 SQLite 源码随仓库提供，桌面客户端可离线构建。
+add_library(yunjian_sqlite STATIC third_party/sqlite3mc/sqlite3mc_amalgamation.c)
+target_include_directories(yunjian_sqlite PUBLIC third_party/sqlite3mc)
+target_compile_definitions(yunjian_sqlite PRIVATE CODEC_TYPE=CODEC_TYPE_CHACHA20
+    SQLITE_OMIT_LOAD_EXTENSION SQLITE_TEMP_STORE=3)
+set_target_properties(yunjian_sqlite PROPERTIES C_VISIBILITY_PRESET hidden)
+
 set(CORE_SOURCES
     core/log.cpp
     core/state/chatdata.cpp
@@ -10,6 +17,8 @@ set(CORE_SOURCES
     core/state/groups.cpp
     core/state/resources.cpp
     core/store/localstore.cpp
+    core/store/cachekey.cpp
+    core/store/sqlite.cpp
     core/store/localstorecontacts.cpp
     core/store/localstoremessages.cpp
     core/service/authservice.cpp
@@ -36,6 +45,8 @@ set(CORE_HEADERS
     core/state/userdata.h
     core/state/usermgr.h
     core/store/localstore.h
+    core/store/cachekey.h
+    core/store/sqlite.h
     core/store/autologinstore.h
     core/service/authservice.h
     core/service/sessionservice.h
@@ -87,6 +98,13 @@ target_link_libraries(yunjian_core PUBLIC
     Qt6::Core
     Qt6::Gui
     Qt6::Network
-    Qt6::Sql
     Qt6::Multimedia
 )
+target_link_libraries(yunjian_core PRIVATE yunjian_sqlite)
+if(APPLE)
+    find_library(YUNJIAN_SECURITY Security REQUIRED)
+    find_library(YUNJIAN_CORE_FOUNDATION CoreFoundation REQUIRED)
+    target_link_libraries(yunjian_core PRIVATE "${YUNJIAN_SECURITY}" "${YUNJIAN_CORE_FOUNDATION}")
+elseif(WIN32)
+    target_link_libraries(yunjian_core PRIVATE crypt32)
+endif()

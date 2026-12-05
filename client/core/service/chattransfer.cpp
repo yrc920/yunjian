@@ -214,6 +214,8 @@ void ChatService::pumpDownloads()
                     task.name, ImageCachePath(localName), thumb, pixel, task.sender);
                 continue;
             }
+            if (QFileInfo::exists(task.path))
+                QFile::remove(task.path); //无法解码的缓存留在目标位置会挡住正常下载。
         } else if (QFileInfo::exists(task.path)) {
             const qint64 size = QFileInfo(task.path).size();
             if (task.expected_size <= 0 || size == task.expected_size) {
@@ -232,7 +234,7 @@ void ChatService::pumpDownloads()
         info->_name = task.name;
         info->_request_key = task.key();
         info->_message_id = task.message_id;
-        info->_client_path = task.path;
+        info->_client_path = task.stagingPath();
         info->_owner_uid = task.sender; //资源在发送方的目录下
         info->_seq = 1;
         UserMgr::GetInstance()->AddDownloadFile(info);
@@ -262,7 +264,7 @@ void ChatService::ensureVideoThumb(
 void ChatService::DownloadChatImage(
     const QString &name, int sender, qint64 messageId, qint64 threadId)
 {
-    if (name.isEmpty() || sender <= 0)
+    if (name.isEmpty() || sender <= 0 || messageId <= 0)
         return;
     ChatDownload task;
     task.name = name;
@@ -309,9 +311,9 @@ void ChatService::DownloadResource(qint64 messageId)
     task.thread_id = message->_thread_id;
     task.type = message->_msg_type;
     task.expected_size = message->_file_size;
-    enqueueDownload(task, true);
-    //更新附件卡片的传输状态。
     UserMgr::GetInstance()->SetResourceState(messageId, ResourceTransferState::Downloading, 0);
+    //入队时可能直接命中完整缓存。先显示等待，才能由完成回调覆盖为已下载。
+    enqueueDownload(task, true);
 }
 
 void ChatService::ToggleResourceTransfer(qint64 messageId, const QString &uniqueId)
@@ -320,7 +322,7 @@ void ChatService::ToggleResourceTransfer(qint64 messageId, const QString &unique
     qint64 threadId = 0; //先给会话编号一个空值或默认状态，下面根据结果填写。
     auto message = mgr->FindMessage(messageId, &threadId);
     if (!message && !uniqueId.isEmpty())
-        message = mgr->FindMessageByUniqueId(uniqueId, &threadId);
+        message = mgr->FindOwnMessage(uniqueId, &threadId);
     if (!message ||
         (message->_msg_type != ChatMsgType::Video && message->_msg_type != ChatMsgType::File))
         return;
@@ -421,7 +423,8 @@ void ChatService::RetryImageDownloads()
         if (!thread)
             return;
         for (const auto &message : thread->_chat_msgs) {
-            if (!message || message->_resource_name.isEmpty())
+            if (!message || message->_recalled || !message->_resource_ready ||
+                message->_resource_name.isEmpty())
                 continue;
             if (message->_msg_type == ChatMsgType::Image && message->_imageSource.isEmpty()) {
                 ChatService::GetInstance()->DownloadChatImage(message->_resource_name,
@@ -512,7 +515,7 @@ void ChatService::hydrateLocal(const std::shared_ptr<TextChatData> &message)
                 ImageCachePath(localResourceName(message->_from_uid, message->_resource_name));
             message->_transferProgress = 100;
             message->_transfer_state = ResourceTransferState::Done;
-        } else if (message->_message_id > 0) {
+        } else if (message->_message_id > 0 && message->_resource_ready) {
             //还没回执的本地图不下载：那条消息的资源可能仍在输入区待上传
             message->_transferProgress = 0;
             message->_transfer_state = ResourceTransferState::Downloading;
@@ -538,7 +541,7 @@ void ChatService::hydrateLocal(const std::shared_ptr<TextChatData> &message)
             const QSize pixel = QImageReader(thumb).size();
             message->_imageWidth = pixel.width();
             message->_imageHeight = pixel.height();
-        } else if (message->_message_id > 0) {
+        } else if (message->_message_id > 0 && message->_resource_ready) {
             DownloadVideoThumb(message->_thumb_name, message->_from_uid, message->_message_id,
                 message->_thread_id);
         }

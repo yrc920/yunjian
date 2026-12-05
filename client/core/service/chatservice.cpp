@@ -30,15 +30,13 @@ ChatService::ChatService()
     auto *file = FileService::GetInstance().get();
     QObject::connect(file, &FileService::chatResourceProgress, file,
         [this](const QString &, const QString &uniqueId, qint64 trans, qint64 total) {
-            if (_video_by_thumb.contains(uniqueId))
+            if (_uploading_video_thumbs.contains(uniqueId))
                 return; //首帧资源只用于预览，不占消息进度
             UserMgr::GetInstance()->UpdateUploadProgress(uniqueId, trans, total);
         });
     QObject::connect(file, &FileService::chatResourceFinished, file,
         [this](const QString &name, const QString &uniqueId) {
-            auto thumb = _video_by_thumb.find(uniqueId);
-            if (thumb != _video_by_thumb.end()) {
-                _video_by_thumb.erase(thumb);
+            if (_uploading_video_thumbs.remove(uniqueId)) {
                 sendVideoRequest(uniqueId, name); //首帧已落盘，可以发 4013 了
                 return;
             }
@@ -46,16 +44,8 @@ ChatService::ChatService()
         });
     QObject::connect(file, &FileService::chatResourceFailed, file,
         [this](const QString &, const QString &uniqueId, int) {
-            auto thumb = _video_by_thumb.find(uniqueId);
-            if (thumb != _video_by_thumb.end()) {
-                _video_by_thumb.erase(thumb);
-                auto pending = _pending_videos.constFind(uniqueId);
-                if (pending != _pending_videos.constEnd()) {
-                    auto message = UserMgr::GetInstance()->FindMessageByUniqueId(uniqueId);
-                    if (message)
-                        message->_thumb_name.clear(); //首帧没上传成功，通知里不要带无效资源名
-                }
-                sendVideoRequest(uniqueId, QString());
+            if (_uploading_video_thumbs.remove(uniqueId)) {
+                sendVideoRequest(uniqueId, {}); //首帧失败仍然发送视频，不带失效的引用。
                 return;
             }
             UserMgr::GetInstance()->FailResourceUpload(uniqueId);
@@ -76,10 +66,15 @@ ChatService::ChatService()
             const auto it = _chat_downloads.find(name);
             if (it != _chat_downloads.end()) {
                 const ChatDownload task = it.value();
-                _chat_downloads.erase(it); //移除下载任务。
-                if (task.thumb) {
+                _chat_downloads.erase(it);
+                //最后一片写完才发表完整文件。重开聊天不会把临时文件当作已经下载。
+                if (!QFile::rename(path, task.path)) {
+                    QFile::remove(path);
+                    if (!task.thumb)
+                        UserMgr::GetInstance()->FailResourceDownload(task.name, task.sender);
+                } else if (task.thumb) {
                     UserMgr::GetInstance()->SetVideoThumb(
-                        task.name, path, QImageReader(path).size(), task.sender);
+                        task.name, task.path, QImageReader(task.path).size(), task.sender);
                 } else if (task.type == ChatMsgType::Image) {
                     QSize pixel;
                     const auto localName = localResourceName(task.sender, task.name);
@@ -91,7 +86,7 @@ ChatService::ChatService()
                             task.name, ImageCachePath(localName), thumb, pixel, task.sender);
                 } else {
                     UserMgr::GetInstance()->FinishResourceDownload(
-                        task.name, path, {}, {}, task.sender);
+                        task.name, task.path, {}, {}, task.sender);
                 }
             }
             pumpDownloads(); //腾出一个并发位，继续下一张
@@ -103,7 +98,7 @@ ChatService::ChatService()
                 const ChatDownload task = it.value();
                 _chat_downloads.erase(it); //移除下载任务。
                 if (!task.path.isEmpty())
-                    QFile::remove(task.path); //半截文件不能留，重试时从第一片覆盖
+                    QFile::remove(task.stagingPath());
                 if (!task.thumb)
                     UserMgr::GetInstance()->FailResourceDownload(task.name, task.sender);
             }
@@ -115,7 +110,7 @@ ChatService::ChatService()
         for (auto it = _chat_downloads.constBegin(); it != _chat_downloads.constEnd(); ++it) {
             UserMgr::GetInstance()->RemoveDownloadFile(it.key());
             if (!it.value().path.isEmpty())
-                QFile::remove(it.value().path);
+                QFile::remove(it.value().stagingPath());
             if (!it.value().thumb)
                 UserMgr::GetInstance()->FailResourceDownload(it->name, it->sender);
         }
@@ -151,14 +146,14 @@ ChatService::ChatService()
                 job->store(true);
             _media_jobs.clear();
             _media_pool.clear();
-            _video_by_thumb.clear();
+            _uploading_video_thumbs.clear();
             _read_confirmed.clear();
             _read_presented.clear();
             _read_pending.clear();
             for (auto it = _chat_downloads.constBegin(); it != _chat_downloads.constEnd(); ++it) {
                 UserMgr::GetInstance()->RemoveDownloadFile(it.key());
                 if (!it.value().path.isEmpty())
-                    QFile::remove(it.value().path);
+                    QFile::remove(it.value().stagingPath());
             }
             _chat_downloads.clear(); //清空下载任务。
             _download_queue.clear(); //清空下载任务。

@@ -23,32 +23,35 @@
 
 //发送进度按任务定位，接收文件按所有者和资源名定位，避免同内容或同名文件相互覆盖。
 
+namespace {
+//资源名来自服务器或缓存，只允许作为一个文件名使用。
+bool isResourceName(const QString &name)
+{
+    return !name.isEmpty() && !name.startsWith(QLatin1Char('.')) &&
+           !name.contains(QLatin1Char('/')) && !name.contains(QLatin1Char('\\')) &&
+           !name.contains(QLatin1Char(':')) && !name.contains(QChar::Null);
+}
+}
+
 QString UserMgr::ResourceCachePath(int ownerUid, const QString &name)
 {
-    if (ownerUid <= 0 || name.isEmpty())
+    if (ownerUid <= 0 || !isResourceName(name))
         return {};
 
     const QString account = AccountRootPath();
     if (account.isEmpty())
         return {};
 
-    const QString safeName = QFileInfo(name).fileName();
-    if (safeName.isEmpty())
-        return {};
-    //按当前平台的路径规则生成本机文件位置。
-    return QDir(account).filePath(QStringLiteral("contacts/%1/%2").arg(ownerUid).arg(safeName));
+    return QDir(account).filePath(QStringLiteral("contacts/%1/%2").arg(ownerUid).arg(name));
 }
 
 //图片、视频、文件各占一个目录；资源名已经是 <md5>.<ext>，这里只做文件名安全处理
 QString UserMgr::ResourcePath(ChatMsgType type, const QString &name)
 {
-    if (name.isEmpty() || type == ChatMsgType::Text)
+    if (!isResourceName(name) || type == ChatMsgType::Text)
         return {};
     const QString account = AccountRootPath();
     if (account.isEmpty())
-        return {};
-    const QString safeName = QFileInfo(name).fileName();
-    if (safeName.isEmpty())
         return {};
 
     QString folder;
@@ -66,20 +69,16 @@ QString UserMgr::ResourcePath(ChatMsgType type, const QString &name)
         folder = QStringLiteral("files");
         break;
     }
-    //按当前平台的路径规则生成本机文件位置。
-    return QDir(account).filePath(folder + QLatin1Char('/') + safeName);
+    return QDir(account).filePath(folder + QLatin1Char('/') + name);
 }
 
 //图片缩略图由本机压缩图生成；视频首帧是发送方上传的独立资源，按原资源名缓存
 QString UserMgr::ResourceThumbPath(ChatMsgType type, const QString &name)
 {
-    if (name.isEmpty())
+    if (!isResourceName(name))
         return {};
     const QString account = AccountRootPath();
     if (account.isEmpty())
-        return {};
-    const QString safeName = QFileInfo(name).fileName();
-    if (safeName.isEmpty())
         return {};
 
     if (type == ChatMsgType::Image) {
@@ -91,7 +90,7 @@ QString UserMgr::ResourceThumbPath(ChatMsgType type, const QString &name)
     }
     if (type == ChatMsgType::Video)
         //按当前平台的路径规则生成本机文件位置。
-        return QDir(account).filePath(QStringLiteral("videos/thumbs/") + safeName);
+        return QDir(account).filePath(QStringLiteral("videos/thumbs/") + name);
     return {};
 }
 
@@ -237,97 +236,48 @@ void UserMgr::ForgetActiveResources()
     emit ConversationChanged(open_thread, FriendIdByThread(open_thread));
 }
 
-//资源上传是异步的：网络线程按资源名回推进度，同一资源可能被多条消息引用，
-//所以遍历所有会话一次性更新，再按会话逐个通知模型
+//上传进度按客户端消息号更新。重复发送同一份文件也各有自己的进度。
 void UserMgr::UpdateUploadProgress(const QString &uniqueId, qint64 trans, qint64 total)
 {
-    if (uniqueId.isEmpty())
-        return;
     std::lock_guard<std::recursive_mutex> lock(_mtx);
-    auto update = [&](const std::shared_ptr<ChatThreadData> &thread, int peer) {
-        if (!thread)
-            return;
-        bool changed = false;
-        for (const auto &message : thread->_chat_msgs) {
-            if (!message || message->_msg_id != uniqueId)
-                continue;
-            //只推进还在发送中的消息；同内容的旧消息已经完成，不能被这次上传重新改成发送中
-            if (message->_status != ChatMessageStatus::Sending)
-                continue;
-            const qint64 percent = total > 0 ? trans * 100 / total : 0;
-            message->_transferProgress = static_cast<int>(qBound<qint64>(0LL, percent, 100LL));
-            if (message->_transfer_state == ResourceTransferState::Preparing)
-                message->_transfer_state = ResourceTransferState::Uploading;
-            changed = true;
-        }
-        if (changed)
-            emit ConversationChanged(thread->_thread_id, peer);
-    };
-    for (const auto &info : _friend_list)
-        if (info)
-            update(info->_chat_thread, info->_uid);
-    for (const auto &group : _group_list)
-        if (group)
-            update(group->_chat_thread, 0);
+    qint64 thread_id = 0;
+    const auto message = FindOwnMessage(uniqueId, &thread_id);
+    if (!message || message->_status != ChatMessageStatus::Sending)
+        return;
+    const qint64 percent = total > 0 ? trans * 100 / total : 0;
+    message->_transferProgress = static_cast<int>(qBound(0LL, percent, 100LL));
+    if (message->_transfer_state == ResourceTransferState::Preparing)
+        message->_transfer_state = ResourceTransferState::Uploading;
+    emit ConversationChanged(thread_id, message->_to_uid);
 }
 
 void UserMgr::FinishResourceUpload(const QString &uniqueId)
 {
-    if (uniqueId.isEmpty())
-        return;
-    std::lock_guard<std::recursive_mutex> lock(_mtx);
-    auto update = [&](const std::shared_ptr<ChatThreadData> &thread, int peer) {
-        if (!thread)
-            return;
-        bool changed = false;
-        for (const auto &message : thread->_chat_msgs) {
-            if (!message || message->_msg_id != uniqueId ||
-                message->_status != ChatMessageStatus::Sending)
-                continue;
-            message->_transferProgress = 100;
-            message->_transfer_state = ResourceTransferState::Done;
-            message->_status = ChatMessageStatus::Sent;
-            message->_resource_ready = true;
-            changed = true;
-        }
-        if (changed)
-            emit ConversationChanged(thread->_thread_id, peer);
-    };
-    for (const auto &info : _friend_list)
-        if (info)
-            update(info->_chat_thread, info->_uid);
-    for (const auto &group : _group_list)
-        if (group)
-            update(group->_chat_thread, 0);
+    finishResourceUpload(uniqueId, true);
 }
 
 void UserMgr::FailResourceUpload(const QString &uniqueId)
 {
-    if (uniqueId.isEmpty())
-        return;
+    finishResourceUpload(uniqueId, false);
+}
+
+void UserMgr::finishResourceUpload(const QString &uniqueId, bool ok)
+{
     std::lock_guard<std::recursive_mutex> lock(_mtx);
-    auto update = [&](const std::shared_ptr<ChatThreadData> &thread, int peer) {
-        if (!thread)
-            return;
-        bool changed = false;
-        for (const auto &message : thread->_chat_msgs) {
-            if (!message || message->_msg_id != uniqueId ||
-                message->_status != ChatMessageStatus::Sending)
-                continue;
-            message->_transferProgress = -1;
-            message->_transfer_state = ResourceTransferState::Failed;
-            message->_status = ChatMessageStatus::Failed;
-            changed = true;
-        }
-        if (changed)
-            emit ConversationChanged(thread->_thread_id, peer);
-    };
-    for (const auto &info : _friend_list)
-        if (info)
-            update(info->_chat_thread, info->_uid);
-    for (const auto &group : _group_list)
-        if (group)
-            update(group->_chat_thread, 0);
+    qint64 thread_id = 0;
+    const auto message = FindOwnMessage(uniqueId, &thread_id);
+    if (!message || message->_status != ChatMessageStatus::Sending)
+        return;
+
+    if (ok) {
+        message->_resource_ready = true;
+        message->_transfer_state = ResourceTransferState::Done;
+        message->_transferProgress = 100;
+    }
+    //和聊天回执共用落库路径。即使这时窗口已经换了，重开也能读到最终状态。
+    const ConversationRef conv{thread_id, ThreadKind(thread_id), message->_to_uid};
+    UpdateChatMessage(conv, uniqueId, message->_message_id,
+        ok ? ChatMessageStatus::Sent : ChatMessageStatus::Failed);
 }
 
 std::shared_ptr<UploadFileInfo> UserMgr::GetUploadFileByMessage(const QString &uniqueId) const
@@ -353,7 +303,8 @@ void UserMgr::UpsertResourceMessage(
         return;
 
     for (auto &existing : thread->_chat_msgs) {
-        if (!existing || existing->_msg_id != message->_msg_id)
+        if (!existing || existing->_msg_id != message->_msg_id ||
+            existing->_from_uid != message->_from_uid)
             continue;
         if (existing->_recalled)
             return;
@@ -562,13 +513,10 @@ void UserMgr::SetUploadState(
     ThreadType kind = ThreadType::Private;
     if (!resolveConversation(conv, thread, kind) || !thread)
         return;
-    for (const auto &message : thread->_chat_msgs) {
-        if (!message || message->_msg_id != msg_id)
-            continue;
+    if (const auto message = thread->FindByClientId(GetUid(), msg_id)) {
         message->_transfer_state = state;
         message->_transferProgress = progress;
         emit ConversationChanged(thread->_thread_id, conv._peer_uid);
-        return;
     }
 }
 
@@ -583,14 +531,11 @@ void UserMgr::SetLocalVideoThumb(const ConversationRef &conv, const QString &msg
     ThreadType kind = ThreadType::Private;
     if (!resolveConversation(conv, thread, kind) || !thread)
         return;
-    for (const auto &message : thread->_chat_msgs) {
-        if (!message || message->_msg_id != msg_id)
-            continue;
+    if (const auto message = thread->FindByClientId(GetUid(), msg_id)) {
         message->_imageSource = url;
         message->_imageWidth = pixel_size.width();
         message->_imageHeight = pixel_size.height();
         emit ConversationChanged(thread->_thread_id, conv._peer_uid);
-        return;
     }
 }
 
