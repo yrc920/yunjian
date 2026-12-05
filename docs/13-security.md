@@ -17,7 +17,7 @@
 ## 部署与数据边界
 
 - 对外运行时，使用 HTTPS 网关和 TLS 聊天、资源通道。部署的防火墙只开放客户端需要的端口。gRPC、Redis 和数据库放在服务所在的受控网络内。
-- 本地 SQLite 使用 SQLite3 Multiple Ciphers 的 ChaCha20-Poly1305 加密数据库和 WAL。每个账号的随机密钥在 macOS 由钥匙串保存，在 Windows 由当前系统用户的 DPAPI 保护。密钥不可用时跳过本地持久化。[加密 SQLite 源码](../client/third_party/sqlite3mc/)
+- 本地 SQLite 使用 SQLite3 Multiple Ciphers 的 ChaCha20-Poly1305 加密数据库和 WAL。macOS 的随机密钥保存在当前系统用户的私有目录，文件权限为 `0600`，读取时无需钥匙串授权。能同时访问该目录和密钥的同一系统用户也能解密缓存。Windows 的密钥由当前系统用户的 DPAPI 保护。[加密 SQLite 源码](../client/third_party/sqlite3mc/)
 - 图片、视频和文件各有独立缓存目录，设备权限和磁盘加密保护这些文件。缓存库的加密保护磁盘副本。服务端仍按当前登录身份、会话成员和资源引用决定每次请求的权限。[数据与存储](04-data-model.md)
 - Docker 示例运行在单机，MySQL、Redis 与后台进程共享主机资源。聊天实例配置的 `Capacity` 参与负载选路，实际容量需要按消息频率、群大小和附件流量验证。
 - 数据快照和日志可能包含聊天内容及账号相关数据，发布仓库前应检查准备公开的联调样本，运维备份应限制访问。

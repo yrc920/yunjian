@@ -1,6 +1,6 @@
 # 缓存和时间线测试分成两个进程；时间线使用 Qt 离屏输出，不需要用户登录。
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
 
 add_executable(yunjian_test_local_store
     local_store_test.cpp

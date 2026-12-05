@@ -9,15 +9,16 @@ import YunJian
 // 认证页固定窄窗，聊天页给最小尺寸并尽量保留用户已拉大的窗口。
 Window {
     id: window
-    visible: true
+    visible: false
     title: "云笺"
-    color: Theme.desk
+    color: shell.page === "chat" ? Theme.desk : Theme.panelBg
 
     // 通知点击后要回到哪条会话；关闭到托盘时用 quitting 区分"隐藏"和"真退出"
     property int notifyThread: 0
     property int notifyKind: 1
     property int notifyPeer: 0
     property bool quitting: false
+    property bool windowReady: false //窗口外框和初始几何都设置好以后才显示。
     // 上一个页面类型：登录→聊天、聊天→登录时用来判断是否需要重新居中
     property string lastPage: ""
 
@@ -39,7 +40,7 @@ Window {
     }
     function saveGeometry() {
         // 只记住正常显示的聊天窗口几何，登录页的小尺寸不写进聊天偏好。
-        if (shell.page !== "chat" || !visible)
+        if (shell.page !== "chat" || visibility !== Window.Windowed)
             return
         windowPrefs.chatWidth = width
         windowPrefs.chatHeight = height
@@ -52,6 +53,7 @@ Window {
     onYChanged: if (shell.page === "chat" && visible) windowSaver.restart()
 
     onClosing: (close) => {
+        saveGeometry()
         // 普通关闭可以把聊天窗收回托盘，退出进程另由应用退出流程处理。
         if (!quitting && tray.available && shell.page === "chat") {
             close.accepted = false
@@ -104,7 +106,7 @@ Window {
     Connections {
         target: Qt.application
         function onStateChanged() {
-            if (Qt.application.state === Qt.ApplicationActive && !window.visible)
+            if (window.windowReady && Qt.application.state === Qt.ApplicationActive && !window.visible)
                 window.show()
         }
     }
@@ -152,8 +154,10 @@ Window {
         } else {
             // 登录、注册、找回共用同一个窗口尺寸；三页之间切换不再重新居中，
             // 否则多显示器下会被“居中”到另一块屏
-            const h = 560
-            const pageH = Math.min(h, limitH)
+            if (visibility === Window.Maximized || visibility === Window.FullScreen)
+                showNormal()
+            // 定高的是表单可用区。内绘外框的高度另算，注册页底部按钮才不会被挤出视口。
+            const pageH = Math.min(560 + chrome.contentInset, limitH)
             const enteringAuth = lastPage === "" || lastPage === "chat"
             minimumWidth = 420
             minimumHeight = pageH
@@ -170,7 +174,11 @@ Window {
         const fadePage = name !== "chat" && lastPage !== "" && lastPage !== "chat"
         lastPage = name
         loader.opacity = fadePage ? 0 : 1
-        loader.setSource(pageFile(name)) // 设置预览或加载来源。
+        if (name === "chat") {
+            loader.setSource(pageFile(name), { nativeButtonsInSidebar: chrome.installed && chrome.mac })
+        } else {
+            loader.setSource(pageFile(name))
+        }
         if (fadePage)
             pageFade.restart()
     }
@@ -194,17 +202,23 @@ Window {
             windowPrefs.chatY = -1
             windowPrefs.layoutVersion = 4
         }
+        chrome.install()
         showPage(shell.page)
-        Qt.callLater(syncChrome)
+        windowReady = true
+        show()
     }
 
-    // 标题栏与界面外观保持一致：macOS 隐藏标题文字，并在深色下把标题栏一起变深
-    function syncChrome() {
-        WindowChrome.apply(window, Theme.dark) // 应用主题改变后，同步窗口外框的深浅色。
-    }
-    Connections {
-        target: Theme
-        function onDarkChanged() { window.syncChrome() }
+    WindowHeader {
+        id: chrome
+        host: window
+        workspace: shell.page === "chat"
+        workspaceView: workspace ? loader.item : null
+        appearanceAction: appearanceButton
+        dragBlocked: shell.notice.length > 0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        z: 110
     }
     Connections {
         target: shell
@@ -229,9 +243,22 @@ Window {
 
     // 普通断线时先给一条非阻塞的重连横条：缓存消息还能看，不强行弹回登录页
     Rectangle {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        width: Theme.macosSidebarWidth
+        height: reconnectBar.height
+        visible: reconnectBar.visible && chrome.installed && chrome.mac && chrome.workspace
+        color: Theme.spine // 重连条只在内容区出现，左上原生按钮仍落在书脊色上。
+        z: 49
+    }
+
+    Rectangle {
         id: reconnectBar
         anchors.top: parent.top
-        width: parent.width
+        anchors.topMargin: chrome.contentInset
+        anchors.left: parent.left
+        anchors.leftMargin: chrome.installed && chrome.mac && chrome.workspace ? Theme.macosSidebarWidth : 0
+        anchors.right: parent.right
         height: visible ? 32 : 0
         visible: shell.reconnecting
         color: Theme.panelAlt
@@ -274,25 +301,27 @@ Window {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.top: reconnectBar.visible ? reconnectBar.bottom : parent.top
+        anchors.top: reconnectBar.bottom
         enabled: shell.notice.length === 0
     }
     Rectangle {
         id: appearanceButton
+        readonly property int edgeInset: 14
         anchors.right: parent.right
         anchors.top: parent.top
-        // 与返回登录对称：距卡片边缘各 16，不再为了对齐输入框而往左缩
-        anchors.rightMargin: 30
-        anchors.topMargin: 22
-        width: 36
-        height: 36
-        radius: 18
+        // 上边距和右边距一致。Windows 从标题栏下缘起算，避开关闭按钮。
+        anchors.rightMargin: edgeInset
+        anchors.topMargin: edgeInset + (chrome.mac ? 0 : chrome.contentInset)
+        width: height
+        height: 34
+        radius: height / 2
         visible: shell.page !== "chat"
         enabled: shell.notice.length === 0
         color: modeArea.containsMouse || activeFocus ? Theme.panelAlt : "transparent"
         activeFocusOnTab: visible
         Accessible.role: Accessible.Button
         Accessible.name: Theme.dark ? "切换到浅色" : "切换到深色"
+        Accessible.onPressAction: Theme.toggleMode()
         Keys.onReturnPressed: Theme.toggleMode()
         Keys.onSpacePressed: Theme.toggleMode()
         AppIcon {
@@ -307,6 +336,10 @@ Window {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: Theme.toggleMode() // 一键切换：点了就换，跟随系统的三选一留在设置页
+        }
+        AppToolTip {
+            text: appearanceButton.Accessible.name
+            hovered: modeArea.containsMouse
         }
     }
 

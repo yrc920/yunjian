@@ -1,14 +1,14 @@
 import QtQuick
 import QtQuick.Controls
 
-// 返回和外观按钮留在页眉，下面的表单可以独立滚动。
-// 窗口较矮时，键盘焦点进入卡片下方的字段会把它带进视口。
+// 认证页共用单列排版。返回入口固定在上方，短窗口只滚动表单。
 Item {
     id: root
 
     default property alias content: column.data
-    property int formWidth: 328
+    property int formWidth: 320
     property bool backVisible: false
+    readonly property real contentWidth: Math.min(formWidth, width - 56)
     signal backRequested()
 
     function revealFocusedControl() {
@@ -35,15 +35,11 @@ Item {
             target: root.Window.window
             function onActiveFocusItemChanged() { Qt.callLater(root.revealFocusedControl) }
         },
-        Rectangle {
-            anchors.fill: parent
-            color: Theme.desk
-        },
-        // 返回登录：固定在卡片左上角，与表单共用 32px 内缘
+        // 返回放在表单左边缘，和上方的系统按钮错开。
         Item {
             visible: root.backVisible
-            x: 30
-            y: 22
+            x: (root.width - root.contentWidth) / 2
+            y: 7
             width: backLabel.implicitWidth + 30
             height: 32
             z: 2
@@ -80,20 +76,11 @@ Item {
             }
         },
 
-        Rectangle {
-            id: card
-            anchors.fill: parent
-            anchors.margins: 14
-            radius: Theme.dialogRadius
-            color: Theme.panelBg
-            border.width: 1
-            border.color: Theme.line
-        },
         Flickable {
             id: scroll
-            anchors.fill: card
-            // 短窗口滚动时，表单不会滑到固定的返回入口下面。
-            anchors.topMargin: root.backVisible ? 48 : 24
+            anchors.fill: parent
+            anchors.topMargin: root.backVisible ? 48 : 12
+            anchors.bottomMargin: 16
             clip: true
             contentWidth: width
             contentHeight: Math.max(height, column.y + column.height + 16)
@@ -104,7 +91,7 @@ Item {
 
             Column {
                 id: column
-                width: Math.min(root.formWidth, scroll.width - 48)
+                width: root.contentWidth
                 x: (scroll.width - width) / 2
                 y: Math.max(8, (scroll.height - height - 16) / 2)
                 spacing: 0

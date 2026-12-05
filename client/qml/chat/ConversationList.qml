@@ -206,6 +206,7 @@ ListView {
         }
         Avatar {
             id: convAvatar
+            //栏宽过渡由工作区统一驱动，头像直接按当前可见宽度居中。
             x: conversationList.compactIndex ? (parent.width - width) / 2 : 20
             width: 40
             height: 40
@@ -214,9 +215,6 @@ ListView {
             source: model.icon
             name: model.displayName
             group: convRow.group
-            Behavior on x {
-                NumberAnimation { duration: conversationList.indexDragging ? 0 : 180; easing.type: Easing.OutCubic }
-            }
         }
         // 置顶像别在信封上的一枚小图钉：只占头像左上角，不抢未读与名字的位置
         Rectangle {

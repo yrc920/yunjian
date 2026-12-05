@@ -20,7 +20,7 @@ console=false
 file=true
 rules=
 
-# 本地聊天缓存（<AppData>/YunJian/yunjian/users/<uid>/chat.db）
+# 本地聊天缓存（应用数据目录下的 users/<uid>/）
 # 共享电脑或要求"退出后不留痕"时可设为 false：不再落盘，历史只从服务端拉取
 [Storage]
 localCache=true

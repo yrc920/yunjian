@@ -98,12 +98,27 @@ Popup {
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             delegate: Item {
+                id: friendRow
+                readonly property bool checked: root.selected.includes(modelData.uid)
                 width: ListView.view.width
                 height: 48
+                enabled: !root.busy
+                activeFocusOnTab: true
+                Accessible.role: Accessible.CheckBox
+                Accessible.name: modelData.name
+                Accessible.checkable: true
+                Accessible.checked: checked
+                Accessible.onPressAction: root.toggle(modelData.uid)
+                Keys.onSpacePressed: root.toggle(modelData.uid)
+                Keys.onReturnPressed: root.toggle(modelData.uid)
+
                 Rectangle {
                     anchors.fill: parent
                     radius: 8
-                    color: pickArea.containsMouse ? Theme.panelAlt : "transparent"
+                    color: friendRow.checked ? Theme.selected
+                        : pickArea.containsMouse ? Theme.panelAlt : "transparent"
+                    border.width: friendRow.activeFocus ? 1 : 0
+                    border.color: Theme.focusRing
                 }
                 Avatar {
                     x: 8
@@ -131,10 +146,17 @@ Popup {
                     width: 18
                     height: 18
                     radius: 4
-                    color: root.selected.indexOf(modelData.uid) >= 0 ? Theme.primary : "transparent"
+                    color: friendRow.checked ? Theme.primary : "transparent"
                     border.width: 1
-                    border.color: root.selected.indexOf(modelData.uid) >= 0
-                        ? Theme.primary : Theme.fieldBorder
+                    border.color: friendRow.checked ? Theme.primary : Theme.fieldBorder
+
+                    AppIcon {
+                        anchors.centerIn: parent
+                        visible: friendRow.checked
+                        name: "check"
+                        size: 13
+                        color: Theme.primaryText
+                    }
                 }
                 MouseArea {
                     id: pickArea

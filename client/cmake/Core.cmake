@@ -101,10 +101,6 @@ target_link_libraries(yunjian_core PUBLIC
     Qt6::Multimedia
 )
 target_link_libraries(yunjian_core PRIVATE yunjian_sqlite)
-if(APPLE)
-    find_library(YUNJIAN_SECURITY Security REQUIRED)
-    find_library(YUNJIAN_CORE_FOUNDATION CoreFoundation REQUIRED)
-    target_link_libraries(yunjian_core PRIVATE "${YUNJIAN_SECURITY}" "${YUNJIAN_CORE_FOUNDATION}")
-elseif(WIN32)
+if(WIN32)
     target_link_libraries(yunjian_core PRIVATE crypt32)
 endif()

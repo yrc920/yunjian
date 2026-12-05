@@ -14,7 +14,25 @@ Item {
     // 注销成功时先关闭个人资料区域的确认弹层。
     function closeAccountDialog() { userInfoPage.closeAccountConfirmation() }
 
-    readonly property int sidebarWidth: Theme.sidebarWidth
+    property bool nativeButtonsInSidebar: false
+    readonly property int sidebarWidth: nativeButtonsInSidebar ? Theme.macosSidebarWidth : Theme.sidebarWidth
+
+    function isWindowDragPoint(point: point): bool {
+        if (modalOpen || localLookupActive || functionMenuOpen || bridge.addFriendOpen || point.y < 0)
+            return false
+        if (point.x < sidebarWidth)
+            return navigation.isDragSpace(mapToItem(navigation, point.x, point.y))
+
+        // 分隔条负责改变列表宽度，窗口拖动不能截走这块区域。
+        const inContent = mapToItem(contentPane, point.x, point.y)
+        if (Math.abs(inContent.x) <= 5)
+            return false
+        if (indexPanel.visible && inContent.x < 0)
+            return listHeader.isDragSpace(mapToItem(listHeader, point.x, point.y))
+        if (visiblePane === ChatBridge.ChatPage)
+            return chatPage.isHeaderDragPoint(inContent)
+        return point.y < 9 // 其它页面保留一条贴窗沿的空白，下面的页头仍可操作。
+    }
 
     // 第二栏宽度可拖动：200–420，双击分隔条恢复 280；只在拖动结束时落盘
     property int indexWidth: Theme.indexWidth
@@ -533,7 +551,9 @@ Item {
 
         // 一级导航：整块墨色书脊；顶部只放带标签的两个入口，品牌不在这里重复。
         WorkspaceNavigation {
+            id: navigation
             controller: bridge
+            nativeButtonsAtTop: root.nativeButtonsInSidebar
             width: root.sidebarWidth
             height: parent.height
         }
@@ -552,8 +572,20 @@ Item {
                 width: parent.width
                 height: root.listHeaderHeight
 
+                // 只把标题、统计和加号之间的留白交给窗口拖动。
+                function isDragSpace(point: point): bool {
+                    if (!contains(point) || plusButton.contains(mapToItem(plusButton, point.x, point.y)))
+                        return false
+                    for (const label of [indexTitle, indexCount]) {
+                        if (label.opacity > 0 && label.contains(mapToItem(label, point.x, point.y)))
+                            return false
+                    }
+                    return true
+                }
+
                 // 标题与统计随模式切换；加号在聊天页打开功能菜单，在联系人页打开加好友浮层
                 Text {
+                    id: indexTitle
                     x: 20
                     y: 10
                     opacity: root.compactIndex ? 0 : 1
@@ -564,6 +596,7 @@ Item {
                     font.weight: Font.DemiBold
                 }
                 Text {
+                    id: indexCount
                     x: 20
                     y: 39
                     opacity: root.compactIndex ? 0 : 1
@@ -578,7 +611,8 @@ Item {
                 }
 
                 Rectangle {
-                    // 展开时贴右缘；收起成头像条时居中，别在 72 的条里偏到一边
+                    id: plusButton
+                    // 展开时贴右缘，收起成头像条时居中。
                     x: root.compactIndex ? (parent.width - width) / 2 : parent.width - width - 18
                     anchors.verticalCenter: parent.verticalCenter
                     width: 32

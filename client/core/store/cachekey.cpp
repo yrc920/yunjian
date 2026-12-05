@@ -1,19 +1,23 @@
 #include "cachekey.h"
 
 #include <array>
+#include <QRandomGenerator>
+
+#if !defined(Q_OS_MACOS)
 #include <QHash>
 #include <QMutex>
 #include <QMutexLocker>
-#include <QRandomGenerator>
 #include <QStandardPaths>
+#endif
 
-#if defined(Q_OS_MACOS)
-#include <Security/Security.h>
-#elif defined(Q_OS_WIN)
-#include <QDir>
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 #include <QFile>
 #include <QLockFile>
 #include <QSaveFile>
+#endif
+#if defined(Q_OS_WIN)
+#include <QDir>
+#include <QFileInfo>
 #include <qt_windows.h>
 #include <wincrypt.h>
 #endif
@@ -29,45 +33,28 @@ QByteArray newKey()
 }
 
 #if defined(Q_OS_MACOS)
-QByteArray keychainKey(int uid, bool create)
+QByteArray localKey(const QString &databasePath, bool create)
 {
-    const QByteArray account_name = QByteArray::number(uid);
-    const auto account = CFStringCreateWithCString(nullptr, account_name.constData(),
-        kCFStringEncodingUTF8);
-    const auto query = CFDictionaryCreateMutable(nullptr, 0,
-        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword);
-    CFDictionarySetValue(query, kSecAttrService, CFSTR("com.yunjian.client.local-cache"));
-    CFDictionarySetValue(query, kSecAttrAccount, account);
-    CFRelease(account);
-    CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue);
-
-    CFTypeRef item = nullptr;
-    const OSStatus status = SecItemCopyMatching(query, &item);
-    QByteArray key;
-    if (status == errSecSuccess && item && CFGetTypeID(item) == CFDataGetTypeID()) {
-        const auto data = static_cast<CFDataRef>(item);
-        if (CFDataGetLength(data) == kKeyBytes)
-            key = QByteArray(reinterpret_cast<const char *>(CFDataGetBytePtr(data)), kKeyBytes);
+    //密钥随系统用户的私有目录保存。应用重新签名也能直接读，不需要钥匙串授权。
+    QFile file(databasePath + QStringLiteral(".key"));
+    QLockFile lock(file.fileName() + QStringLiteral(".lock"));
+    if (create && !lock.tryLock(3000))
+        return {};
+    if (file.exists()) {
+        if (!file.open(QIODevice::ReadOnly) || file.size() != kKeyBytes)
+            return {};
+        return file.read(kKeyBytes);
     }
-    if (item)
-        CFRelease(item);
+    if (!create)
+        return {};
 
-    if (status == errSecItemNotFound && create) {
-        key = newKey();
-        const auto data = CFDataCreate(nullptr,
-            reinterpret_cast<const UInt8 *>(key.constData()), key.size());
-        CFDictionaryRemoveValue(query, kSecReturnData);
-        CFDictionarySetValue(query, kSecValueData, data);
-        const OSStatus added = SecItemAdd(query, nullptr);
-        CFRelease(data);
-        if (added != errSecSuccess)
-            key.clear();
-        CFRelease(query);
-        //两个进程同时首次登录时，以先写进钥匙串的密钥为准。
-        return added == errSecDuplicateItem ? keychainKey(uid, false) : key;
-    }
-    CFRelease(query);
+    const auto key = newKey();
+    QSaveFile output(file.fileName());
+    const auto permissions = QFile::ReadOwner | QFile::WriteOwner;
+    //先收紧权限再写入，文件提交时才对其他客户端进程可见。
+    if (!output.open(QIODevice::WriteOnly) || !output.setPermissions(permissions) ||
+        output.write(key) != key.size() || !output.commit())
+        return {};
     return key;
 }
 #elif defined(Q_OS_WIN)
@@ -114,25 +101,26 @@ QByteArray dpapiKey(const QString &directory, bool create)
 #endif
 }
 
-QByteArray LoadCacheKey(int uid, const QString &directory, bool create)
+QByteArray LoadCacheKey(const QString &databasePath, bool create)
 {
-    if (uid <= 0)
+    if (databasePath.isEmpty())
         return {};
+#if defined(Q_OS_MACOS)
+    return localKey(databasePath, create);
+#else
     if (QStandardPaths::isTestModeEnabled()) {
-        //测试的临时库用本进程密钥，避免向开发机钥匙串写入测试账号。
+        //测试用临时密钥验证 SQLite，跳过系统密钥服务。
         static QMutex mutex;
         static QHash<QString, QByteArray> keys;
         QMutexLocker lock(&mutex);
-        if (create && !keys.contains(directory))
-            keys.insert(directory, newKey());
-        return keys.value(directory);
+        if (create && !keys.contains(databasePath))
+            keys.insert(databasePath, newKey());
+        return keys.value(databasePath);
     }
-#if defined(Q_OS_MACOS)
-    return keychainKey(uid, create);
-#elif defined(Q_OS_WIN)
-    return dpapiKey(directory, create);
+#if defined(Q_OS_WIN)
+    return dpapiKey(QFileInfo(databasePath).absolutePath(), create);
 #else
-    Q_UNUSED(create);
     return {};
+#endif
 #endif
 }

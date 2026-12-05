@@ -5,7 +5,7 @@
 | 要改的内容 | 先看哪里 |
 | --- | --- |
 | 登录、注册和密码重置 | [`qml/auth/`](../client/qml/auth/)、[`bridge/auth/`](../client/bridge/auth/)、[`authservice.cpp`](../client/core/service/authservice.cpp) |
-| 窗口导航、窄窗口搜索 | [`qml/app/`](../client/qml/app/)，重点看 `ChatWindow.qml`、`WorkspaceNavigation.qml` 和 `WorkspaceLookup.qml` |
+| 窗口外框、导航与窄窗搜索 | [`qml/app/`](../client/qml/app/) 与 [`windowchrome.cpp`](../client/bridge/platform/windowchrome.cpp) |
 | 会话列表、输入区、消息时间线 | [`qml/chat/`](../client/qml/chat/)、[`bridge/chat/`](../client/bridge/chat/) 与 [`bridge/models/`](../client/bridge/models/) |
 | 联系人、新朋友、群资料 | [`qml/contacts/`](../client/qml/contacts/)、[`friendservice.cpp`](../client/core/service/friendservice.cpp) 和 [`groupservice.cpp`](../client/core/service/groupservice.cpp) |
 | 主题、间距和通用交互 | [`Theme.qml`](../client/qml/theme/Theme.qml) 与 [`qml/components/`](../client/qml/components/) |
@@ -14,6 +14,12 @@
 ## 页面如何拿到数据
 
 以发送消息为例，输入区把动作交给桥接层，聊天服务管理待确认状态，网络层编码并发送请求。回执和推送交给业务服务更新状态，通过列表模型传给 QML。对应的发送、历史和文件处理入口分别在 [`chatsend.cpp`](../client/core/service/chatsend.cpp)、[`chathistory.cpp`](../client/core/service/chathistory.cpp)、[`chattransfer.cpp`](../client/core/service/chattransfer.cpp)。
+
+### 窗口外框
+
+主窗口首次显示前，将拖动区和窗口按钮交给 QWindowKit。Windows 的聊天标题区使用书脊色，直接接上左侧导航。最小化、最大化和关闭由 QML 绘制并注册系统角色。macOS 将原生红绿灯放在左侧导航顶部，下面用短书签隔开导航入口。侧栏和聊天页头的留白可拖动窗口，按钮和分隔条保留各自的交互。关闭到托盘和窗口几何由主窗口处理。[窗口组件](../client/qml/app/WindowHeader.qml) · [窗口适配](../client/bridge/platform/windowchrome.cpp)
+
+登录、注册和密码重置直接使用窗口底色，表单居中。返回入口沿表单左侧固定，外观切换位于右上角。窗口高度不足时，只有表单区滚动。[认证页面布局](../client/qml/auth/AuthPage.qml)
 
 ### 时间线、搜索与未读
 

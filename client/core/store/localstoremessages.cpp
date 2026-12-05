@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <QDateTime>
-#include <QFileInfo>
 #include <QLoggingCategory>
 #include <QString>
 #include <QStringList>
@@ -784,11 +783,11 @@ QVector<MessageSearchHit> LocalStore::SearchMessages(
 }
 
 QVector<MessageSearchHit> LocalStore::SearchHistoryFile(
-    const QString &path, int uid, const QString &keyword, qint64 threadId, int limit)
+    const QString &path, const QString &keyword, qint64 threadId, int limit)
 {
     if (path.isEmpty())
         return {};
-    const auto key = LoadCacheKey(uid, QFileInfo(path).absolutePath(), false);
+    const auto key = LoadCacheKey(path, false);
     Sqlite db;
     if (key.isEmpty() || !db.open(path, key, true))
         return {};

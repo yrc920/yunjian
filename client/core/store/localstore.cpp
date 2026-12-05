@@ -102,9 +102,18 @@ bool LocalStore::openAt(int uid)
         return false;
     }
     RestrictPermissions(dir, true);
-    const QString path = QDir(dir).filePath(QStringLiteral("chat.db"));
+    const QDir accountDir(dir);
+    QString path = accountDir.filePath(QStringLiteral("chat.db"));
+#if defined(Q_OS_MACOS)
+    //曾经由钥匙串加密的库没有配套密钥文件。留着旧库，另建并同步当前可用的历史。
+    const QString replacement = accountDir.filePath(QStringLiteral("chat-local.db"));
+    const bool needsReplacement = QFileInfo(path).size() > 0 && !IsPlaintextDatabase(path) &&
+        !QFile::exists(path + QStringLiteral(".key"));
+    if (QFile::exists(replacement) || needsReplacement)
+        path = replacement;
+#endif
     const bool plain = IsPlaintextDatabase(path);
-    const QByteArray key = LoadCacheKey(uid, dir, plain || QFileInfo(path).size() == 0);
+    const QByteArray key = LoadCacheKey(path, plain || QFileInfo(path).size() == 0);
     if (key.isEmpty()) {
         qCWarning(lcStore) << "[store] 无法取得缓存密钥，跳过本地持久化";
         return false;

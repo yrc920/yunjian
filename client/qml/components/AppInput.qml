@@ -20,6 +20,8 @@ Rectangle {
     readonly property bool hasLabel: labeled && label.length > 0
     // 聚焦、已有内容或正在组字时，标签离开输入区浮到上沿
     readonly property bool floating: hasLabel && (input.activeFocus || input.length > 0 || composing)
+    property real labelLift: floating ? 1 : 0
+    Behavior on labelLift { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
     signal textEdited()
     signal accepted()
     signal revealToggled()
@@ -45,12 +47,12 @@ Rectangle {
                              : Theme.textHint
         font.pixelSize: Theme.fontBody
         font.weight: root.floating ? Font.Medium : Font.Normal
-        scale: root.floating ? 0.78 : 1
+        scale: 1 - root.labelLift * 0.22
         transformOrigin: Item.TopLeft
-        y: root.floating ? -(height * scale) / 2 : (root.height - height) / 2
+        // 高度和缩放共用一个过渡，聚焦时标签和描边开口一起到位。
+        y: (root.height - height) / 2 * (1 - root.labelLift)
+            - height * scale / 2 * root.labelLift
         visible: root.hasLabel
-        Behavior on y { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
-        Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
         Behavior on color { ColorAnimation { duration: 130 } }
     }
 
@@ -63,9 +65,7 @@ Rectangle {
         height: 3
         radius: 1.5
         color: Theme.panelBg
-        visible: root.hasLabel
-        opacity: root.floating ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 110 } }
+        visible: root.hasLabel && labelText.y <= 1
     }
 
     // 密码框右侧留出显示开关的位置；输入法组字期间隐藏占位文案

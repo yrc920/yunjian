@@ -44,6 +44,9 @@ private slots:
     void cleanupTestCase();
     void pagesAndSearchUseMessageIds();
     void cacheEncryptsPagesAndMigratesPlaintext(); //确认主库与日志不再暴露正文。
+#ifdef Q_OS_MACOS
+    void cacheKeepsLegacyDatabaseWhenKeyIsMissing(); //旧钥匙串库留在原处，新库仍可持久化。
+#endif
     void attachmentsSurviveSwitchingWindows(); //切换窗口后仍可更新上传状态并落库。
     void imageHistoryUsesResourceName(); //服务端历史与本机保存的图片使用同一资源名。
     void liveDeliveryDoesNotMoveSyncCursor();
@@ -132,7 +135,7 @@ void LocalStoreTest::pagesAndSearchUseMessageIds()
     QCOMPARE(hits.first().message.server_id, 4);
     QCOMPARE(hits.first().peer_uid, 20);
     const auto fileHits =
-        LocalStore::SearchHistoryFile(store->HistoryFilePath(), account, QStringLiteral("100%_"), 1, 10);
+        LocalStore::SearchHistoryFile(store->HistoryFilePath(), QStringLiteral("100%_"), 1, 10);
     QCOMPARE(fileHits.size(), 1);
     QCOMPARE(fileHits.first().message.server_id, 4);
 }
@@ -152,7 +155,7 @@ void LocalStoreTest::cacheEncryptsPagesAndMigratesPlaintext()
     Sqlite other;
     QVERIFY(!other.open(path, QByteArray(32, 'x'), true));
     QVERIFY(!other.open(path, {}, true));
-    QCOMPARE(LocalStore::SearchHistoryFile(path, account, secret, 1, 10).size(), 1);
+    QCOMPARE(LocalStore::SearchHistoryFile(path, secret, 1, 10).size(), 1);
 
     store->Close();
     const int legacyUid = account + 1000;
@@ -167,13 +170,43 @@ void LocalStoreTest::cacheEncryptsPagesAndMigratesPlaintext()
     }
     other.close();
     QVERIFY(store->Open(legacyUid));
-    QVERIFY(other.open(legacyPath, LoadCacheKey(legacyUid, legacy.path(), false), true));
+    QVERIFY(other.open(legacyPath, LoadCacheKey(legacyPath, false), true));
     {
         SqlQuery query(other);
         QVERIFY(query.exec(QStringLiteral("SELECT value FROM fixture")) && query.next());
         QCOMPARE(query.value(0).toString(), QStringLiteral("keep me"));
     }
 }
+
+#ifdef Q_OS_MACOS
+void LocalStoreTest::cacheKeepsLegacyDatabaseWhenKeyIsMissing()
+{
+    store->Close();
+    const int legacyUid = account + 1000;
+    const QDir dir(QDir(testRoot).filePath(QStringLiteral("users/%1").arg(legacyUid)));
+    QVERIFY(QDir().mkpath(dir.path()));
+    const auto oldPath = dir.filePath(QStringLiteral("chat.db"));
+    const QByteArray oldKey(32, 'x');
+    Sqlite old;
+    QVERIFY(old.open(oldPath, oldKey));
+    QVERIFY(SqlQuery(old).exec(QStringLiteral("CREATE TABLE original(value TEXT)")));
+    old.close();
+
+    QVERIFY(store->Open(legacyUid));
+    const auto newPath = dir.filePath(QStringLiteral("chat-local.db"));
+    QCOMPARE(store->HistoryFilePath(), newPath);
+    const auto permissions = QFileInfo(newPath + QStringLiteral(".key")).permissions();
+    QVERIFY(permissions & QFile::ReadOwner);
+    QVERIFY(!(permissions & (QFile::ReadGroup | QFile::ReadOther)));
+    QVERIFY(store->SaveMessages(1, 1, 20, {message(1, 20, QStringLiteral("new cache"))}, 1));
+    store->Close();
+
+    QVERIFY(store->Open(legacyUid));
+    QCOMPARE(store->SearchMessages(QStringLiteral("new cache"), 1, 5).size(), 1);
+    QVERIFY(old.open(oldPath, oldKey, true));
+    QVERIFY(SqlQuery(old).exec(QStringLiteral("SELECT value FROM original")));
+}
+#endif
 
 void LocalStoreTest::attachmentsSurviveSwitchingWindows()
 {

@@ -250,6 +250,17 @@ Item {
         color: Theme.sheet
     }
 
+    // Mac 用页头空白拖动窗口，缩略头像、标题和右侧按钮保留各自的点击行为。
+    function isHeaderDragPoint(point: point): bool {
+        if (point.x < 0 || point.x >= header.width || point.y < 0 || point.y >= header.height - 1)
+            return false
+        for (const item of [conversationAvatar, titleHover, messageSearchButton, profileButton]) {
+            if (item.visible && item.enabled && item.contains(root.mapToItem(item, point.x, point.y)))
+                return false
+        }
+        return true
+    }
+
     // 标题栏：左边是当前会话名，右边「资料」打开好友资料页
     Rectangle {
         id: header
@@ -325,7 +336,8 @@ Item {
                 id: titleHover
                 enabled: !root.isGroup || !root.inputLocked
                 anchors.left: titleStack.left
-                anchors.right: titleStack.right
+                width: titleText.width + (subtitleText.visible
+                    ? 8 + Math.min(subtitleText.width, subtitleText.implicitWidth) : 0) + 8
                 anchors.top: titleStack.top
                 anchors.bottom: titleStack.bottom
                 anchors.margins: -4

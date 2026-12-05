@@ -23,9 +23,6 @@ set(BRIDGE_SOURCES
     bridge/platform/traycontroller.cpp
     bridge/platform/windowchrome.cpp
 )
-if(APPLE)
-    list(APPEND BRIDGE_SOURCES bridge/platform/windowchrome_mac.mm)
-endif()
 set(BRIDGE_HEADERS
     bridge/app/shellbridge.h
     bridge/app/pagebridge.h
@@ -77,6 +74,23 @@ target_link_libraries(yunjian PRIVATE
     Qt6::QuickControls2
     Qt6::QuickDialogs2
 )
+
+if(APPLE OR WIN32)
+    # 只编译 Quick 窗口模块。随应用静态链接，不需要额外部署窗口插件。
+    set(QT_VERSION_MAJOR 6)
+    set(QT_VERSION "${Qt6_VERSION}")
+    set(QWINDOWKIT_BUILD_STATIC ON)
+    set(QWINDOWKIT_BUILD_WIDGETS OFF)
+    set(QWINDOWKIT_BUILD_QUICK ON)
+    set(QWINDOWKIT_BUILD_EXAMPLES OFF)
+    set(QWINDOWKIT_BUILD_TESTS OFF)
+    set(QWINDOWKIT_BUILD_DOCUMENTATIONS OFF)
+    set(QWINDOWKIT_ENABLE_STYLE_AGENT OFF)
+    set(QWINDOWKIT_INSTALL OFF)
+    add_subdirectory(third_party/qwindowkit EXCLUDE_FROM_ALL)
+    target_compile_definitions(yunjian PRIVATE YUNJIAN_WINDOWKIT)
+    target_link_libraries(yunjian PRIVATE QWindowKit::Quick)
+endif()
 
 # 输出目录：构建目录下的 bin/（三平台产物统一在 build/<preset>/bin/ 下）
 set_target_properties(yunjian PROPERTIES
@@ -130,11 +144,10 @@ endif()
 # Windows 构建后用 windeployqt 收齐 DLL、QML 插件和 MinGW 运行库。
 # macOS 发布时另用 macdeployqt 部署 Qt，再对应用包签名。
 if(WIN32)
-    find_program(WINDEPLOYQT_EXECUTABLE windeployqt
-        HINTS "$ENV{QT_ROOT}/bin" "${CMAKE_PREFIX_PATH}/bin")
-    if(WINDEPLOYQT_EXECUTABLE)
+    # 使用当前 Qt 包导入的工具，避免 PATH 选中另一个 Kit 的 windeployqt。
+    if(TARGET Qt6::windeployqt)
         add_custom_command(TARGET yunjian POST_BUILD
-            COMMAND "${WINDEPLOYQT_EXECUTABLE}"
+            COMMAND "$<TARGET_FILE:Qt6::windeployqt>"
                     --compiler-runtime --no-translations
                     --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml"
                     "$<TARGET_FILE:yunjian>"

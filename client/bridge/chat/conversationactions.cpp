@@ -62,7 +62,7 @@ void ChatBridge::searchMessages(const QString &query, bool currentOnly)
     const int uid = UserMgr::GetInstance()->GetUid();
     const QPointer<ChatBridge> self(this);
     _messageSearchPool.start([self, generation, uid, path, text, threadId] {
-        auto hits = LocalStore::SearchHistoryFile(path, uid, text, threadId, 100);
+        auto hits = LocalStore::SearchHistoryFile(path, text, threadId, 100);
         QMetaObject::invokeMethod(
             qApp,
             [self, generation, uid, hits = std::move(hits)] {

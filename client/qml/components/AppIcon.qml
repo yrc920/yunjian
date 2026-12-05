@@ -73,6 +73,12 @@ Canvas {
         case "search": circle(10.5, 10.5, 6.5); line(15.5, 15.5, 21, 21); break
         case "plus": line(12, 5, 12, 19); line(5, 12, 19, 12); break
         case "minus": line(5, 12, 19, 12); break
+        case "windowMaximize": c.strokeRect(6, 6, 12, 12); break
+        case "windowRestore":
+            c.strokeRect(5, 9, 10, 10)
+            c.beginPath(); c.moveTo(9, 9); c.lineTo(9, 5); c.lineTo(19, 5)
+            c.lineTo(19, 15); c.lineTo(15, 15); c.stroke()
+            break
         case "reset":
             c.beginPath(); c.arc(12, 12, 8, -Math.PI * .75, Math.PI * .9); c.stroke()
             poly([4, 3, 4, 8, 9, 8], false); break

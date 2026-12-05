@@ -10,7 +10,7 @@
 <p align="center">
   <img alt="桌面端 C++17" src="https://img.shields.io/badge/Client-C%2B%2B17-00599C?style=flat-square&amp;logo=cplusplus">
   <img alt="服务端 C++20" src="https://img.shields.io/badge/Server-C%2B%2B20-244a63?style=flat-square">
-  <img alt="Qt 6.5" src="https://img.shields.io/badge/Qt-6.5-227b56?style=flat-square&amp;logo=qt&amp;logoColor=white">
+  <img alt="Qt 6.8" src="https://img.shields.io/badge/Qt-6.8-227b56?style=flat-square&amp;logo=qt&amp;logoColor=white">
   <img alt="Boost.Asio" src="https://img.shields.io/badge/Network-Boost.Asio-347397?style=flat-square">
   <img alt="gRPC" src="https://img.shields.io/badge/RPC-gRPC-176b68?style=flat-square">
   <br>
@@ -73,19 +73,19 @@
 
 ### 本地开发
 
-准备 Qt 6.5、CMake 3.27+、Ninja、vcpkg、MySQL 和 Redis。创建专用测试库后，可从 `backup/yunjian_clean.sql` 导入只带测试账号的初始状态，或用 `backup/yunjian.sql` 查看已有会话和消息的联调状态。
+准备 Qt 6.8、CMake 3.27+、Ninja、vcpkg、MySQL 和 Redis。创建专用测试库后，可从 `backup/yunjian_clean.sql` 导入只带测试账号的初始状态，或用 `backup/yunjian.sql` 查看已有会话和消息的联调状态。
 
 以下为 Apple Silicon Mac 的构建入口，使用仓库根目录，先将环境变量指向本机安装路径。
 
 ```sh
 export VCPKG_ROOT="$HOME/vcpkg"
-export QT_ROOT="$HOME/Qt/6.5.3/macos"
+export QT_ROOT="$HOME/Qt/6.8.3/macos"
 
 (cd server && cmake --preset macos-clang && cmake --build --preset macos-clang)
 (cd client && cmake --preset macos-clang && cmake --build --preset macos-clang)
 ```
 
-填好各服务的 `config.ini`，启动后端后访问 `http://127.0.0.1:8080/healthz`。客户端可用 Qt Creator 的 Qt 6.5 Kit 打开，或运行 `client/build/macos-clang/bin/yunjian.app`。完整的初始化、启动顺序、Windows 和 Linux 预设见 [构建与本地运行](docs/02-build.md)。
+填好各服务的 `config.ini`，启动后端后访问 `http://127.0.0.1:8080/healthz`。客户端可用 Qt Creator 的 Qt 6.8 Kit 打开，或运行 `client/build/macos-clang/bin/yunjian.app`。完整的初始化、启动顺序、Windows 和 Linux 预设见 [构建与本地运行](docs/02-build.md)。
 
 ### 服务器部署
 
@@ -114,7 +114,7 @@ docker build --platform linux/amd64 \
 
 | 用途 | 平台与工具 | 产物或验证 |
 | --- | --- | --- |
-| 桌面端开发 | macOS 上的 Qt 6.5 / AppleClang，Windows 上的 Qt 6.5 / MinGW | Qt Quick 应用、原生窗口和本地 SQLite |
+| 桌面端开发 | macOS 上的 Qt 6.8 / AppleClang，Windows 上的 Qt 6.8 / MinGW | Qt Quick 应用、原生窗口和本地 SQLite |
 | 服务端开发 | AppleClang、MSVC 或 GCC，依赖由 vcpkg 解析 | 五个服务目标，聊天实例由各自的 INI 部署 |
 | 协议联调 | 专用 MySQL 与 Redis，运行本地的完整服务栈 | CTest 驱动真实网关、聊天与资源连接 |
 | 单机部署 | Linux amd64、Docker Compose | 一套服务、数据库和资源卷，支持源码拉取更新 |

@@ -4,24 +4,41 @@ import YunJian
 // 三个区域入口和本人头像共享纵向位置，列表栏收起也不会改变切页方式。
 
 Rectangle {
+    id: navigation
     required property ChatBridge controller
+    property bool nativeButtonsAtTop: false
 
     color: Theme.spine
 
+    function isDragSpace(point: point): bool {
+        if (!contains(point))
+            return false
+        for (const item of [chatLink, contactsLink, settingsLink, ownAvatar]) {
+            if (item.contains(mapToItem(item, point.x, point.y)))
+                return false
+        }
+        return true
+    }
+
     // 书脊顶端垂下一小段书签：占住左上角，和云笺的气质一致，又不写任何文字
     SpineRibbon {
+        // Mac 从红绿灯下方垂一段短书签，把系统按钮和导航入口隔开。
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 0
-        width: 16
-        height: 38
+        y: navigation.nativeButtonsAtTop ? 43 : 0
+        width: navigation.nativeButtonsAtTop ? 14 : 16
+        height: navigation.nativeButtonsAtTop ? 26 : 38
+        opacity: navigation.nativeButtonsAtTop ? 0.72 : 1
     }
 
     // 两个一级入口带文字标签；顶部不放品牌图标，避免被读成应用 logo
     Column {
-        y: 60
+        width: Math.min(56, navigation.width - 10)
+        y: navigation.nativeButtonsAtTop ? 87 : 60
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: 8
         SideButton {
+            id: chatLink
+            width: parent.width
             kind: "chat"
             showLabel: true
             active: controller.mode === ChatBridge.ChatMode
@@ -29,6 +46,8 @@ Rectangle {
             onClicked: controller.showChatMode()
         }
         SideButton {
+            id: contactsLink
+            width: parent.width
             kind: "contact"
             showLabel: true
             active: controller.mode === ChatBridge.ContactMode
@@ -38,6 +57,7 @@ Rectangle {
     }
 
     SideButton {
+        id: settingsLink
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: ownAvatar.top
         anchors.bottomMargin: 12

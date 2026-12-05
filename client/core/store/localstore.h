@@ -112,7 +112,7 @@ public:
     friend class Singleton<LocalStore>;
     ~LocalStore(); //析构前关闭账号缓存的数据库连接。
 
-    //按账号打开 users/<uid>/chat.db；重复调用同一个 uid 直接复用连接
+    //打开账号目录里的缓存库；重复调用同一个 uid 时复用连接。
     bool Open(int uid);
     void Close(); //退出前调用：先 checkpoint 再关连接，避免 -wal 里留下数据
     bool IsOpen() const; //连接可用且数据结构已经准备好时返回 true。
@@ -179,7 +179,7 @@ public:
     QString HistoryFilePath() const { return _path; } //缓存未打开时为空。
     //在搜索线程另开数据库连接，只读取本机历史。
     static QVector<MessageSearchHit> SearchHistoryFile(
-        const QString &path, int uid, const QString &keyword, qint64 threadId, int limit);
+        const QString &path, const QString &keyword, qint64 threadId, int limit);
 
     //---- 好友与群 ----
     bool SaveFriend(const StoredFriend &item); //只保存资料和关系，成功返回 true。

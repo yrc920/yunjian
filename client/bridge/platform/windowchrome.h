@@ -2,24 +2,26 @@
 #define WINDOWCHROME_H
 
 #include <QObject>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QtQml/qqmlregistration.h>
-#include <QWindow>
 
-//窗口装饰：让系统标题栏与界面外观一致
-//macOS 上隐藏标题栏文字、让标题栏跟随应用的深浅色；内容仍排在标题栏下方，
-//拖拽与红绿灯保持系统默认行为。Windows 保持原生标题栏，这里不做任何事。
-
+//QML 提供拖动区和按钮位置，QWindowKit 负责在系统窗口中识别这些区域。
 class WindowChrome : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
-
 public:
     explicit WindowChrome(QObject *parent = nullptr);
 
-    //把应用当前的深浅色设置交给对应平台的窗口装饰。
-    Q_INVOKABLE void apply(QWindow *window, bool dark);
+    //窗口首次显示前注册一次。Mac 使用 nativeButtons，Windows 使用三个 QML 按钮。
+    Q_INVOKABLE bool setup(QQuickWindow *window, QQuickItem *dragArea, QQuickItem *nativeButtons,
+        QQuickItem *minimize, QQuickItem *maximize, QQuickItem *close);
+    Q_INVOKABLE void setDark(QQuickWindow *window, bool dark); //同步 Windows 的原生边框外观。
+
+private:
+    bool available() const; //只有 Cocoa 或 Windows 窗口才启用自定义外框。
 };
 
 #endif // WINDOWCHROME_H

@@ -21,12 +21,12 @@ Item {
         // 折纸角色只在输入区给反馈：聚焦、遮眼与忙碌都不影响表单可用性
         Item {
             width: parent.width
-            height: 98
+            height: 84
 
             PaperCompanion {
                 anchors.centerIn: parent
-                width: 140
-                height: 98
+                width: 120
+                height: 84
                 attentive: emailInput.inputFocused
                 hiding: passwordInput.inputFocused && !passwordInput.reveal
                 revealing: passwordInput.inputFocused && passwordInput.reveal

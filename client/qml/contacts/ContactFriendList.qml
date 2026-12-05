@@ -240,9 +240,6 @@ ListView {
             anchors.verticalCenter: parent.verticalCenter
             source: model.icon
             name: model.displayName
-            Behavior on x {
-                NumberAnimation { duration: friendsList.indexDragging ? 0 : 180; easing.type: Easing.OutCubic }
-            }
         }
         Column {
             anchors.left: friendAvatar.right

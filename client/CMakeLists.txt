@@ -2,7 +2,7 @@
 
 #  YunJian Client — 聊天客户端（Qt6 桌面程序）
 #
-#  技术栈: Qt 6.5 (Core / Gui / Network / Quick / QuickControls2 / QuickDialogs2) + C++17
+#  技术栈: Qt 6.8 (Core / Gui / Network / Quick / QuickControls2 / QuickDialogs2) + C++17
 #
 #  目标划分（库边界由链接器强制，不靠自觉）:
 #    yunjian_core  静态库：core/ 业务与数据 + network/ HTTP/TCP 传输
@@ -13,41 +13,44 @@
 #  （Q_PROPERTY / Q_INVOKABLE / QAbstractListModel）。
 #
 #  构建入口（两条路径共用本文件）:
-#    1) Qt Creator：选择 Qt 6.5 Kit 打开工程，Kit 自动注入编译器与 Qt 路径
+#    1) Qt Creator：选择 Qt 6.8 Kit 打开工程，Kit 自动注入编译器与 Qt 路径
 #    2) 命令行：cmake --preset <平台预设> && cmake --build --preset <平台预设>
 #       三平台均为单配置生成器（Ninja），Debug/Release 由预设区分
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.27)
 
 # 编译器（跨平台统一由 Kit 或系统提供）：macOS/Linux 使用系统 clang/gcc，
-# 无需任何设置；Windows 使用 Qt 安装包自带的 MinGW 11.2（mingw1120_64），
+# 无需任何设置；Windows 使用 Qt 6.8 配套的 MinGW-w64 13.1（mingw1310_64），
 # 两种来源任选其一，互不覆盖：
-#  1) Qt Creator：选择 Qt 6.5 MinGW Kit 打开工程，Kit 直接指定编译器
+#  1) Qt Creator：选择 Qt 6.8 MinGW Kit 打开工程，Kit 直接指定编译器
 #  2) 命令行/VSCode：QT_MINGW_ROOT 环境变量（在 project() 之前设置）
 # 注意：Windows 端不使用 MSVC——Qt 官方安装包的 Windows 桌面套件是
 # MinGW 构建，与 MSVC 编译出的库 ABI 不兼容，两者不能混用。
-if(WIN32 AND NOT CMAKE_CXX_COMPILER)
+if(CMAKE_HOST_WIN32 AND NOT CMAKE_CXX_COMPILER AND NOT CMAKE_TOOLCHAIN_FILE)
     if(NOT DEFINED ENV{QT_MINGW_ROOT})
         message(FATAL_ERROR
             "未指定 Windows 编译器，两种方式任选其一：\n"
-            "  1) Qt Creator：选择 Qt 6.5 MinGW Kit 打开工程\n"
-            "  2) 命令行/VSCode：setx QT_MINGW_ROOT \"D:\\Qt\\Tools\\mingw1120_64\"\n"
-            "     （必须是与 Qt 6.5 配套的 MinGW 11.2，即 Qt 自带 mingw1120_64，\n"
-            "      其他版本 ABI 不兼容），设置后重新打开 VSCode 再 configure。")
+            "  1) Qt Creator：选择 Qt 6.8 MinGW Kit 打开工程\n"
+            "  2) 命令行/VSCode：setx QT_MINGW_ROOT \"D:\\Qt\\Tools\\mingw1310_64\"\n"
+            "     请使用与 Qt 6.8 配套的 MinGW-w64 13.1，设置后重新打开终端。")
     endif()
     set(CMAKE_C_COMPILER "$ENV{QT_MINGW_ROOT}/bin/gcc.exe")
     set(CMAKE_CXX_COMPILER "$ENV{QT_MINGW_ROOT}/bin/g++.exe")
 endif()
 
 # Windows 的 EXE 图标由同一套 MinGW 工具链的 windres 嵌入。
-if(WIN32 AND NOT CMAKE_RC_COMPILER AND NOT DEFINED ENV{RC})
+if(CMAKE_HOST_WIN32 AND NOT CMAKE_RC_COMPILER AND NOT DEFINED ENV{RC})
     get_filename_component(YUNJIAN_MINGW_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
     find_program(CMAKE_RC_COMPILER NAMES windres.exe windres
         HINTS "${YUNJIAN_MINGW_BIN}" "$ENV{QT_MINGW_ROOT}/bin")
 endif()
 
+# 用 Qt 6.8 的最低系统版本作为默认部署目标，避免新 Xcode 把发布包限制在构建机版本。
+if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment version" FORCE)
+endif()
 project(yunjian VERSION 1.2.0 LANGUAGES C CXX)
 
-# macOS 的窗口装饰要调用 AppKit，单独开 Objective-C++；Windows 侧只有空实现
+# QWindowKit 的 Cocoa 实现使用 Objective-C++。
 if(APPLE)
     enable_language(OBJCXX)
 endif()
@@ -76,21 +79,29 @@ else()
 endif()
 
 # ---------- 查找 Qt（Windows/macOS/Linux 通用）----------
-# Qt 安装路径两种来源（任选其一，互不覆盖）：
-#  1) Qt Creator：选择本机 Qt 6.5 Kit（三平台通用），Kit 自动注入 CMAKE_PREFIX_PATH
-#  2) 命令行/VSCode：QT_ROOT 环境变量
-find_package(Qt6 6.5 QUIET COMPONENTS Core Gui Widgets Network Quick QuickControls2 QuickDialogs2 Multimedia)
-if(NOT Qt6_FOUND AND DEFINED ENV{QT_ROOT})
-    list(APPEND CMAKE_PREFIX_PATH "$ENV{QT_ROOT}")
-    find_package(Qt6 6.5 QUIET COMPONENTS Core Gui Widgets Network Quick QuickControls2 QuickDialogs2 Multimedia)
+# Qt Creator 由 Kit 指定 Qt；命令行可指定 Qt6_DIR 或在查找之前提供 QT_ROOT。
+if(DEFINED ENV{QT_ROOT})
+    list(PREPEND CMAKE_PREFIX_PATH "$ENV{QT_ROOT}")
 endif()
-if(NOT Qt6_FOUND)
-    message(FATAL_ERROR
-        "找不到 Qt 6.5（Core/Gui/Widgets/Network/Quick/QuickControls2/QuickDialogs2），两种方式任选其一：\n"
-        "  1) Qt Creator：选择本机 Qt 6.5 Kit 打开工程\n"
-        "  2) 命令行/VSCode：设置 QT_ROOT 环境变量\n"
-        "       macOS/Linux: export QT_ROOT=~/Qt/6.5.3/macos\n"
-        "       Windows:      setx QT_ROOT D:\\Qt\\6.5.3\\mingw_64")
+find_package(Qt6 6.8 REQUIRED COMPONENTS
+    Core Gui Widgets Network Qml Quick QuickControls2 QuickDialogs2 Multimedia)
+qt_policy(SET QTP0004 NEW)
+
+# Qt 6.8.3 的旧预编译包会传递 AGL。只有当前 SDK 确实无法链接 AGL 时才去掉该项。
+if(APPLE AND TARGET WrapOpenGL::WrapOpenGL)
+    get_target_property(qt_gl_frameworks WrapOpenGL::WrapOpenGL INTERFACE_LINK_LIBRARIES)
+    set(agl_link_item "(^-framework[ ]+AGL$|/AGL\\.framework(/.*)?$)")
+    set(agl_frameworks ${qt_gl_frameworks})
+    list(FILTER agl_frameworks INCLUDE REGEX "${agl_link_item}")
+    if(agl_frameworks)
+        include(CheckLinkerFlag)
+        check_linker_flag(CXX "LINKER:-framework,AGL" YUNJIAN_SDK_HAS_AGL)
+        if(NOT YUNJIAN_SDK_HAS_AGL)
+            list(FILTER qt_gl_frameworks EXCLUDE REGEX "${agl_link_item}")
+            set_property(TARGET WrapOpenGL::WrapOpenGL PROPERTY
+                INTERFACE_LINK_LIBRARIES "${qt_gl_frameworks}")
+        endif()
+    endif()
 endif()
 
 include(cmake/Core.cmake)

@@ -1,6 +1,6 @@
 # 02 · 本地运行
 
-用预设构建时，两端都需要 CMake 3.27 或更新版本。桌面端需要包含 Quick、Quick Controls、Multimedia 和 SQLite 驱动的 Qt 6.5 开发环境，服务端依赖通过 [vcpkg 清单](../server/vcpkg.json) 安装。本地先准备 MySQL 和 Redis，可以复用 Docker 中已有的实例。
+用预设构建时，两端都需要 CMake 3.27 或更新版本。桌面端使用 Qt 6.8，包含 Qt Quick、Quick Controls、Quick Dialogs 和 Multimedia，运行测试时还需要 Qt Test。加密 SQLite 和 QWindowKit 随仓库编译。服务端依赖通过 [vcpkg 清单](../server/vcpkg.json) 安装，本地可复用 Docker 中已有的 MySQL 和 Redis。
 
 ## 1. 准备数据库
 
@@ -46,25 +46,28 @@ curl -fsS http://127.0.0.1:8080/healthz
 
 ## 3. 构建并启动桌面端
 
-Qt Creator 可以直接打开 [客户端 CMakeLists.txt](../client/CMakeLists.txt)，选用本机的 Qt 6.5 Kit。也可以从仓库根目录运行下面的命令。
+Qt Creator 可以直接打开 [客户端 CMakeLists.txt](../client/CMakeLists.txt)，选用本机的 Qt 6.8.3 Kit。macOS 和 Windows 使用 QWindowKit，需要该 Kit 的 Qt Core、Gui 和 Quick 私有头文件。首次升级时使用新的构建目录，避免复用旧 Kit 的 CMake 缓存。
 
 ```sh
-export QT_ROOT="$HOME/Qt/6.5.3/macos"
+export QT_ROOT="$HOME/Qt/6.8.3/macos"
 cd client
-cmake --preset macos-clang
-cmake --build --preset macos-clang
-open build/macos-clang/bin/yunjian.app
+cmake --preset macos-clang -B build/macos-qt68 -DQt6_DIR="$QT_ROOT/lib/cmake/Qt6"
+cmake --build build/macos-qt68
+open build/macos-qt68/bin/yunjian.app
 ```
 
 本机的默认网关是 `http://127.0.0.1:8080`。修改网关时，在 `client/` 中把 `config.ini.example` 复制为 `config.ini` 后填写。macOS 的产物配置位于应用包的 `Contents/Resources/config.ini`，Windows 的配置位于可执行文件旁。完成构建后，可以注册测试账号，或用已有的测试账号登录。
 
-macOS 发布时，从干净的 Release 构建目录生成应用包，先核对包内的网关地址和 TLS 设置，再在 `client/` 下部署 Qt 框架和 QML 插件。`-appstore-compliant` 会跳过云笺用不到的 ODBC 和 PostgreSQL 驱动。
+macOS 的默认部署目标为 12.0。旧 Qt 6.8.3 安装包可能会向应用传递 `AGL` 链接项，配置会先验证当前 SDK 能否链接 AGL，再决定是否移除该项。发布时从新的 Release 目录生成应用包，并用同一个 Kit 的 `macdeployqt` 收齐 Qt、QML 和 FFmpeg 依赖。
 
 ```sh
-"$QT_ROOT/bin/macdeployqt" build/macos-clang-release/bin/yunjian.app -qmldir=qml -appstore-compliant
+cmake --preset macos-clang-release -B build/macos-qt68-release -DQt6_DIR="$QT_ROOT/lib/cmake/Qt6"
+cmake --build build/macos-qt68-release
+app=build/macos-qt68-release/bin/yunjian.app
+"$QT_ROOT/bin/macdeployqt" "$app" -qmldir=qml -appstore-compliant
 ```
 
-配置应在签名前写好，签名后改动包内资源会使校验失败。
+如果部署工具复制了 Mimer SQL 插件并提示缺少 `libmimerapi`，签名前从应用包的 `Contents/PlugIns/sqldrivers/` 移除 `libqsqlmimer.dylib`。本地缓存使用已链接进应用的加密 SQLite。签名前同时核对包内的网关和 TLS 配置，并在打包完成后检查多媒体插件及其依赖。[Qt macOS 部署](https://doc.qt.io/qt-6.8/macos-deployment.html)
 
 ## 各平台预设
 
@@ -76,7 +79,7 @@ macOS 发布时，从干净的 Release 构建目录生成应用包，先核对�
 | 桌面端 | macOS · AppleClang、Ninja | `macos-clang` / `macos-clang-release` | 同配置预设 |
 | 桌面端 | Windows x64 · Qt 套件的 MinGW、Ninja | `windows-mingw` / `windows-mingw-release` | 同配置预设 |
 
-Windows 桌面端通过命令行构建时，在当前 PowerShell 会话将 `QT_ROOT` 指向 Qt 的 `mingw_64` 目录，将 `QT_MINGW_ROOT` 指向配套的 `Tools\mingw1120_64`。Windows 服务端使用 `VCPKG_ROOT`，多配置产物在对应服务目录的 `Debug/` 或 `Release/` 中。查看完整配置和运行平台条件时，分别在 `client/`、`server/` 内执行 `cmake --list-presets`。
+Windows 桌面端通过命令行构建时，在当前 PowerShell 会话将 `QT_ROOT` 指向 Qt 6.8.3 的 `mingw_64` 目录，将 `QT_MINGW_ROOT` 指向配套的 `Tools\mingw1310_64`，也就是 MinGW-w64 13.1。Windows 服务端使用 `VCPKG_ROOT`，多配置产物在对应服务目录的 `Debug/` 或 `Release/` 中。[Qt 6.8 Windows 工具链](https://doc.qt.io/qt-6.8/windows.html)
 
 下一步可参考 [测试与验收](14-testing.md) 或 [Docker 部署](12-deployment.md)。
 
@@ -102,7 +105,7 @@ docker exec -i mysql-dev sh -c \
 | 原生服务端 | 单配置在 `server/build/<预设>/bin/<服务目录>/`，MSVC 多配置目标还有配置名子目录 |
 | 聊天实例 | `ChatServer/`、`ChatServer2/` 内均运行 ChatServer 可执行文件，实例名与端口由各自 INI 决定 |
 | macOS 桌面端 | `client/build/<预设>/bin/yunjian.app`，环境配置在应用包内 |
-| Windows 桌面端 | `client/build/<预设>/bin/yunjian.exe`，如构建机找到 `windeployqt`，构建规则会调用它部署依赖 |
+| Windows 桌面端 | `client/build/<预设>/bin/yunjian.exe`，使用当前 Qt Kit 提供的 `windeployqt` 部署依赖 |
 | 测试 | 在相应项目目录用 `ctest --list-presets` 查预设，也可用 `ctest --test-dir <构建目录> -N` 核对已注册用例 |
 
 后台也可以按服务目标构建，例 `cmake --build --preset macos-clang --target ChatServer`。只改了 INI 时，检查运行目录中的副本。新增聊天实例依赖实例配置目录的 `.ini` 文件，还需配套更新 StatusServer 白名单和其他内部调用方。 [配置参考](05-configuration.md)

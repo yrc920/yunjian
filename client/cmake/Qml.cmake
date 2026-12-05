@@ -3,6 +3,7 @@
 set(YUNJIAN_QML_FILES
     # app
     qml/app/WorkspaceNavigation.qml
+    qml/app/WindowHeader.qml
     qml/app/Main.qml
     qml/app/ChatWindow.qml
     qml/app/WorkspaceLookup.qml
