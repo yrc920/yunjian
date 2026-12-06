@@ -20,20 +20,22 @@ Rectangle {
         return true
     }
 
-    // 书脊顶端垂下一小段书签：占住左上角，和云笺的气质一致，又不写任何文字
+    // macOS 的书签从红绿灯下方起笔，其它平台从侧栏上沿垂下。
     SpineRibbon {
-        // Mac 从红绿灯下方垂一段短书签，把系统按钮和导航入口隔开。
+        id: ribbon
         anchors.horizontalCenter: parent.horizontalCenter
-        y: navigation.nativeButtonsAtTop ? 43 : 0
+        y: navigation.nativeButtonsAtTop ? 38 : 0
         width: navigation.nativeButtonsAtTop ? 14 : 16
-        height: navigation.nativeButtonsAtTop ? 26 : 38
+        height: navigation.nativeButtonsAtTop ? 40 : 46
         opacity: navigation.nativeButtonsAtTop ? 0.72 : 1
     }
 
     // 两个一级入口带文字标签；顶部不放品牌图标，避免被读成应用 logo
     Column {
+        id: mainLinks
         width: Math.min(56, navigation.width - 10)
-        y: navigation.nativeButtonsAtTop ? 87 : 60
+        anchors.top: ribbon.bottom
+        anchors.topMargin: 16
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: 8
         SideButton {
@@ -58,6 +60,7 @@ Rectangle {
 
     SideButton {
         id: settingsLink
+        width: mainLinks.width
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: ownAvatar.top
         anchors.bottomMargin: 12

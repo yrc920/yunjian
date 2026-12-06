@@ -37,6 +37,8 @@ bool WindowChrome::setup(QQuickWindow *window, QQuickItem *dragArea, QQuickItem 
     agent->setTitleBar(dragArea);
 #ifdef Q_OS_MACOS
     agent->setWindowAttribute(QStringLiteral("no-system-buttons"), false);
+    //收紧红绿灯之间的空隙，让整组按钮在书脊上居中，保留系统按钮的尺寸和行为。
+    agent->setWindowAttribute(QStringLiteral("system-button-gap"), 4);
     agent->setSystemButtonArea(nativeButtons); //位置随页面布局变化，按钮本身由 Cocoa 绘制。
     Q_UNUSED(minimize);
     Q_UNUSED(maximize);

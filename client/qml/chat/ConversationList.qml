@@ -174,10 +174,10 @@ ListView {
         }
 
         Rectangle {
-            x: 8
+            x: (parent.width - width) / 2
             y: conversationList.compactIndex ? 4 : 2
-            width: conversationList.compactIndex ? convRow.width - 16 : parent.width - 16
-            height: conversationList.compactIndex ? 48 : parent.height - 4
+            width: conversationList.compactIndex ? Theme.compactIndexTileSize : parent.width - 16
+            height: conversationList.compactIndex ? width : parent.height - 4
             radius: Theme.panelRadius
             color: convRow.chosen ? Theme.panelBg : "transparent"
             border.width: convRow.chosen ? 1 : 0
@@ -328,7 +328,7 @@ ListView {
         // 未读：免打扰的群只显示一个小圆点，不报数字（和微信一致）
         Rectangle {
             visible: model.unread > 0 && !model.muted
-            x: convAvatar.x + convAvatar.width - 9
+            x: Math.min(convAvatar.x + convAvatar.width - 9, parent.width - width - 4)
             y: convAvatar.y - 3
             width: Math.max(18, convUnread.implicitWidth + 10)
             height: 18

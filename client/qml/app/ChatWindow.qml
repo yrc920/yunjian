@@ -83,7 +83,7 @@ Item {
         compactMode = compactIndex ? (width < 780 ? 0 : -1) : 1
         indexAnimTimer.restart()
     }
-    // 分隔条与把手共用一套拖动：从 60 的头像条也能直接拖出来
+    // 分隔条与把手共用一套拖动，头像条收起时也能直接拖开。
     function beginIndexDrag(sceneX) {
         indexDragStartX = sceneX // 记住拖动起点和当前栏宽，移动距离都从这两个初值计算。
         indexDragStartWidth = indexPanelWidth
@@ -740,7 +740,7 @@ Item {
                     spacing: 4
 
                     Rectangle {
-                        width: 30
+                        width: 26
                         height: 30
                         radius: Theme.controlRadius
                         color: root.contactTab === 0 ? Theme.panelBg
@@ -767,7 +767,7 @@ Item {
                     }
 
                     Rectangle {
-                        width: 30
+                        width: 26
                         height: 30
                         radius: Theme.controlRadius
                         color: root.contactTab === 1 ? Theme.panelBg
@@ -1081,8 +1081,8 @@ Item {
 
                 Rectangle {
                     anchors.centerIn: parent
-                    width: 48
-                    height: 48
+                    width: Theme.compactIndexTileSize
+                    height: width
                     radius: 12
                     color: compactFriendArea.containsMouse || compactNewFriend.activeFocus
                         || root.visiblePane === ChatBridge.ApplyFriendPage ? Theme.selected : Theme.panelAlt

@@ -201,10 +201,10 @@ ListView {
         // 避免在一张每天要扫很多遍的列表里出现不可逆操作
 
         Rectangle {
-            x: 8
+            x: (parent.width - width) / 2
             y: friendsList.compactIndex ? 4 : 2
-            width: friendsList.compactIndex ? friendRow.width - 16 : parent.width - 16
-            height: friendsList.compactIndex ? 48 : parent.height - 4
+            width: friendsList.compactIndex ? Theme.compactIndexTileSize : parent.width - 16
+            height: friendsList.compactIndex ? width : parent.height - 4
             radius: Theme.panelRadius
             color: friendRow.chosen ? Theme.panelBg : "transparent"
             border.width: friendRow.chosen ? 1 : 0

@@ -79,11 +79,11 @@ Item {
         Flickable {
             id: scroll
             anchors.fill: parent
-            anchors.topMargin: root.backVisible ? 48 : 12
-            anchors.bottomMargin: 16
+            anchors.topMargin: root.backVisible ? 42 : 12
+            anchors.bottomMargin: 12
             clip: true
             contentWidth: width
-            contentHeight: Math.max(height, column.y + column.height + 16)
+            contentHeight: Math.max(height, column.y + column.height + 8)
             interactive: contentHeight > height
             boundsBehavior: Flickable.StopAtBounds
             onHeightChanged: Qt.callLater(root.revealFocusedControl)
@@ -93,7 +93,8 @@ Item {
                 id: column
                 width: root.contentWidth
                 x: (scroll.width - width) / 2
-                y: Math.max(8, (scroll.height - height - 16) / 2)
+                // 正常高度上下均分留白。内容变长时从顶部开始滚动。
+                y: Math.max(8, (scroll.height - height) / 2)
                 spacing: 0
             }
         }

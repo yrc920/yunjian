@@ -13,6 +13,10 @@ Window {
     title: "云笺"
     color: shell.page === "chat" ? Theme.desk : Theme.panelBg
 
+    // 三个认证页共享窗宽和内容高度，窗口按钮占用的高度另计。
+    readonly property int authWidth: 384
+    readonly property int authHeight: 520
+
     // 通知点击后要回到哪条会话；关闭到托盘时用 quitting 区分"隐藏"和"真退出"
     property int notifyThread: 0
     property int notifyKind: 1
@@ -119,14 +123,14 @@ Window {
         return "Login.qml"
     }
     function showPage(name) {
-        // 切页前先解除上一页的固定尺寸，否则聊天页会被认证页的 420 宽卡住
+        // 切页前解除固定尺寸，让聊天页恢复用户保存的窗口大小。
         maximumWidth = 16777215
         maximumHeight = 16777215
         const areaX = Screen.availableX || 0
         const areaY = Screen.availableY || 0
         const areaW = Screen.availableWidth > 0 ? Screen.availableWidth : Screen.width
         const areaH = Screen.availableHeight > 0 ? Screen.availableHeight : Screen.height
-        const limitW = Math.max(420, areaW - 16)
+        const limitW = Math.max(window.authWidth, areaW - 16)
         const limitH = Math.max(480, areaH - 16)
         const enteringChat = name === "chat" && lastPage !== "chat"
         if (name === "chat") {
@@ -156,14 +160,13 @@ Window {
             // 否则多显示器下会被“居中”到另一块屏
             if (visibility === Window.Maximized || visibility === Window.FullScreen)
                 showNormal()
-            // 定高的是表单可用区。内绘外框的高度另算，注册页底部按钮才不会被挤出视口。
-            const pageH = Math.min(560 + chrome.contentInset, limitH)
+            const pageH = Math.min(window.authHeight + chrome.contentInset, limitH)
             const enteringAuth = lastPage === "" || lastPage === "chat"
-            minimumWidth = 420
+            minimumWidth = window.authWidth
             minimumHeight = pageH
-            maximumWidth = 420
+            maximumWidth = window.authWidth
             maximumHeight = pageH
-            width = 420
+            width = window.authWidth
             height = pageH
             if (enteringAuth) {
                 x = areaX + Math.max(0, (areaW - width) / 2)

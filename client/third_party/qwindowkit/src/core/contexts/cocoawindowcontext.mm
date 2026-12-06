@@ -285,6 +285,11 @@ namespace QWK {
             });
         }
 
+        void setSystemButtonGap(int gap) {
+            systemButtonGap = gap;
+            updateSystemButtonRect();
+        }
+
         void updateSystemButtonRect() {
             const auto callback = screenRectCallback.snapshot();
             const auto alive = lifetimeToken;
@@ -325,10 +330,13 @@ namespace QWK {
             }
             int titlebarHeight = titlebar.frame.size.height;
 
-            // The gap between two adjacent buttons, which can only be measured when at least
-            // two of them are present. With fewer there is nothing to spread out anyway.
+            const auto width = refButton.frame.size.width;
+            const auto height = refButton.frame.size.height;
+            // An explicit gap measures the empty space between native button frames.
             CGFloat spacing = 0;
-            if (leftButton && midButton) {
+            if (systemButtonGap >= 0) {
+                spacing = width + systemButtonGap;
+            } else if (leftButton && midButton) {
                 spacing = midButton.frame.origin.x - leftButton.frame.origin.x;
             } else if (midButton && rightButton) {
                 spacing = rightButton.frame.origin.x - midButton.frame.origin.x;
@@ -336,25 +344,17 @@ namespace QWK {
                 spacing = (rightButton.frame.origin.x - leftButton.frame.origin.x) / 2;
             }
 
-            auto width = refButton.frame.size.width;
-            auto height = refButton.frame.size.height;
-
             auto viewSize = nsview.frame.size;
             const QRect area = callback(QSize(viewSize.width, titlebarHeight));
             // A Quick area can be detached, destroyed or moved to another window.
             // Keep the existing native layout until the callback has a usable host area.
             if (area.isEmpty() || !isCurrent())
                 return;
-            QPoint center = area.center();
 
-            // The origin of the NSWindow coordinate system is in the lower left corner, we
-            // do the necessary transformations
-            center.ry() = titlebarHeight - center.y();
-
-            // Mid button
-            NSPoint centerOrigin = {
-                center.x() - width / 2,
-                center.y() - height / 2,
+            // Cocoa's y origin is at the bottom. Center x within the button area.
+            const NSPoint centerOrigin = {
+                area.x() + (area.width() - width) / 2,
+                titlebarHeight - area.center().y() - height / 2,
             };
 
             const auto moveButton = [](NSButton *button, NSPoint origin) {
@@ -840,6 +840,7 @@ namespace QWK {
         bool checkButton = true;
         bool updatingSystemButtonRect = false;
         bool systemButtonRectUpdatePending = false;
+        int systemButtonGap = -1; // Use the native spacing by default.
         quint64 buttonVisibilityRevision = 0;
         Private::ScreenRectCallbackState screenRectCallback;
 
@@ -1101,6 +1102,15 @@ namespace QWK {
 #endif
                 return false;
             ensureWindowProxy(m_windowId)->setSystemButtonVisible(!attribute.toBool());
+            return true;
+        }
+
+        if (key == QStringLiteral("system-button-gap")) {
+            bool ok = false;
+            const int gap = attribute.toInt(&ok);
+            if (!ok || gap < 0)
+                return false;
+            ensureWindowProxy(m_windowId)->setSystemButtonGap(gap);
             return true;
         }
 

@@ -245,11 +245,11 @@ ListView {
             visible: !model.header
 
             Rectangle {
-                x: 8
+                x: (parent.width - width) / 2
                 y: groupsList.compactIndex ? 4 : 2
-                width: groupsList.compactIndex ? groupRow.width - 16 : parent.width - 16
-                height: groupsList.compactIndex ? 48 : parent.height - 4
-                radius: 10
+                width: groupsList.compactIndex ? Theme.compactIndexTileSize : parent.width - 16
+                height: groupsList.compactIndex ? width : parent.height - 4
+                radius: groupsList.compactIndex ? Theme.panelRadius : 10
                 color: groupRow.chosen ? Theme.panelBg : "transparent"
                 border.width: groupRow.chosen ? 1 : 0
                 border.color: Theme.line

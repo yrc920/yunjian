@@ -166,10 +166,11 @@ QtObject {
     readonly property int buttonHeight: 44
     readonly property int toolbarHeight: 64
     readonly property int listRowHeight: 64
-    // 常规导航和窄窗索引共用紧凑尺度，macOS 多留一点宽度给三个原生按钮。
-    readonly property int sidebarWidth: 60
-    readonly property int macosSidebarWidth: 72
-    readonly property int compactIndexWidth: 60
+    // macOS 左栏需要容纳三个原生窗口按钮，窄窗索引栏只保留图标和头像。
+    readonly property int sidebarWidth: 56
+    readonly property int macosSidebarWidth: 68
+    readonly property int compactIndexTileSize: 48 // 40 的头像四周各留 4。
+    readonly property int compactIndexWidth: compactIndexTileSize + 16
     readonly property int indexWidth: 288
     readonly property color focusRing: dark ? "#89B9E8" : "#2E6EA1"
 }
