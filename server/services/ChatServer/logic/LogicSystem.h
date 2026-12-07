@@ -142,15 +142,14 @@ private:
 	//按 UID 游标分页返回当前用户的好友。
 	void ListFriends(std::shared_ptr<CSession> session, const short&, const Json::Value& root);
 
-	//逻辑线程数：4 个分片足以覆盖几千并发，又不至于让会话热点行争用过度。
-	//分片键是会话ID，保证同一连接的消息按到达顺序处理
+	//按连接 ID 分派到固定分片，同一条连接的请求按到达顺序处理。
 	static constexpr std::size_t kLogicShards = 4;
 	std::vector<std::thread> _workers; //每个分片各自运行一条消费线程。
 	//同一连接的请求按到达顺序进入固定队列。
 	std::array<std::queue<std::shared_ptr<LogicNode>>, kLogicShards> _msg_ques;
 	std::array<std::mutex, kLogicShards> _mutexes; //接入线程与消费线程共同访问队列时使用。
 	std::array<std::condition_variable, kLogicShards> _consumes; //队列从空变为非空时唤醒对应分片。
-	std::atomic<bool> _b_stop; //停服标志，所有分片共享
+	std::atomic<bool> _b_stop{false}; //停服标志，所有分片共享。
 
 	//同一 uid 的登录必须串行：分片后两个并发登录可能各自拿到租约，
 	//低 epoch 的请求如果后写 UserMgr，会把新会话的映射覆盖掉。
@@ -171,7 +170,7 @@ private:
 	std::deque<std::function<void()>> _delivery_queue; //已写库消息衍生出的待投递任务。
 	std::mutex _delivery_mutex; //保护实时投递队列以及停止状态。
 	std::condition_variable _delivery_cv; //有任务或开始停服时唤醒投递线程。
-	bool _delivery_stop; //置位后不接受新的实时投递任务。
+	bool _delivery_stop = false; //置位后不接受新的实时投递任务。
 
 	//消息ID到处理函数的映射表，用于根据消息ID分发消息到对应的处理函数
 	std::map<short, FunCallBack> _fun_callbacks;

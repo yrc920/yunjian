@@ -273,9 +273,8 @@ LogicSystem::LogicSystem()
 		        std::chrono::steady_clock::now() - ProcessStartTime())
 		            .count());
 
-		connection->_response.set(http::field::content_type, "application/json");
 		connection->SetResult(healthy ? http::status::ok : http::status::service_unavailable);
-		beast::ostream(connection->_response.body()) << JsonToCompact(root);
+		WriteJson(connection, root);
 		return true;
 	});
 

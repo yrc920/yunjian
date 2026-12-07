@@ -1,5 +1,4 @@
-#include <QByteArray>
-#include <QString>
+#include "cachekey.h"
 
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <Security/Security.h>
@@ -31,7 +30,7 @@ QByteArray readKey(NSMutableDictionary *query, OSStatus &status)
 }
 }
 
-QByteArray ReadMacProtectedKey(const QString &account, const QByteArray &initialKey)
+QByteArray cache_key::ReadMacProtectedKey(const QString &account, const QByteArray &initialKey)
 {
     @autoreleasepool {
         auto *query = keyQuery(account);
@@ -42,7 +41,8 @@ QByteArray ReadMacProtectedKey(const QString &account, const QByteArray &initial
 
         //仅首次使用时创建设备专用项，之后由同一签名身份随系统解锁读取。
         [query removeObjectForKey:(__bridge id)kSecReturnData];
-        query[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
+        query[(__bridge id)kSecAttrAccessible] =
+            (__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
         query[(__bridge id)kSecValueData] = [NSData dataWithBytes:initialKey.constData()
                                                         length:initialKey.size()];
         status = SecItemAdd((__bridge CFDictionaryRef)query, nullptr);
@@ -52,7 +52,7 @@ QByteArray ReadMacProtectedKey(const QString &account, const QByteArray &initial
     }
 }
 
-bool DeleteMacProtectedKey(const QString &account)
+bool cache_key::DeleteMacProtectedKey(const QString &account)
 {
     @autoreleasepool {
         const auto status = SecItemDelete((__bridge CFDictionaryRef)keyQuery(account));

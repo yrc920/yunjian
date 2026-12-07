@@ -85,7 +85,7 @@ export QT_ROOT="$HOME/Qt/6.8.3/macos"
 (cd client && cmake --preset macos-clang && cmake --build --preset macos-clang)
 ```
 
-填好各服务的 `config.ini`，启动后端后访问 `http://127.0.0.1:8080/healthz`。客户端可用 Qt Creator 的 Qt 6.8 Kit 打开，或运行 `client/build/macos-clang/bin/yunjian.app`。完整的初始化、启动顺序、Windows 和 Linux 预设见 [构建与本地运行](docs/02-build.md)。
+填好各服务的 `config.ini`，启动后端后访问 `http://127.0.0.1:8080/healthz`。客户端可在 Qt Creator 中打开 `client/CMakeLists.txt`，也可运行 `client/build/macos-clang/bin/yunjian.app`。工具链、环境变量和各平台的构建步骤见 [构建与本地运行](docs/02-build.md)。
 
 ### 服务器部署
 

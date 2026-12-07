@@ -46,24 +46,62 @@ curl -fsS http://127.0.0.1:8080/healthz
 
 ## 3. 构建并启动桌面端
 
-Qt Creator 可以直接打开 [客户端 CMakeLists.txt](../client/CMakeLists.txt)，选用本机的 Qt 6.8.3 Kit。macOS 和 Windows 使用 QWindowKit，需要该 Kit 的 Qt Core、Gui 和 Quick 私有头文件。首次升级时使用新的构建目录，避免复用旧 Kit 的 CMake 缓存。
+桌面端提供 macOS 和 Windows 预设。先安装 CMake、Ninja 和 Qt SDK，并确认所选 Qt 版本包含 QWindowKit 需要的 Core、Gui 和 Quick 私有头文件。macOS 使用 Xcode 的 AppleClang，Windows 使用与 Qt 套件配套的 MinGW-w64。
+
+### 命令行环境
+
+将 `QT_ROOT` 指向本机 Qt SDK 的平台目录，并让 `cmake` 和 `ninja` 能从当前进程的 `PATH` 找到。已使用 Homebrew Ninja 时，`command -v ninja` 应能显示它的位置。使用 Qt 安装器提供的 Ninja 时，将它的目录加入 `PATH`。下列路径是示例，按实际安装位置填写。
 
 ```sh
 export QT_ROOT="$HOME/Qt/6.8.3/macos"
+export PATH="$HOME/Qt/Tools/Ninja:$PATH"
 cd client
-cmake --preset macos-clang -B build/macos-qt68 -DQt6_DIR="$QT_ROOT/lib/cmake/Qt6"
-cmake --build build/macos-qt68
-open build/macos-qt68/bin/yunjian.app
+cmake --preset macos-clang
+cmake --build --preset macos-clang
+open build/macos-clang/bin/yunjian.app
 ```
+
+Windows 在当前 PowerShell 会话设置 Qt 与 MinGW-w64 的安装目录。
+
+```powershell
+$env:QT_ROOT = 'D:\Qt\6.8.3\mingw_64'
+$env:QT_MINGW_ROOT = 'D:\Qt\Tools\mingw1310_64'
+$env:Path = "$env:QT_MINGW_ROOT\bin;D:\Qt\Tools\Ninja;$env:Path"
+Set-Location client
+cmake --preset windows-mingw
+cmake --build --preset windows-mingw
+```
+
+### 在 Qt Creator 里打开工程
+
+直接打开 `client/CMakeLists.txt` 时，可以选择已配置的 Qt Kit。通过 Finder 或 Dock 启动 Qt Creator 时，应用使用图形会话的环境，终端里的 `export` 不会随之生效。要从 Dock 导入共享 Ninja 预设，在 Qt Creator 的 **首选项 → 环境 → 系统 → Environment → Change…** 中添加下列变量。路径换成本机 SDK 与 Ninja 的实际位置，`=+` 会把目录加到变量开头。[Qt Creator 环境变量说明](https://doc.qt.io/qtcreator/creator-faq.html)
+
+```text
+QT_ROOT=/Users/yourname/Qt/6.8.3/macos
+CMAKE_PREFIX_PATH=+/Users/yourname/Qt/6.8.3/macos
+PATH=+/Users/yourname/Qt/Tools/Ninja
+```
+
+`CMAKE_PREFIX_PATH` 用于 Qt Creator 在加载项目之前探测 Qt。保存后完全退出并从 Dock 重新打开。已有项目配置时，可先备份 `.qtcreator/CMakeLists.txt.user`，再通过 **构建 → Reload CMake Presets** 导入。日常运行选择 `yunjian`。 [Qt Creator 预设文档](https://doc.qt.io/qtcreator/creator-build-settings-cmake-presets.html)
+
+也可以从已配置好环境变量的终端启动 Qt Creator。以下命令从仓库根目录运行。
+
+```sh
+"$HOME/Qt/Qt Creator.app/Contents/MacOS/Qt Creator" "$PWD/client/CMakeLists.txt"
+```
+
+Windows 可在系统的用户环境变量中设置 `QT_ROOT` 和 `QT_MINGW_ROOT`，将 Ninja 和 MinGW-w64 的 `bin` 目录加入 `Path`。通过 Qt Creator 导入共享预设时，也可将 `CMAKE_PREFIX_PATH` 指向 Qt SDK，然后重启 Qt Creator。
+
+### 运行与打包
 
 本机的默认网关是 `http://127.0.0.1:8080`。修改网关时，在 `client/` 中把 `config.ini.example` 复制为 `config.ini` 后填写。macOS 的产物配置位于应用包的 `Contents/Resources/config.ini`，Windows 的配置位于可执行文件旁。完成构建后，可以注册测试账号，或用已有的测试账号登录。
 
-macOS 的默认部署目标为 12.0。旧 Qt 6.8.3 安装包可能会向应用传递 `AGL` 链接项，配置会先验证当前 SDK 能否链接 AGL，再决定是否移除该项。发布时从新的 Release 目录生成应用包，并用同一个 Kit 的 `macdeployqt` 收齐 Qt、QML 和 FFmpeg 依赖。
+macOS 的默认部署目标为 12.0。部分 Qt 安装包可能会向应用传递 `AGL` 链接项，配置会先验证当前 SDK 能否链接 AGL，再决定是否移除该项。发布时用与构建一致的 Qt SDK 运行 `macdeployqt`，收齐 Qt、QML 和 FFmpeg 依赖。
 
 ```sh
-cmake --preset macos-clang-release -B build/macos-qt68-release -DQt6_DIR="$QT_ROOT/lib/cmake/Qt6"
-cmake --build build/macos-qt68-release
-app=build/macos-qt68-release/bin/yunjian.app
+cmake --preset macos-clang-release
+cmake --build --preset macos-clang-release
+app=build/macos-clang-release/bin/yunjian.app
 "$QT_ROOT/bin/macdeployqt" "$app" -qmldir=qml -appstore-compliant
 ```
 
@@ -79,7 +117,7 @@ app=build/macos-qt68-release/bin/yunjian.app
 | 桌面端 | macOS · AppleClang、Ninja | `macos-clang` / `macos-clang-release` | 同配置预设 |
 | 桌面端 | Windows x64 · Qt 套件的 MinGW、Ninja | `windows-mingw` / `windows-mingw-release` | 同配置预设 |
 
-Windows 桌面端通过命令行构建时，在当前 PowerShell 会话将 `QT_ROOT` 指向 Qt 6.8.3 的 `mingw_64` 目录，将 `QT_MINGW_ROOT` 指向配套的 `Tools\mingw1310_64`，也就是 MinGW-w64 13.1。Windows 服务端使用 `VCPKG_ROOT`，多配置产物在对应服务目录的 `Debug/` 或 `Release/` 中。[Qt 6.8 Windows 工具链](https://doc.qt.io/qt-6.8/windows.html)
+Windows 服务端使用 `VCPKG_ROOT`，多配置产物在对应服务目录的 `Debug/` 或 `Release/` 中。桌面端应按 SDK 版本选择 Qt 配套的编译器。 [Qt 6.8 Windows 工具链](https://doc.qt.io/qt-6.8/windows.html)
 
 下一步可参考 [测试与验收](14-testing.md) 或 [Docker 部署](12-deployment.md)。
 

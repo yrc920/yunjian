@@ -1,7 +1,7 @@
-#include <QQuickWindow>
-#include <QTimer>
+#include "windowchrome.h"
 
 #include <array>
+#include <QTimer>
 
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -16,12 +16,12 @@ void layoutButtons(QQuickWindow *window)
     auto *nativeWindow = view.window;
     auto *middle = [nativeWindow standardWindowButton:NSWindowMiniaturizeButton];
     const bool fullScreen = nativeWindow.styleMask & NSWindowStyleMaskFullScreen;
-    constexpr auto kinds = std::array{NSWindowCloseButton, NSWindowMiniaturizeButton,
-        NSWindowZoomButton};
+    constexpr std::array kinds{
+        NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
     constexpr CGFloat scale = 0.9;
     constexpr CGFloat step = 18;
 
-    for (int index = 0; index < int(kinds.size()); ++index) {
+    for (int index = 0; index < static_cast<int>(kinds.size()); ++index) {
         auto *button = [nativeWindow standardWindowButton:kinds[index]];
         if (!button)
             continue;
@@ -49,7 +49,7 @@ void layoutButtons(QQuickWindow *window)
 }
 }
 
-void AdjustMacWindowButtons(QQuickWindow *window)
+void WindowChrome::adjustMacButtons(QQuickWindow *window)
 {
     //合并一次 Qt 几何变化中的信号，等 AppKit 布局结束再调整按钮。
     auto *layout = new QTimer(window);

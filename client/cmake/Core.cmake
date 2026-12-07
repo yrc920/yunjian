@@ -1,12 +1,5 @@
 # C++ 核心库只加入业务、状态、存储和网络。界面与测试目标都可以链接这一份。
 
-# 加密 SQLite 源码随仓库提供，桌面客户端可离线构建。
-add_library(yunjian_sqlite STATIC third_party/sqlite3mc/sqlite3mc_amalgamation.c)
-target_include_directories(yunjian_sqlite PUBLIC third_party/sqlite3mc)
-target_compile_definitions(yunjian_sqlite PRIVATE CODEC_TYPE=CODEC_TYPE_CHACHA20
-    SQLITE_OMIT_LOAD_EXTENSION SQLITE_TEMP_STORE=3)
-set_target_properties(yunjian_sqlite PROPERTIES C_VISIBILITY_PRESET hidden)
-
 set(CORE_SOURCES
     core/log.cpp
     core/state/chatdata.cpp
@@ -21,8 +14,8 @@ set(CORE_SOURCES
     core/store/sqlite.cpp
     core/store/localstorecontacts.cpp
     core/store/localstoremessages.cpp
-    core/service/authservice.cpp
     core/store/autologinstore.cpp
+    core/service/authservice.cpp
     core/service/sessionservice.cpp
     core/service/chatservice.cpp
     core/service/chathistory.cpp
@@ -59,6 +52,11 @@ set(CORE_HEADERS
     core/videothumbnail.h
 )
 
+if(APPLE)
+    list(APPEND CORE_SOURCES core/store/cachekey_mac.mm)
+    set_source_files_properties(core/store/cachekey_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+endif()
+
 set(NETWORK_SOURCES
     network/httpmgr.cpp
     network/tcpmgr.cpp
@@ -81,10 +79,19 @@ add_library(yunjian_core STATIC
     ${NETWORK_SOURCES} ${NETWORK_HEADERS}
 )
 
+# SQLite 的合并源码只供存储层使用，编进核心库。加密、临时库和扩展配置只作用于这个 C 文件。
+set(sqlite_source third_party/sqlite3mc/sqlite3mc_amalgamation.c)
+set_source_files_properties(${sqlite_source} PROPERTIES
+    COMPILE_DEFINITIONS "CODEC_TYPE=CODEC_TYPE_CHACHA20;SQLITE_OMIT_LOAD_EXTENSION;SQLITE_TEMP_STORE=3"
+    SKIP_AUTOGEN ON)
+target_sources(yunjian_core PRIVATE ${sqlite_source})
+target_include_directories(yunjian_core PRIVATE third_party/sqlite3mc)
+set_target_properties(yunjian_core PROPERTIES C_VISIBILITY_PRESET hidden)
+
 # 让 IDE（Qt Creator / VS / Xcode）按真实目录树展示源文件，
 # 而不是默认的 "Header Files / Source Files" 两堆
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}"
-    FILES ${CORE_SOURCES} ${CORE_HEADERS} ${NETWORK_SOURCES} ${NETWORK_HEADERS})
+    FILES ${CORE_SOURCES} ${CORE_HEADERS} ${NETWORK_SOURCES} ${NETWORK_HEADERS} ${sqlite_source})
 
 # 链接 yunjian_core 的目标可包含业务状态、服务和网络头文件。
 target_include_directories(yunjian_core PUBLIC
@@ -100,10 +107,7 @@ target_link_libraries(yunjian_core PUBLIC
     Qt6::Network
     Qt6::Multimedia
 )
-target_link_libraries(yunjian_core PRIVATE yunjian_sqlite)
 if(APPLE)
-    target_sources(yunjian_core PRIVATE core/store/cachekey_mac.mm)
-    set_source_files_properties(core/store/cachekey_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(yunjian_core PRIVATE "-framework LocalAuthentication" "-framework Security")
 elseif(WIN32)
     target_link_libraries(yunjian_core PRIVATE crypt32)

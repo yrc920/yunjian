@@ -22,6 +22,10 @@ public:
 
 private:
     bool available() const; //只有 Cocoa 或 Windows 窗口才启用自定义外框。
+#ifdef Q_OS_MACOS
+    //窗口可见或大小变化后调整红绿灯，由窗口持有布局定时器。
+    static void adjustMacButtons(QQuickWindow *window);
+#endif
 };
 
 #endif // WINDOWCHROME_H

@@ -43,9 +43,11 @@ set(BRIDGE_HEADERS
     bridge/platform/traycontroller.h
 )
 
-#  可执行目标
-#  WIN32 标志：仅 Windows 生效——生成 GUI 子系统程序（无控制台黑窗），
-#  入口仍为 main()；macOS/Linux 下该标志被忽略，Qt 自动处理 GUI 程序
+if(APPLE)
+    list(APPEND BRIDGE_SOURCES bridge/platform/windowchrome_mac.mm)
+endif()
+
+# Windows 以 GUI 子系统启动，入口与其他平台一样是 main.cpp。
 add_executable(yunjian WIN32
     main.cpp
     ${BRIDGE_SOURCES} ${BRIDGE_HEADERS}
@@ -65,7 +67,7 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}"
 
 include(cmake/Qml.cmake)
 
-# 链接关系即分层关系：可执行依赖业务库与 Quick，业务库不认识它们
+# 页面和窗口依赖集中在可执行目标。核心库也可供测试使用。
 target_link_libraries(yunjian PRIVATE
     yunjian_core
     Qt6::Gui
@@ -76,7 +78,7 @@ target_link_libraries(yunjian PRIVATE
 )
 
 if(APPLE OR WIN32)
-    # 只编译 Quick 窗口模块。随应用静态链接，不需要额外部署窗口插件。
+    # QWindowKit 由自身 CMake 管理平台源码和 Qt 私有依赖。桌面层静态链接 Quick 模块。
     set(QT_VERSION_MAJOR 6)
     set(QT_VERSION "${Qt6_VERSION}")
     set(QWINDOWKIT_BUILD_STATIC ON)
@@ -92,7 +94,7 @@ if(APPLE OR WIN32)
     target_link_libraries(yunjian PRIVATE QWindowKit::Quick)
 endif()
 
-# 输出目录：构建目录下的 bin/（三平台产物统一在 build/<preset>/bin/ 下）
+# macOS 应用包和 Windows 可执行文件都输出到当前构建目录的 bin/。
 set_target_properties(yunjian PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
@@ -104,7 +106,6 @@ if(WIN32)
     target_include_directories(yunjian PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources")
 endif()
 if(APPLE)
-    target_sources(yunjian PRIVATE bridge/platform/windowchrome_mac.mm)
     target_link_libraries(yunjian PRIVATE "-framework QuartzCore")
 
     # macOS 原生文件对话框以 bundle identifier 作为偏好域，必须使用稳定的非空标识。

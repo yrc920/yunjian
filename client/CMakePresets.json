@@ -7,55 +7,41 @@
   },
   "configurePresets": [
     {
-      "name": "windows-mingw",
-      "displayName": "Windows · MinGW · Qt 6.8 (Debug)",
+      "name": "desktop",
+      "hidden": true,
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/windows-mingw",
+      "binaryDir": "${sourceDir}/build/${presetName}"
+    },
+    {
+      "name": "windows-mingw",
+      "inherits": "desktop",
+      "displayName": "Windows · MinGW (Debug)",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
       }
     },
     {
       "name": "windows-mingw-release",
-      "displayName": "Windows · MinGW · Qt 6.8 (Release)",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/windows-mingw-release",
+      "inherits": "windows-mingw",
+      "displayName": "Windows · MinGW (Release)",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
     },
     {
       "name": "macos-clang",
-      "displayName": "macOS · AppleClang · Qt 6.8 (Debug)",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/macos-clang",
+      "inherits": "desktop",
+      "displayName": "macOS · AppleClang (Debug)",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
       }
     },
     {
       "name": "macos-clang-release",
-      "displayName": "macOS · AppleClang · Qt 6.8 (Release)",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/macos-clang-release",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
-      }
-    },
-    {
-      "name": "linux-gcc",
-      "displayName": "Linux · GCC · Qt 6.8 (Debug)",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/linux-gcc",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug"
-      }
-    },
-    {
-      "name": "linux-gcc-release",
-      "displayName": "Linux · GCC · Qt 6.8 (Release)",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/linux-gcc-release",
+      "inherits": "macos-clang",
+      "displayName": "macOS · AppleClang (Release)",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
@@ -77,14 +63,6 @@
     {
       "name": "macos-clang-release",
       "configurePreset": "macos-clang-release"
-    },
-    {
-      "name": "linux-gcc",
-      "configurePreset": "linux-gcc"
-    },
-    {
-      "name": "linux-gcc-release",
-      "configurePreset": "linux-gcc-release"
     }
   ],
   "testPresets": [
@@ -121,26 +99,6 @@
     {
       "name": "macos-clang-release",
       "configurePreset": "macos-clang-release",
-      "output": {
-        "outputOnFailure": true
-      },
-      "execution": {
-        "noTestsAction": "error"
-      }
-    },
-    {
-      "name": "linux-gcc",
-      "configurePreset": "linux-gcc",
-      "output": {
-        "outputOnFailure": true
-      },
-      "execution": {
-        "noTestsAction": "error"
-      }
-    },
-    {
-      "name": "linux-gcc-release",
-      "configurePreset": "linux-gcc-release",
       "output": {
         "outputOnFailure": true
       },

@@ -37,8 +37,8 @@ public:
 	void Close(); //标记关闭并投递socket.close
 	bool IsClosed() const { return _b_close.load(); } //是否已请求关闭
 
-	//上传/下载首个请求通过token校验后把uid绑到连接，后续分片不再重复查Redis
-	bool BindUser(int uid); //同一连接只能绑定一个uid
+	//首个通过鉴权的请求绑定 UID。后续分片仍由资源处理器核对令牌。
+	bool BindUser(int uid);
 	int GetUserId() const { return _user_uid.load(); } //0表示尚未认证
 
 	void AsyncReadBody(std::size_t length); //读满指定长度的包体

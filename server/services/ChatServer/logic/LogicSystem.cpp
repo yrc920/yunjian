@@ -25,7 +25,7 @@ namespace {
 constexpr int kMaxLogicQueue = 10000; //最大逻辑队列长度
 }
 
-LogicSystem::LogicSystem() : _b_stop(false), _p_server(nullptr), _delivery_stop(false)
+LogicSystem::LogicSystem()
 {
 	RegisterCallBacks(); //注册消息处理函数
 	//每个分片一个逻辑线程：数据库慢查询只影响落到该分片的会话，

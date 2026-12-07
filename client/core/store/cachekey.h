@@ -12,4 +12,10 @@ QByteArray LoadCacheKey(const QString &databasePath, bool create);
 //密钥文件和钥匙串标记都可用于识别由本应用管理的缓存库。
 bool HasMacCacheKey(const QString &databasePath);
 bool RemoveMacCacheKeys(const QString &accountDirectory); //注销时清理本设备的钥匙串项。
+
+namespace cache_key {
+//仅当钥匙串项不存在且提供初始密钥时才写入。系统需要交互时返回空。
+QByteArray ReadMacProtectedKey(const QString &account, const QByteArray &initialKey);
+bool DeleteMacProtectedKey(const QString &account); //钥匙串项已经不存在时也返回成功。
+}
 #endif

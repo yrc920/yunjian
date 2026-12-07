@@ -70,13 +70,15 @@ void HttpConnection::DoRead()
 	_parser.body_limit(kRequestBodyBytes);
 	auto self = shared_from_this(); //持有连接直到异步回调结束。
 	//同一个处理体接两种流：出错判断、异常兜底、交给 HandleReq 都不必写两遍
-	auto on_read = [self](beast::error_code ec, std::size_t bytes_transferred) {
+	auto on_read = [self](beast::error_code ec, std::size_t) {
 		try {
 			if (ec) {
 				if (ec == http::error::body_limit || ec == http::error::header_limit) {
 					self->_response.keep_alive(false);
-					self->_response.result(ec == http::error::body_limit
-					        ? http::status::payload_too_large : http::status::request_header_fields_too_large);
+					const auto status = ec == http::error::body_limit
+					                        ? http::status::payload_too_large
+					                        : http::status::request_header_fields_too_large;
+					self->_response.result(status);
 					self->WriteResponse();
 					return;
 				}
@@ -86,10 +88,7 @@ void HttpConnection::DoRead()
 				self->Close();
 				return;
 			}
-			//处理读到的数据
-			boost::ignore_unused(bytes_transferred); //已读数据长度直接忽略
-			self->_request = self->_parser.release();
-			self->HandleReq(); //处理请求
+			self->HandleReq();
 		} catch (std::exception& exp) {
 			Log::Warn() << "request handling failed: " << exp.what();
 			//请求解析或处理抛出异常时返回400，避免只打印日志却让客户端一直等不到响应
@@ -174,7 +173,7 @@ std::string UrlDecode(const std::string& str)
 
 void HttpConnection::PreParseGetParam()
 {
-	auto uri = _request.target(); //提取 URI
+	const auto uri = _parser.get().target();
 	auto query_pos = uri.find('?'); //查找查询字符串的开始位置（即 '?' 的位置）
 	//如果没有查询字符串，直接返回
 	if (query_pos == std::string::npos) {
@@ -213,11 +212,12 @@ void HttpConnection::PreParseGetParam()
 
 void HttpConnection::HandleReq()
 {
-	_response.version(_request.version()); //设置响应的HTTP版本和连接选项
+	const auto& request = _parser.get();
+	_response.version(request.version());
 	_response.keep_alive(false); //响应完成后关闭本连接。
 
 	//如果是GET方法
-	if (_request.method() == http::verb::get) {
+	if (request.method() == http::verb::get) {
 		PreParseGetParam(); //预处理GET请求的URL, 将URL中的参数解析到_get_params中
 		//调用LogicSystem处理GET请求, 传入纯路径URL
 		bool success = LogicSystem::GetInstance()->HandleGet(_get_url, shared_from_this());
@@ -237,11 +237,11 @@ void HttpConnection::HandleReq()
 	}
 
 	//如果是POST方法
-	if (_request.method() == http::verb::post) {
+	if (request.method() == http::verb::post) {
 		//调用LogicSystem处理POST请求, 传入URL
 		bool success =
 		    //取出完整 URI，后续将路由与查询参数分开。
-		    LogicSystem::GetInstance()->HandlePost(_request.target(), shared_from_this());
+		    LogicSystem::GetInstance()->HandlePost(request.target(), shared_from_this());
 		//如果LogicSystem没有处理这个URL, 则返回404错误
 		if (!success) {
 			_response.result(http::status::not_found); //设置响应状态码为404 Not Found

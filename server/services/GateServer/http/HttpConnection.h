@@ -29,9 +29,6 @@ class TlsContext;
 
 class HttpConnection : public std::enable_shared_from_this<HttpConnection>
 {
-	//使LogicSystem可以访问HttpConnection的私有成员, 以便在处理请求时设置响应内容
-	friend class LogicSystem;
-
 public:
 	//tls 为空表示明文 HTTP；非空表示这条连接先握手再读请求
 	HttpConnection(boost::asio::io_context& ioc, std::shared_ptr<TlsContext> tls);
@@ -49,13 +46,10 @@ public:
 	//处理函数显式设定状态码（健康检查失败时回 503），HandleReq 不再覆盖
 	void SetResult(http::status status);
 
-	//请求体与 JSON 回包：入口处理器只依赖这两个方法，
-	//不必为了拼响应而成为 HttpConnection 的友元
-	std::string RequestBody() const { return beast::buffers_to_string(_request.body().data()); }
-	//把 JSON 装入当前响应的正文缓冲，并设置对应的内容类型。
+	//路由处理器从解析器读取正文，并把 JSON 回包写到连接的发送缓冲。
+	std::string RequestBody() const { return beast::buffers_to_string(_parser.get().body().data()); }
 	void SetJsonResponse(const std::string& body)
 	{
-		//设置 JSON 内容类型，再把正文写入本连接的响应缓冲。
 		_response.set(http::field::content_type, "application/json");
 		beast::ostream(_response.body()) << body;
 	}
@@ -74,8 +68,7 @@ private:
 	std::unique_ptr<ssl::stream<tcp::socket>> _tls_stream; //非空即 HTTPS
 	std::shared_ptr<ssl::context> _tls_context; //连接生命周期内不变，证书热加载不影响本连接
 	beast::flat_buffer _buffer{8192}; //用于执行读操作的缓冲区
-	http::request<http::dynamic_body> _request; //请求消息
-	http::request_parser<http::dynamic_body> _parser; //限制请求元数据与正文的大小。
+	http::request_parser<http::dynamic_body> _parser; //限长解析，持有本连接唯一的请求对象。
 	http::response<http::dynamic_body> _response; //响应消息
 	//用于在连接处理上设置截止时间的定时器
 	net::steady_timer deadline_{_socket.get_executor(), std::chrono::seconds(60)};

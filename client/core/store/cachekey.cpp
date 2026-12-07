@@ -21,10 +21,6 @@
 #include <QFileInfo>
 #include <QLoggingCategory>
 #include <QSettings>
-
-//平台实现只负责访问数据保护钥匙串，由这里处理账号与缓存文件的关系。
-QByteArray ReadMacProtectedKey(const QString &account, const QByteArray &initialKey);
-bool DeleteMacProtectedKey(const QString &account);
 #endif
 #if defined(Q_OS_WIN)
 #include <QDir>
@@ -94,7 +90,7 @@ QByteArray protectedKey(const QString &databasePath, bool create)
     auto initial = marked ? QByteArray{} : existing;
     if (!marked && initial.isEmpty() && create)
         initial = newKey();
-    const auto key = ReadMacProtectedKey(protectedKeyAccount(databasePath), initial);
+    const auto key = cache_key::ReadMacProtectedKey(protectedKeyAccount(databasePath), initial);
     if (key.size() != kKeyBytes || (!existing.isEmpty() && key != existing))
         return {};
     if (!marked) {
@@ -194,7 +190,7 @@ bool RemoveMacCacheKeys(const QString &accountDirectory)
     for (const auto &name : {QStringLiteral("chat.db"), QStringLiteral("chat-local.db")}) {
         const auto path = dir.filePath(name);
         if (QFile::exists(protectedKeyMarker(path)) &&
-            !DeleteMacProtectedKey(protectedKeyAccount(path)))
+            !cache_key::DeleteMacProtectedKey(protectedKeyAccount(path)))
             removed = false;
     }
     return removed;
