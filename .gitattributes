@@ -15,3 +15,6 @@ Dockerfile linguist-vendored -linguist-detectable
 
 # macOS 窗口装饰是 Objective-C++ 桥接，统计上并入 C++，避免语言条出现 0.1% 的 ObjC++
 *.mm linguist-language=C++
+
+# C 语言源文件按 C++ 统计，C 代码只是第三方库，项目本身不使用 C 语言
+*.c linguist-language=C++
