@@ -183,6 +183,7 @@ enum ErrorCodes {
 	AccountClosed = 1020, //账号已注销
 	VerifyTooFrequent = 1022, //验证码发送超过冷却或小时配额
 	VerifySendFailed = 1023, //验证码已生成，但邮件投递失败
+	AccountSuspended = 1024, //账号由管理员暂停使用
 	ServiceUnavailable = 1101, //依赖服务暂不可用，客户端可稍后重试
 	SessionFenced = 1102, //会话已被更高 epoch 的新登录顶替
 	SessionExpired = 1103, //租约过期且未续租

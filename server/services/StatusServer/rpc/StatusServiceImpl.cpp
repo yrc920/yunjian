@@ -69,10 +69,14 @@ Status StatusServiceImpl::GetChatServer(
 		reply->set_error(ErrorCodes::UidInvalid);
 		return Status::OK;
 	}
-
 	std::string token = request->resume_token();
 	if (!token.empty() && !VerifyToken(request->uid(), token)) {
 		reply->set_error(ErrorCodes::TokenInvalid);
+		return Status::OK;
+	}
+	std::string suspension;
+	if (RedisMgr::GetInstance()->Get(AccountSuspensionKey(request->uid()), suspension)) {
+		reply->set_error(ErrorCodes::AccountSuspended);
 		return Status::OK;
 	}
 
@@ -113,6 +117,11 @@ Status StatusServiceImpl::AllocateSession(
 	//先校验令牌再动租约：失败的登录不能产生任何状态变更，也不能把旧设备踢掉
 	if (!VerifyToken(uid, request->token())) {
 		reply->set_error(ErrorCodes::TokenInvalid);
+		return Status::OK;
+	}
+	std::string suspension;
+	if (RedisMgr::GetInstance()->Get(AccountSuspensionKey(uid), suspension)) {
+		reply->set_error(ErrorCodes::AccountSuspended);
 		return Status::OK;
 	}
 

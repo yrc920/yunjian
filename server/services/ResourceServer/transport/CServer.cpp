@@ -12,6 +12,10 @@
 
 //接入和会话登记在监听器完成。每个资源连接独立处理帧和传输身份。
 
+namespace {
+constexpr std::size_t kMaxResourceConnections = 2048;
+}
+
 CServer::CServer(boost::asio::io_context& io_context, short port, std::shared_ptr<TlsContext> tls)
     //监听所有IPv4地址
     : _port(port), _acceptor(io_context, tcp::endpoint(tcp::v4(), port)), _tls(std::move(tls))
@@ -34,11 +38,17 @@ void CServer::HandleAccept(
 			session->Close();
 			return;
 		}
+		bool accepted = false;
 		{
 			std::lock_guard<std::mutex> lock(_mutex);
-			_sessions.emplace(session->GetSessionId(), session); //先登记
+			accepted = _sessions.size() < kMaxResourceConnections;
+			if (accepted)
+				_sessions.emplace(session->GetSessionId(), session); //先登记
 		}
-		session->Start(); //再开始读，避免首帧先于登记到达
+		if (accepted)
+			session->Start(); //再开始读，避免首帧先于登记到达
+		else
+			session->Close();
 	} else { //accept失败通常是acceptor已关闭
 		Log::Info() << "session accept failed, error is " << error.message();
 	}

@@ -336,22 +336,15 @@ bool RedisMgr::Del(const std::string& key)
 
 long long RedisMgr::IncrWithTtl(const std::string& key, int seconds)
 {
-	BorrowedConnection con(*_con_pool);
-	if (!con)
-		return -1;
-
-	auto* reply = static_cast<redisReply*>(redisCommand(con.get(), "INCR %s", key.c_str()));
-	if (reply == nullptr || reply->type != REDIS_REPLY_INTEGER) {
-		freeReplyObject(reply);
-		return -1;
-	}
-	const long long value = reply->integer;
+	//计数和过期一起写入，避免连接中断留下永久限流键。后续请求不会延长窗口。
+	static const std::string script = R"lua(
+local count = redis.call('INCR', KEYS[1])
+if redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+return count
+)lua";
+	auto* reply = Eval(script, {key}, {std::to_string(seconds)});
+	const long long value = reply && reply->type == REDIS_REPLY_INTEGER ? reply->integer : -1;
 	freeReplyObject(reply);
-
-	//窗口键按时间桶命名，重复刷新 TTL 不会延长业务窗口，只保证陈旧键能自动回收
-	auto* expire =
-	    static_cast<redisReply*>(redisCommand(con.get(), "EXPIRE %s %d", key.c_str(), seconds));
-	freeReplyObject(expire);
 	return value;
 }
 

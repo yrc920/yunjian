@@ -38,6 +38,7 @@ constexpr char kLoginFailIpPrefix[] = "loginfail_ip_";
 constexpr int kLoginFailWindowSeconds = 60;
 constexpr int kLoginAccountFailLimit = 5;
 constexpr int kLoginIpFailLimit = 20;
+constexpr int kLoginIpAttemptLimit = 120; //每分钟，先拦住并发请求再分配口令线程。
 constexpr char kCodeEmailRatePrefix[] = "code_hr_";
 constexpr char kCodeIpRatePrefix[] = "code_ip_";
 
@@ -526,6 +527,15 @@ LogicSystem::LogicSystem()
 		const std::string ip = ClientIp(connection);
 		const std::string ip_key =
 		    ip.empty() ? std::string() : kLoginFailIpPrefix + ip + "_" + std::to_string(bucket);
+		if (!ip.empty()) {
+			const auto attempts = RedisMgr::GetInstance()->IncrWithTtl(
+			    "login_attempt_ip_" + ip + "_" + std::to_string(bucket), kLoginFailWindowSeconds);
+			if (attempts < 0 || attempts > kLoginIpAttemptLimit) {
+				Fail(connection,
+				    attempts < 0 ? ErrorCodes::ServiceUnavailable : ErrorCodes::TooManyRequests);
+				return true;
+			}
+		}
 		const long long account_fails = ReadCounter(account_key);
 		const long long ip_fails = ip_key.empty() ? 0 : ReadCounter(ip_key);
 		if (account_fails >= kLoginAccountFailLimit || ip_fails >= kLoginIpFailLimit) {
@@ -562,6 +572,10 @@ LogicSystem::LogicSystem()
 			const bool current = MysqlDao::GetInstance()->WithCurrentCredential(user_info,
 			    [&] { reply = StatusGrpcClient::GetInstance()->GetChatServer(user_info.uid); });
 			if (!current || reply.error()) {
+				if (current && reply.error() == ErrorCodes::AccountSuspended) {
+					result["error"] = ErrorCodes::AccountSuspended;
+					return result;
+				}
 				Log::Error() << "grpc get chat server failed, error is " << reply.error();
 				result["error"] = ErrorCodes::RPCFailed;
 				return result;

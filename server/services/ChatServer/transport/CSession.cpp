@@ -27,6 +27,7 @@
 //长连接读写服从所属事件循环。已接收的完整帧传给逻辑线程，清理通过会话编号做去重。
 
 namespace {
+constexpr std::size_t kMaxPendingRequests = 64; //一条连接最多占用同一业务分片的请求数。
 constexpr int kMaxSendQueue = 1000; //最大发送队列长度
 constexpr double kMessageRatePerSecond = 20.0;
 constexpr double kMessageBurst = 50.0;
@@ -260,6 +261,11 @@ void CSession::AsyncReadBody(int total_len)
 			    _recv_msg_node->_data[_recv_msg_node->_total_len] = '\0';
 			    //不记录原始消息体，登录请求包含 token。
 
+			    if (_pending_requests.load() >= kMaxPendingRequests) {
+				    Close();
+				    DealExceptionSession();
+				    return;
+			    }
 			    UpdateHeartbeat(); //任意完整请求都会刷新活跃时间，不限于专门的心跳消息
 			    //此处将消息投递到逻辑队列中
 			    LogicSystem::GetInstance()->PostMessage(
@@ -492,4 +498,10 @@ void CSession::DealExceptionSession()
 LogicNode::LogicNode(std::shared_ptr<CSession> session, std::shared_ptr<RecvNode> recvnode)
     : _session(session), _recvnode(recvnode)
 {
+	++_session->_pending_requests;
+}
+
+LogicNode::~LogicNode()
+{
+	--_session->_pending_requests;
 }

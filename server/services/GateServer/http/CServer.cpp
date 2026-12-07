@@ -10,6 +10,10 @@
 
 //监听器把新接入的 socket 交给 HttpConnection。同一次接入完成后再安排下一次 accept。
 
+namespace {
+constexpr int kMaxGatewayConnections = 512;
+}
+
 CServer::CServer(net::io_context& ioc, unsigned short& port, std::shared_ptr<TlsContext> tls)
     : _acceptor(ioc, tcp::endpoint(tcp::v4(), port)), _tls(std::move(tls))
 {
@@ -35,7 +39,10 @@ void CServer::Start()
 			}
 
 			//成功接受连接后, 由HttpConnection对象来管理这个连接, 开始处理连接
-			new_con->Start();
+			if (self->_active.load() < kMaxGatewayConnections) {
+				++self->_active;
+				new_con->Start([self] { --self->_active; });
+			}
 
 			self->Start();
 		} catch (std::exception& exp) {

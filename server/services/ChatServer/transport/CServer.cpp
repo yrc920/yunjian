@@ -9,6 +9,7 @@
 #include "session/SessionRouter.h"
 #include "session/UserMgr.h"
 
+#include <algorithm>
 #include <chrono>
 #include <ctime>
 #include <map>
@@ -63,12 +64,20 @@ void CServer::HandleAccept(
 {
 	//如果没有错误, 则启动新的会话, 否则输出错误信息
 	if (!error) {
+		bool accepted = false;
 		//先把连接加入_sessions，再启动它的异步读取，否则读取回调可能先执行并被CheckValid判为无效
 		{
 			std::lock_guard<std::mutex> lock(_mutex);
-			_sessions.emplace(new_session->GetSessionId(), new_session);
+			//在线容量用于选路，额外名额留给正在登录或重连的连接。
+			const auto limit = std::max<std::size_t>(512, static_cast<std::size_t>(_capacity) * 2);
+			accepted = !_stopped.load() && _sessions.size() < limit;
+			if (accepted)
+				_sessions.emplace(new_session->GetSessionId(), new_session);
 		}
-		new_session->Start();
+		if (accepted)
+			new_session->Start();
+		else
+			new_session->Close();
 	} else {
 		Log::Warn() << "session accept failed, error is " << error.what();
 	}
@@ -178,14 +187,14 @@ void CServer::RenewLeases(
 				if (iter == owners.end())
 					continue;
 				auto session = iter->second;
-				if (result.status() == 2) {
-					//已被更高 epoch 顶替：先发下线原因，再延迟断开，保证通知写得出去。
+				if (result.status() == 2 || result.status() == 4) {
+					//先通知顶替或停用原因，再延迟断开，让通知有时间发出去。
 					//同时立刻摘掉本地 uid 映射：排队中的请求不应再在一条已失效的连接上执行
-					session->NotifyOffline(result.uid(), 1);
+					session->NotifyOffline(result.uid(), result.status() == 4 ? 5 : 1);
 					session->CloseSoon(300);
 					ClearSession(session->GetSessionId());
-					Log::Info() << "[lease] fenced uid=" << result.uid()
-					            << " local_epoch=" << session->GetEpoch();
+					Log::Info() << "[lease] disconnected uid=" << result.uid()
+					            << " status=" << result.status() << " local_epoch=" << session->GetEpoch();
 				} else if (result.status() == 1 && result.epoch() > 0) {
 					//租约过期后重新授予，本地跟上新 epoch，后续释放才不会被当成旧连接
 					session->SetEpoch(result.epoch());

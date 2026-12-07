@@ -274,6 +274,32 @@ static void rejectsUnknownRequest()
 	CHECK_EQ(ValidateChatRequest(9999, request, kUid), Error_Json);
 }
 
+static void rejectsAmbiguousJson()
+{
+	Json::Value root;
+	CHECK(!JsonFromString(R"({"uid":1,"uid":2})", root));
+	CHECK(!JsonFromString(R"({"uid":1,})", root));
+	CHECK(!JsonFromString(R"({"uid":1} {})", root));
+	const std::string deep = std::string(40, '[') + "0" + std::string(40, ']');
+	CHECK(!JsonFromString(deep, root));
+	CHECK(JsonFromString(R"({"uid":1,"name":"周宁"})", root));
+}
+
+static void rejectsInvalidMessageMetadata()
+{
+	auto request = Parse(R"({"fromuid":1004,"touid":1001,"thread_type":1,)"
+	                     R"("text_array":[{"msgid":"m1","content":"你好"}]})");
+	CHECK_EQ(ValidateChatRequest(ID_TEXT_CHAT_MSG_REQ, request, kUid), Success);
+	request["thread_type"] = "group";
+	CHECK_EQ(ValidateChatRequest(ID_TEXT_CHAT_MSG_REQ, request, kUid), Error_Json);
+	request["thread_type"] = 1;
+	request["text_array"][0]["msgid"] = std::string(65, 'a');
+	CHECK_EQ(ValidateChatRequest(ID_TEXT_CHAT_MSG_REQ, request, kUid), Error_Json);
+	request["text_array"][0]["msgid"] = "m1";
+	request["text_array"].resize(33);
+	CHECK_EQ(ValidateChatRequest(ID_TEXT_CHAT_MSG_REQ, request, kUid), Error_Json);
+}
+
 int main()
 {
 	//注册并运行这个测试目标中的用例，由测试进程返回通过或失败。
@@ -294,5 +320,7 @@ int main()
 	    {"validatesFileMetadata", validatesFileMetadata},
 	    {"validatesMessageIds", validatesMessageIds},
 	    {"rejectsUnknownRequest", rejectsUnknownRequest},
+	    {"rejectsAmbiguousJson", rejectsAmbiguousJson},
+	    {"rejectsInvalidMessageMetadata", rejectsInvalidMessageMetadata},
 	});
 }

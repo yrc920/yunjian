@@ -53,7 +53,11 @@ SessionService::SessionService() : _ready(false)
         [this](const QJsonObject &route, int error) {
             if (!_reconnecting || !_want_connection || _connecting)
                 return;
-            if (error == 1010) {
+            if (error == ErrorCodes::AccountSuspended) {
+                scheduleReconnect(tr("账号已暂停使用，请联系管理员"), true);
+                return;
+            }
+            if (error == ErrorCodes::TokenInvalid) {
                 scheduleReconnect(tr("登录状态已失效"), true);
                 return;
             }
@@ -720,6 +724,9 @@ void SessionService::onChatLoginFailed(int code)
     case ErrorCodes::UidInvalid:
         text = QStringLiteral("账号不存在或已被注销");
         break;
+    case ErrorCodes::AccountSuspended:
+        text = QStringLiteral("账号已暂停使用，请联系管理员");
+        break;
     case ErrorCodes::ServiceUnavailable:
         text = QStringLiteral("登录服务暂时不可用，请稍后重试");
         break;
@@ -736,7 +743,8 @@ void SessionService::onChatLoginFailed(int code)
     if (_reconnecting) {
         _connecting = false;
         //凭证失效/账号不存在是永久错误；其余（服务启动中、过于频繁）继续退避
-        const bool permanent = code == ErrorCodes::TokenInvalid || code == ErrorCodes::UidInvalid;
+        const bool permanent = code == ErrorCodes::TokenInvalid || code == ErrorCodes::UidInvalid ||
+            code == ErrorCodes::AccountSuspended;
         scheduleReconnect(text, permanent);
         return;
     }

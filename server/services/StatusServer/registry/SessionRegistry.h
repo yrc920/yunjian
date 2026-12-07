@@ -32,7 +32,7 @@ public:
 	    std::string& kicked_session_id, bool& rate_limited);
 
 	//续租：租约不存在时重新授予（控制面短暂故障后不让用户掉线）
-	//status 0 正常 / 1 重新授予 / 2 已被更高 epoch 顶替 / 3 内部错误
+	//status 0 正常 / 1 重新授予 / 2 已被顶替 / 3 内部错误 / 4 账号已停用
 	int Renew(int uid, const std::string& session_id, const std::string& instance,
 	    long long previous_epoch, long long& epoch);
 

@@ -14,5 +14,6 @@ target_include_directories(yunjian_test_protocol_limits PRIVATE "${chat_server}"
 target_link_libraries(yunjian_test_protocol_limits PRIVATE yunjian_common)
 
 yunjian_server_test(resource_frame unit test_resource_frame.cpp)
-target_include_directories(yunjian_test_resource_frame PRIVATE "${resource_server}")
-target_link_libraries(yunjian_test_resource_frame PRIVATE JsonCpp::JsonCpp Boost::filesystem)
+target_include_directories(yunjian_test_resource_frame PRIVATE
+    "${resource_server}" "${PROJECT_SOURCE_DIR}/common")
+target_link_libraries(yunjian_test_resource_frame PRIVATE JsonCpp::JsonCpp)

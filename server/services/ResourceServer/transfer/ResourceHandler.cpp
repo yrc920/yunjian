@@ -46,7 +46,10 @@ int ValidateToken(int uid, const std::string& token)
 	std::string value;
 	if (!RedisMgr::GetInstance()->Get(UserTokenKey(uid), value))
 		return ErrorCodes::UidInvalid; //Redis里没有这个uid的令牌，token无从比对
-	return value == token ? ErrorCodes::Success : ErrorCodes::TokenInvalid;
+	if (value != token)
+		return ErrorCodes::TokenInvalid;
+	return RedisMgr::GetInstance()->Get(AccountSuspensionKey(uid), value)
+	           ? ErrorCodes::AccountSuspended : ErrorCodes::Success;
 }
 
 //首个请求校验token并把uid绑到连接，后续分片也检查令牌撤销

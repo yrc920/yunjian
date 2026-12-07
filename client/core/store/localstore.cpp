@@ -108,7 +108,7 @@ bool LocalStore::openAt(int uid)
     //曾经由钥匙串加密的库没有配套密钥文件。留着旧库，另建并同步当前可用的历史。
     const QString replacement = accountDir.filePath(QStringLiteral("chat-local.db"));
     const bool needsReplacement = QFileInfo(path).size() > 0 && !IsPlaintextDatabase(path) &&
-        !QFile::exists(path + QStringLiteral(".key"));
+        !HasMacCacheKey(path);
     if (QFile::exists(replacement) || needsReplacement)
         path = replacement;
 #endif

@@ -54,6 +54,11 @@ void LogicSystem::LoginHandler(
 		rtvalue["error"] = ErrorCodes::TokenInvalid;
 		return;
 	}
+	std::string suspension;
+	if (RedisMgr::GetInstance()->Get(AccountSuspensionKey(uid), suspension)) {
+		rtvalue["error"] = ErrorCodes::AccountSuspended;
+		return;
+	}
 
 	rtvalue["error"] = ErrorCodes::Success;
 

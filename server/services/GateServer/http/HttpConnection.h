@@ -12,7 +12,9 @@
 #include <boost/beast/core/ostream.hpp>
 #include <boost/beast/http/dynamic_body.hpp>
 #include <boost/beast/http/message.hpp>
+#include <boost/beast/http/parser.hpp>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -33,7 +35,8 @@ class HttpConnection : public std::enable_shared_from_this<HttpConnection>
 public:
 	//tls 为空表示明文 HTTP；非空表示这条连接先握手再读请求
 	HttpConnection(boost::asio::io_context& ioc, std::shared_ptr<TlsContext> tls);
-	void Start(); //开始处理连接
+	~HttpConnection();
+	void Start(std::function<void()> release); //开始接收请求，连接销毁后归还接入名额。
 
 	//acceptor 接受连接用。握手前是裸 socket，握手后是 ssl_stream 内部的同一个 socket，
 	//远端地址与执行器都还从这里取，所以 LogicSystem 不需要区分两种连接
@@ -72,6 +75,7 @@ private:
 	std::shared_ptr<ssl::context> _tls_context; //连接生命周期内不变，证书热加载不影响本连接
 	beast::flat_buffer _buffer{8192}; //用于执行读操作的缓冲区
 	http::request<http::dynamic_body> _request; //请求消息
+	http::request_parser<http::dynamic_body> _parser; //限制请求元数据与正文的大小。
 	http::response<http::dynamic_body> _response; //响应消息
 	//用于在连接处理上设置截止时间的定时器
 	net::steady_timer deadline_{_socket.get_executor(), std::chrono::seconds(60)};
@@ -80,4 +84,5 @@ private:
 	    _get_params; //GET请求的参数映射, 键为参数名, 值为参数值
 	bool _deferred = false; //回包由处理函数自己发（口令哈希在线程池里完成）
 	bool _result_set = false; //状态码由处理函数设定
+	std::function<void()> _release; //已获准接入时，负责归还一次名额。
 };

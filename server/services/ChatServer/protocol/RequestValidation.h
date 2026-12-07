@@ -1,8 +1,8 @@
 #pragma once
 
 #include "logic/ChatLimits.h"
-#include "logic/ChatLimits.h"
 #include "protocol/Protocol.h"
+#include "protocol/ResourceName.h"
 
 #include <json/json.h>
 #include <string>
@@ -22,6 +22,13 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
 	                      const char* key) { return root[key].isInt() && root[key].asInt() > 0; };
 	auto stringField = [&root](
 	                       const char* key) { return root[key].isString(); }; //检查字符串字段的类型
+	auto smallText = [&root](const char* key, std::size_t max_chars) {
+		if (!root[key].isString())
+			return false;
+		const auto text = root[key].asString();
+		return text.size() <= max_chars * 4 && text.find('\0') == std::string::npos &&
+		       Utf8CharCount(text) <= max_chars;
+	};
 	//标签可省略。提交时只接受由非空字符串组成的数组。
 	auto tagsField = [&root](const char* key) {
 		if (!root.isMember(key))
@@ -42,7 +49,7 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
 	if (id == ID_CHAT_LOGIN) {
 		if (session_uid != 0)
 			return TokenInvalid;
-		return positiveId("uid") && stringField("token") && !root["token"].asString().empty()
+		return positiveId("uid") && smallText("token", 64) && !root["token"].asString().empty()
 		           ? Success
 		           : Error_Json;
 	}
@@ -52,7 +59,7 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
 	if (id == ID_LIST_FRIENDS_REQ)
 		return root["after_uid"].isInt() && root["after_uid"].asInt() >= 0 ? Success : Error_Json;
 	if (id == ID_SEARCH_USER_REQ) {
-		return stringField("uid") && !root["uid"].asString().empty() ? Success : Error_Json;
+		return smallText("uid", 64) && !root["uid"].asString().empty() ? Success : Error_Json;
 	}
 	if (id == ID_LOAD_CHAT_THREAD_REQ || id == ID_LOAD_CHAT_MSG_REQ) {
 		if (!positiveId("fromuid") || root["fromuid"].asInt() != session_uid ||
@@ -73,33 +80,35 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
 		           ? Success
 		           : UidInvalid;
 	}
-	//群消息：touid 固定 0，真实目标是 thread_id；thread_type 缺省按单聊处理
-	const bool group_msg = root.isMember("thread_type") && root["thread_type"].isInt() &&
-	                       root["thread_type"].asInt() == 2;
+	//三种发送请求使用同样的会话类型和目标字段。
+	const bool sending = id == ID_TEXT_CHAT_MSG_REQ || id == ID_IMG_CHAT_MSG_REQ ||
+	                     id == ID_RESOURCE_CHAT_MSG_REQ;
+	const auto& thread_type = root["thread_type"];
+	if (sending && root.isMember("thread_type") &&
+	    (!thread_type.isInt() || (thread_type.asInt() != 1 && thread_type.asInt() != 2)))
+		return Error_Json;
+	const bool group_msg = sending && thread_type.isInt() && thread_type.asInt() == 2;
+	if (group_msg && (!root["touid"].isInt() || root["touid"].asInt() != 0 ||
+	                     !root["thread_id"].isInt64() || root["thread_id"].asInt64() <= 0))
+		return Error_Json;
 	//图片消息先落库再上传资源, 字段约束与资源上传协议保持一致
 	if (id == ID_IMG_CHAT_MSG_REQ) {
 		if (!positiveId("fromuid") || root["fromuid"].asInt() != session_uid)
 			return UidInvalid;
-		if (group_msg) {
-			if (!root["thread_id"].isInt64() || root["thread_id"].asInt64() <= 0)
-				return Error_Json;
-		} else if (!positiveId("touid") || root["touid"].asInt() == session_uid) {
+		if (!group_msg && (!positiveId("touid") || root["touid"].asInt() == session_uid)) {
 			return UidInvalid;
 		}
 		if (root.isMember("thread_id") &&
 		    (!root["thread_id"].isInt64() || root["thread_id"].asInt64() < 0))
 			return Error_Json;
 		if (!stringField("md5") || !stringField("name") || !stringField("token") ||
-		    !stringField("unique_id"))
+		    !smallText("unique_id", 64))
 			return Error_Json;
 		const auto md5 = root["md5"].asString();
 		const auto name = root["name"].asString();
 		const auto unique_id = root["unique_id"].asString();
 		//md5 是后续续传键, name 是落盘文件名, 不能带路径分隔符
-		if (md5.size() != 32 || name.empty() || name.size() > 128 ||
-		    //查找名称。
-		    name.find('/') != std::string::npos || name.find('\\') != std::string::npos ||
-		    name.front() == '.' || unique_id.empty())
+		if (!resource_frame::IsMd5(md5) || !resource_frame::IsSafeName(name) || unique_id.empty())
 			return Error_Json;
 		return Success;
 	}
@@ -107,10 +116,7 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
 	if (id == ID_RESOURCE_CHAT_MSG_REQ) {
 		if (!positiveId("fromuid") || root["fromuid"].asInt() != session_uid)
 			return UidInvalid;
-		if (group_msg) {
-			if (!root["thread_id"].isInt64() || root["thread_id"].asInt64() <= 0)
-				return Error_Json;
-		} else if (!positiveId("touid") || root["touid"].asInt() == session_uid) {
+		if (!group_msg && (!positiveId("touid") || root["touid"].asInt() == session_uid)) {
 			return UidInvalid;
 		}
 		if (!root["msg_type"].isInt() ||
@@ -120,16 +126,15 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
 		    (!root["thread_id"].isInt64() || root["thread_id"].asInt64() < 0))
 			return Error_Json;
 		if (!stringField("md5") || !stringField("name") || !stringField("token") ||
-		    !stringField("unique_id") || !stringField("file_name"))
+		    !smallText("unique_id", 64) || !stringField("file_name"))
 			return Error_Json;
 		const auto md5 = root["md5"].asString();
 		const auto name = root["name"].asString();
 		const auto unique_id = root["unique_id"].asString();
 		const auto file_name = root["file_name"].asString();
-		if (md5.size() != 32 || name.empty() || name.size() > 128 ||
-		    //查找名称。
-		    name.find('/') != std::string::npos || name.find('\\') != std::string::npos ||
-		    name.front() == '.' || unique_id.empty() || file_name.empty() || file_name.size() > 255)
+		if (!resource_frame::IsMd5(md5) || !resource_frame::IsSafeName(name) ||
+		    unique_id.empty() || file_name.empty() ||
+		    file_name.size() > 255 || file_name.find('\0') != std::string::npos)
 			return Error_Json;
 		if (!root["file_size"].isInt64() || root["file_size"].asInt64() <= 0)
 			return Error_Json;
@@ -138,10 +143,7 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
 			if (!root["thumb"].isString())
 				return Error_Json;
 			const auto thumb = root["thumb"].asString();
-			if (!thumb.empty() &&
-			    (thumb.size() > 128 || thumb.find('/') != std::string::npos ||
-			        //查找缩略图资源名。
-			        thumb.find('\\') != std::string::npos || thumb.front() == '.'))
+			if (!thumb.empty() && !resource_frame::IsSafeName(thumb))
 				return Error_Json;
 		}
 		return Success;
@@ -246,30 +248,29 @@ inline ErrorCodes ValidateChatRequest(short id, const Json::Value& root, int ses
 			return Success;
 		return Error_Json;
 	}
-	//群消息的 touid 为 0，不能套用"发给其他用户"的约束
-	if (group_msg && (id == ID_TEXT_CHAT_MSG_REQ || id == ID_IMG_CHAT_MSG_REQ ||
-	                     id == ID_RESOURCE_CHAT_MSG_REQ)) {
-		//下面的文本消息分支继续校验 text_array 与 thread_id
-	}
 	//剩余请求都指向其他用户，这里只校验uid格式与非自身约束，不负责判断目标是否存在或是否为好友
-	else if (!positiveId("touid") || root["touid"].asInt() == session_uid) {
+	if (!group_msg && (!positiveId("touid") || root["touid"].asInt() == session_uid)) {
 		return UidInvalid;
 	}
 	//申请说明和备注允许为空，但必须是字符串；标签可以不带，带了就要符合长度与数量限制
 	if (id == ID_ADD_FRIEND_REQ) {
-		return stringField("applyname") && stringField("bakname") && tagsField("tags") ? Success
+		return smallText("applyname", 255) && smallText("bakname", 64) && tagsField("tags") ? Success
 		                                                                               : Error_Json;
 	}
 	if (id == ID_AUTH_FRIEND_REQ)
-		return stringField("back") && tagsField("tags") ? Success : Error_Json;
+		return smallText("back", 64) && tagsField("tags") ? Success : Error_Json;
 	//文本消息按数组传入，每一项都要有字符串类型的内容和消息标识，避免处理到一半才发现字段错误
 	if (id == ID_TEXT_CHAT_MSG_REQ) {
 		const auto& texts = root["text_array"];
-		if (!texts.isArray() || texts.empty())
+		if (!texts.isArray() || texts.empty() || texts.size() > 32)
+			return Error_Json;
+		if (root.isMember("mentions") &&
+		    (!root["mentions"].isArray() || root["mentions"].size() > kMaxGroupMember))
 			return Error_Json;
 		for (const auto& text : texts) {
 			if (!text.isObject() || !text["content"].isString() || !text["msgid"].isString() ||
-			    text["msgid"].asString().empty())
+			    text["msgid"].asString().empty() || text["msgid"].asString().size() > 64 ||
+			    text["msgid"].asString().find('\0') != std::string::npos)
 				return Error_Json;
 			//可选类型：0 普通文本，7 合并转发（content 是聊天记录快照 JSON）
 			if (text.isMember("type")) {

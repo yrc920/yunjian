@@ -2,18 +2,29 @@
 
 #include <array>
 #include <QRandomGenerator>
+#include <QStandardPaths>
 
 #if !defined(Q_OS_MACOS)
 #include <QHash>
 #include <QMutex>
 #include <QMutexLocker>
-#include <QStandardPaths>
 #endif
 
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 #include <QFile>
 #include <QLockFile>
 #include <QSaveFile>
+#endif
+#if defined(Q_OS_MACOS)
+#include "core/config.h"
+#include <QDir>
+#include <QFileInfo>
+#include <QLoggingCategory>
+#include <QSettings>
+
+//平台实现只负责访问数据保护钥匙串，由这里处理账号与缓存文件的关系。
+QByteArray ReadMacProtectedKey(const QString &account, const QByteArray &initialKey);
+bool DeleteMacProtectedKey(const QString &account);
 #endif
 #if defined(Q_OS_WIN)
 #include <QDir>
@@ -33,6 +44,17 @@ QByteArray newKey()
 }
 
 #if defined(Q_OS_MACOS)
+QString protectedKeyMarker(const QString &databasePath)
+{
+    return databasePath + QStringLiteral(".keychain");
+}
+
+QString protectedKeyAccount(const QString &databasePath)
+{
+    const QFileInfo database(databasePath);
+    return database.dir().dirName() + '/' + database.fileName();
+}
+
 QByteArray localKey(const QString &databasePath, bool create)
 {
     //密钥随系统用户的私有目录保存。应用重新签名也能直接读，不需要钥匙串授权。
@@ -55,6 +77,33 @@ QByteArray localKey(const QString &databasePath, bool create)
     if (!output.open(QIODevice::WriteOnly) || !output.setPermissions(permissions) ||
         output.write(key) != key.size() || !output.commit())
         return {};
+    return key;
+}
+
+QByteArray protectedKey(const QString &databasePath, bool create)
+{
+    const QString marker = protectedKeyMarker(databasePath);
+    const QString file = databasePath + QStringLiteral(".key");
+    QLockFile lock(file + QStringLiteral(".lock"));
+    if (!lock.tryLock(3000))
+        return {};
+
+    //先在钥匙串保存同一把密钥，再提交标记，最后清理旧文件。数据库内容不必重写。
+    const auto existing = localKey(databasePath, false);
+    const bool marked = QFile::exists(marker);
+    auto initial = marked ? QByteArray{} : existing;
+    if (!marked && initial.isEmpty() && create)
+        initial = newKey();
+    const auto key = ReadMacProtectedKey(protectedKeyAccount(databasePath), initial);
+    if (key.size() != kKeyBytes || (!existing.isEmpty() && key != existing))
+        return {};
+    if (!marked) {
+        QSaveFile state(marker);
+        if (!state.open(QIODevice::WriteOnly) || !state.commit())
+            return {};
+    }
+    if (QFile::exists(file) && !QFile::remove(file))
+        qWarning("Could not remove the previous local cache key file");
     return key;
 }
 #elif defined(Q_OS_WIN)
@@ -106,6 +155,12 @@ QByteArray LoadCacheKey(const QString &databasePath, bool create)
     if (databasePath.isEmpty())
         return {};
 #if defined(Q_OS_MACOS)
+    if (!QStandardPaths::isTestModeEnabled()) {
+        QSettings settings(ClientConfigPath(), QSettings::IniFormat);
+        if (QFile::exists(protectedKeyMarker(databasePath)) ||
+            settings.value(QStringLiteral("Storage/macKeychain"), false).toBool())
+            return protectedKey(databasePath, create);
+    }
     return localKey(databasePath, create);
 #else
     if (QStandardPaths::isTestModeEnabled()) {
@@ -124,3 +179,24 @@ QByteArray LoadCacheKey(const QString &databasePath, bool create)
 #endif
 #endif
 }
+
+#ifdef Q_OS_MACOS
+bool HasMacCacheKey(const QString &databasePath)
+{
+    return QFile::exists(databasePath + QStringLiteral(".key")) ||
+           QFile::exists(protectedKeyMarker(databasePath));
+}
+
+bool RemoveMacCacheKeys(const QString &accountDirectory)
+{
+    bool removed = true;
+    const QDir dir(accountDirectory);
+    for (const auto &name : {QStringLiteral("chat.db"), QStringLiteral("chat-local.db")}) {
+        const auto path = dir.filePath(name);
+        if (QFile::exists(protectedKeyMarker(path)) &&
+            !DeleteMacProtectedKey(protectedKeyAccount(path)))
+            removed = false;
+    }
+    return removed;
+}
+#endif

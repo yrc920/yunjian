@@ -26,6 +26,7 @@ class LogicSystem;
 
 class CSession : public std::enable_shared_from_this<CSession>
 {
+	friend class LogicNode;
 public:
 	//tls 为空时按明文 TCP 服务；非空则连接先完成 TLS 握手再读第一帧
 	CSession(boost::asio::io_context& io_context, CServer* server, std::shared_ptr<TlsContext> tls);
@@ -88,6 +89,7 @@ private:
 	std::atomic<bool> _b_close; //会话是否关闭
 	std::queue<std::shared_ptr<SendNode>> _send_que; //仅由所属IO线程访问，队首是正在异步发送的消息
 	std::atomic<std::size_t> _pending_sends{0}; //包含尚未进入 IO 线程的发送任务
+	std::atomic<std::size_t> _pending_requests{0}; //已接收、尚未处理完的请求。
 	std::shared_ptr<RecvNode> _recv_msg_node; //收到的消息结构
 	std::shared_ptr<MsgNode> _recv_head_node; //收到的头部结构
 	std::atomic<time_t> _last_heartbeat; //最近收到完整消息的时间，供服务器定时器判断连接是否超时
@@ -108,6 +110,9 @@ class LogicNode
 public:
 	//完整收包后，用同一个任务持有包体和连接。
 	LogicNode(std::shared_ptr<CSession>, std::shared_ptr<RecvNode>);
+	~LogicNode();
+	LogicNode(const LogicNode&) = delete;
+	LogicNode& operator=(const LogicNode&) = delete;
 
 private:
 	std::shared_ptr<CSession> _session; //会话对象的指针

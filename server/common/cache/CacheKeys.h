@@ -33,6 +33,12 @@ inline std::string UserTokenKey(int uid)
 	return "utoken_" + std::to_string(uid); //按 UID 找到网关下发的认证令牌。
 }
 
+//运维核实事件后写入带期限的停用记录。各服务只读取存在状态，工单号留在运维侧。
+inline std::string AccountSuspensionKey(int uid)
+{
+	return "account_suspended_" + std::to_string(uid);
+}
+
 //发码和验证码校验共用邮箱键。
 inline std::string VerifyCodeKey(const std::string& email)
 {

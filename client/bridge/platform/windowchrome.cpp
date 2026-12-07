@@ -7,6 +7,10 @@
 #include <QWKQuick/quickwindowagent.h>
 #endif
 
+#if defined(Q_OS_MACOS) && defined(YUNJIAN_WINDOWKIT)
+void AdjustMacWindowButtons(QQuickWindow *window);
+#endif
+
 WindowChrome::WindowChrome(QObject *parent) : QObject(parent)
 {
 }
@@ -37,9 +41,8 @@ bool WindowChrome::setup(QQuickWindow *window, QQuickItem *dragArea, QQuickItem 
     agent->setTitleBar(dragArea);
 #ifdef Q_OS_MACOS
     agent->setWindowAttribute(QStringLiteral("no-system-buttons"), false);
-    //收紧红绿灯之间的空隙，让整组按钮在书脊上居中，保留系统按钮的尺寸和行为。
-    agent->setWindowAttribute(QStringLiteral("system-button-gap"), 4);
     agent->setSystemButtonArea(nativeButtons); //位置随页面布局变化，按钮本身由 Cocoa 绘制。
+    AdjustMacWindowButtons(window);
     Q_UNUSED(minimize);
     Q_UNUSED(maximize);
     Q_UNUSED(close);

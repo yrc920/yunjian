@@ -4,6 +4,7 @@
 #include "core/service/sessionservice.h"
 #include "core/state/usermgr.h"
 #include "core/store/autologinstore.h"
+#include "core/store/cachekey.h"
 #include "network/tcpmgr.h"
 
 #include <QCoreApplication>
@@ -97,6 +98,10 @@ ShellBridge::ShellBridge(QObject *parent) : QObject(parent)
             break;
         case 3:
             text = tr("服务端已断开该连接，请稍后重试。");
+            break;
+        case 5:
+            AutoLoginStore::Clear();
+            text = tr("账号已暂停使用，请联系管理员。");
             break;
         default:
             text = tr("同账号异地登录，该终端已下线。");
@@ -204,6 +209,10 @@ void ShellBridge::finishAccountClosure(int uid)
     go(kLogin);
     SessionService::GetInstance()->closeSession();
     manager->ClearSession();
+#ifdef Q_OS_MACOS
+    if (!accountDir.isEmpty() && !RemoveMacCacheKeys(accountDir))
+        qWarning() << "Could not clear the protected cache keys for uid" << uid;
+#endif
     if (!accountDir.isEmpty() && !QDir(accountDir).removeRecursively())
         qWarning() << "Could not clear closed account data for uid" << uid;
 }

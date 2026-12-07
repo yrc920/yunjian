@@ -24,3 +24,5 @@ rules=
 # 共享电脑或要求"退出后不留痕"时可设为 false：不再落盘，历史只从服务端拉取
 [Storage]
 localCache=true
+# 正式 macOS 包具备稳定的签名与钥匙串权限后，可启用静默设备密钥保护。
+macKeychain=false

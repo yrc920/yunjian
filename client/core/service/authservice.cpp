@@ -50,6 +50,8 @@ QString codeText(int code, Flow flow)
         return QStringLiteral("密码更新失败，请稍后再试");
     case ErrorCodes::PasswdInvalid:
         return QStringLiteral("邮箱或密码不正确");
+    case ErrorCodes::AccountSuspended:
+        return QStringLiteral("账号已暂停使用，请联系管理员");
     case ErrorCodes::VerifyTooFrequent:
         return QStringLiteral("验证码发送过于频繁，请稍后再试");
     case ErrorCodes::VerifySendFailed:

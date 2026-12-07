@@ -5,6 +5,7 @@
 #include "transfer/LogicSystem.h"
 #include "transport/CServer.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -18,12 +19,13 @@
 //循环补齐资源帧头和包体。同一连接在认证后绑定固定 UID。
 
 namespace {
+constexpr std::size_t kMaxPendingRequests = 8; //避免单条连接挤满资源逻辑线程的队列。
 constexpr int kMaxSendQueue = 1000; //发送队列最大长度
 }
 
 CSession::CSession(
     boost::asio::io_context& io_context, CServer* server, std::shared_ptr<TlsContext> tls)
-    : _socket(io_context, std::move(tls)), _server(server)
+    : _socket(io_context, std::move(tls)), _body_deadline(io_context), _server(server)
 {
 	boost::uuids::uuid uuid = boost::uuids::random_generator()(); //每个连接一个独立UUID
 	_session_id = boost::uuids::to_string(uuid); //逻辑线程按它做哈希分派
@@ -84,7 +86,10 @@ void CSession::Close()
 
 	auto self = shared_from_this();
 	//投递给所属事件循环，调用线程无需等待执行。
-	boost::asio::post(_socket.GetExecutor(), [self]() { self->_socket.Close(); });
+	boost::asio::post(_socket.GetExecutor(), [self]() {
+		self->_body_deadline.cancel();
+		self->_socket.Close();
+	});
 }
 
 void CSession::Send(std::string msg, std::uint16_t msgid)
@@ -214,10 +219,18 @@ void CSession::AsyncReadHead()
 void CSession::AsyncReadBody(std::size_t total_len)
 {
 	auto self = shared_from_this(); //回调持有会话
+	_body_deadline.expires_after(std::chrono::seconds(30));
+	_body_deadline.async_wait([self](const boost::system::error_code& ec) {
+		if (!ec) {
+			self->Close();
+			self->DealExceptionSession();
+		}
+	});
 	asyncReadFull(_recv_msg_node->_data, total_len,
 	    [self, this, total_len](
 	        const boost::system::error_code& ec, std::size_t bytes_transferred) {
 		    try {
+			    _body_deadline.cancel();
 			    if (ec) { //连接断开
 				    Close();
 				    DealExceptionSession();
@@ -238,6 +251,11 @@ void CSession::AsyncReadBody(std::size_t total_len)
 			    _recv_msg_node->_cur_len = bytes_transferred; //记录实际长度
 			    _recv_msg_node->_data[_recv_msg_node->_total_len] = '\0'; //补字符串结尾
 
+			    if (_pending_requests.load() >= kMaxPendingRequests) {
+				    Close();
+				    DealExceptionSession();
+				    return;
+			    }
 			    //按会话分派逻辑线程，分片顺序由客户端等待上一片回包保证
 			    LogicSystem::GetInstance()->PostMessage(
 			        std::make_shared<LogicNode>(shared_from_this(), _recv_msg_node));
@@ -288,4 +306,10 @@ void CSession::DealExceptionSession()
 LogicNode::LogicNode(std::shared_ptr<CSession> session, std::shared_ptr<RecvNode> recvnode)
     : _session(std::move(session)), _recvnode(std::move(recvnode))
 {
+	++_session->_pending_requests;
+}
+
+LogicNode::~LogicNode()
+{
+	--_session->_pending_requests;
 }

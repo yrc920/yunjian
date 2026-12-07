@@ -65,6 +65,8 @@ void LogicWorker::Stop()
 
 void LogicWorker::TaskCallback(std::shared_ptr<LogicNode> task)
 {
+	if (task->_session->IsClosed())
+		return; //断开的连接不再占用鉴权或文件线程。
 	auto iter = _handlers.find(task->_recvnode->_msg_id); //按ID找处理器
 	if (iter == _handlers.end()) {
 		Log::Warn() << "no handler for msg id " << task->_recvnode->_msg_id;

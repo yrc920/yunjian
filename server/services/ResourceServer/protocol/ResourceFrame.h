@@ -8,12 +8,12 @@
 //因此可以被单元测试直接调用；协议规则改动后有回归用例兜着。
 //
 
-#include <boost/filesystem.hpp>
-#include <cctype>
+#include "protocol/JsonUtil.h"
+#include "protocol/ResourceName.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <json/json.h>
-#include <memory>
 #include <string>
 
 //外层 TCP 长度保护整个资源包，包体内部再区分 JSON 描述的长度与实际分片数据。
@@ -22,7 +22,6 @@ namespace resource_frame {
 
 //头部是固定字段组成的对象，正常不超过 1 KB，上限用来拦住畸形帧
 constexpr std::size_t MAX_HEADER_LEN = 8192;
-constexpr std::size_t MAX_NAME_LEN = 128; //落盘文件名上限，与客户端选择文件时的限制保持一致
 
 //拆帧：header 得到 JSON 头，payload 指向 body 内部的原始分片，不复制。
 //payload 的生命周期跟随 body，调用方在 body 失效前把分片落盘或转发
@@ -39,12 +38,8 @@ inline bool SplitFrame(
 	//先减后比：header_len 接近 UINT32_MAX 时 4 + header_len 会溢出，绕过检查
 	if (header_len == 0 || header_len > MAX_HEADER_LEN || header_len > body.size() - 4)
 		return false;
-	Json::CharReaderBuilder builder;
-	std::string errors;
-	std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
 	const std::string head = body.substr(4, header_len);
-	if (!reader->parse(head.data(), head.data() + head.size(), &header, &errors) ||
-	    !header.isObject())
+	if (!JsonFromString(head, header) || !header.isObject())
 		return false;
 	payload = body.data() + 4 + header_len;
 	payload_len = body.size() - 4 - header_len;
@@ -70,33 +65,6 @@ inline std::string BuildFrame(
 	if (payload_len > 0)
 		frame.append(payload, payload_len); //追加到协议帧。
 	return frame;
-}
-
-//md5 是断点续传的键，必须是 32 位十六进制
-inline bool IsMd5(const std::string& md5)
-{
-	if (md5.size() != 32)
-		return false;
-	for (char ch : md5) {
-		if (!std::isxdigit(static_cast<unsigned char>(ch)))
-			return false;
-	}
-	return true;
-}
-
-//落盘文件名：不允许路径分隔符、不允许以点开头，防止写到 storage 之外
-inline bool IsSafeName(const std::string& name)
-{
-	//先拒绝没有内容或超过限制的文件名，再检查字符是否可用于资源路径。
-	if (name.empty() || name.size() > MAX_NAME_LEN)
-		return false;
-	if (name == "." || name == "..")
-		return false;
-	if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos)
-		return false;
-	if (name.front() == '.')
-		return false;
-	return boost::filesystem::path(name).filename().string() == name;
 }
 
 } // namespace resource_frame

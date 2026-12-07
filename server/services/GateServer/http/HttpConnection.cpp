@@ -20,6 +20,8 @@ namespace {
 //握手与请求读取的截止时间。默认构造的 steady_timer 永不过期，
 //必须显式设置，否则半开连接与慢速请求会一直占着 socket
 constexpr int kRequestTimeoutSeconds = 15;
+constexpr int kRequestHeaderBytes = 8 * 1024;
+constexpr int kRequestBodyBytes = 16 * 1024; //网关只收认证 JSON，附件走独立通道。
 } // namespace
 
 HttpConnection::HttpConnection(boost::asio::io_context& ioc, std::shared_ptr<TlsContext> tls)
@@ -27,8 +29,15 @@ HttpConnection::HttpConnection(boost::asio::io_context& ioc, std::shared_ptr<Tls
 {
 } //将io_context绑定到socket中
 
-void HttpConnection::Start()
+HttpConnection::~HttpConnection()
 {
+	if (_release)
+		_release();
+}
+
+void HttpConnection::Start(std::function<void()> release)
+{
+	_release = std::move(release);
 	auto self = shared_from_this(); //持有连接直到异步回调结束。
 	//先给整条连接一个截止时间：握手、读请求、同步业务处理都算在内
 	deadline_.expires_after(std::chrono::seconds(kRequestTimeoutSeconds));
@@ -57,18 +66,29 @@ void HttpConnection::Start()
 
 void HttpConnection::DoRead()
 {
+	_parser.header_limit(kRequestHeaderBytes);
+	_parser.body_limit(kRequestBodyBytes);
 	auto self = shared_from_this(); //持有连接直到异步回调结束。
 	//同一个处理体接两种流：出错判断、异常兜底、交给 HandleReq 都不必写两遍
 	auto on_read = [self](beast::error_code ec, std::size_t bytes_transferred) {
 		try {
 			if (ec) {
+				if (ec == http::error::body_limit || ec == http::error::header_limit) {
+					self->_response.keep_alive(false);
+					self->_response.result(ec == http::error::body_limit
+					        ? http::status::payload_too_large : http::status::request_header_fields_too_large);
+					self->WriteResponse();
+					return;
+				}
 				//客户端正常关闭（curl/短连接）会报 end_of_stream，不是服务端错误
 				if (ec != http::error::end_of_stream && ec != ssl::error::stream_truncated)
 					Log::Debug() << "http read err: " << ec.message() << " (" << ec.value() << ")";
+				self->Close();
 				return;
 			}
 			//处理读到的数据
 			boost::ignore_unused(bytes_transferred); //已读数据长度直接忽略
+			self->_request = self->_parser.release();
 			self->HandleReq(); //处理请求
 		} catch (std::exception& exp) {
 			Log::Warn() << "request handling failed: " << exp.what();
@@ -81,9 +101,9 @@ void HttpConnection::DoRead()
 	};
 
 	if (_tls_stream)
-		http::async_read(*_tls_stream, _buffer, _request, on_read); //将收到的 HTTP 请求解包到 _request。
+		http::async_read(*_tls_stream, _buffer, _parser, on_read);
 	else
-		http::async_read(_socket, _buffer, _request, on_read); //将收到的 HTTP 请求解包到 _request。
+		http::async_read(_socket, _buffer, _parser, on_read);
 }
 
 //将十进制的char转为16进制
@@ -299,6 +319,7 @@ void HttpConnection::FinishWrite()
 		//先发 close_notify 再关，客户端才不会把响应当成被截断；
 		//对端不回 close_notify 也无妨，5 秒后由定时器兜底关闭
 		deadline_.expires_after(std::chrono::seconds(5));
+		CheckDeadline(); //设置新的截止时间会取消旧监听，需要重新等待。
 		_tls_stream->async_shutdown([self](beast::error_code) { self->Close(); });
 		return;
 	}

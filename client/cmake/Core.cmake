@@ -101,6 +101,10 @@ target_link_libraries(yunjian_core PUBLIC
     Qt6::Multimedia
 )
 target_link_libraries(yunjian_core PRIVATE yunjian_sqlite)
-if(WIN32)
+if(APPLE)
+    target_sources(yunjian_core PRIVATE core/store/cachekey_mac.mm)
+    set_source_files_properties(core/store/cachekey_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(yunjian_core PRIVATE "-framework LocalAuthentication" "-framework Security")
+elseif(WIN32)
     target_link_libraries(yunjian_core PRIVATE crypt32)
 endif()

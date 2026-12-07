@@ -24,6 +24,7 @@ class CServer;
 
 class CSession : public std::enable_shared_from_this<CSession>
 {
+	friend class LogicNode;
 public:
 	//tls 为空时按明文 TCP 服务；非空则连接先完成 TLS 握手再读第一帧
 	CSession(boost::asio::io_context& io_context, CServer* server, std::shared_ptr<TlsContext> tls);
@@ -56,12 +57,14 @@ private:
 	void HandleWrite(const boost::system::error_code& error, std::shared_ptr<CSession> shared_self);
 
 	TlsSocket _socket; //明文或 TLS 的统一封装，与CSession同属一个IO线程
+	net::steady_timer _body_deadline; //只计已收到包头的分片，等待用户选择文件时允许空闲。
 	std::string _session_id; //逻辑线程按它做哈希分派
 	std::atomic<int> _user_uid{0}; //0表示尚未通过token校验，非0后不再允许换人
 	CServer* _server; //会话表由CServer持有，ClearSession回调用
 	std::atomic<bool> _b_close{false}; //关闭意图，避免重复投递close
 	std::queue<std::shared_ptr<SendNode>> _send_que; //只在IO线程访问
 	std::atomic<std::size_t> _pending_sends{0}; //已入队+已投递，用于背压
+	std::atomic<std::size_t> _pending_requests{0}; //已接收、尚未交给文件线程的请求。
 	std::shared_ptr<RecvNode> _recv_msg_node; //当前包体，读完交给逻辑线程
 	std::shared_ptr<MsgNode> _recv_head_node; //6字节头部缓冲，循环复用
 	std::atomic<bool> _cleanup_started{false}; //保证只从会话表删除一次
@@ -75,6 +78,9 @@ class LogicNode
 public:
 	//把一帧和它的会话一起入队
 	LogicNode(std::shared_ptr<CSession> session, std::shared_ptr<RecvNode> recvnode);
+	~LogicNode();
+	LogicNode(const LogicNode&) = delete;
+	LogicNode& operator=(const LogicNode&) = delete;
 
 private:
 	std::shared_ptr<CSession> _session; //持有会话，保证处理期间不被销毁

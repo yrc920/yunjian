@@ -104,6 +104,9 @@ if(WIN32)
     target_include_directories(yunjian PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources")
 endif()
 if(APPLE)
+    target_sources(yunjian PRIVATE bridge/platform/windowchrome_mac.mm)
+    target_link_libraries(yunjian PRIVATE "-framework QuartzCore")
+
     # macOS 原生文件对话框以 bundle identifier 作为偏好域，必须使用稳定的非空标识。
     # Windows/Linux 由各自的平台文件选择器处理，不使用 macOS bundle 元数据。
     set_target_properties(yunjian PROPERTIES

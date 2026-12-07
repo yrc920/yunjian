@@ -74,7 +74,8 @@ Item {
     Item {
         id: nativeButtons
         objectName: "nativeWindowButtons"
-        width: Theme.macosSidebarWidth
+        x: 2 // 给左上角的圆弧留一点空间，原生按钮组仍居中。
+        width: Theme.macosSidebarWidth - x
         height: root.barHeight
     }
 

@@ -225,8 +225,6 @@ namespace QWK {
         On macOS,
             \li \c no-system-buttons: Specify a boolean value to set the system buttons'
                    visibility.
-            \li \c system-button-gap: Set the non-negative gap in points between native
-                   buttons placed in a custom system button area.
             \li \c blur-effect: You can specify a string value, "dark" to enable dark mode, "light"
                    to set enable mode, "none" to disable. You can also specify a boolean value,
                    \c true to enable current theme mode, \c false to disable.

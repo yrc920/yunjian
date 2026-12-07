@@ -21,6 +21,8 @@ localCache=true
 
 连接启用了证书的服务时，将网关 `scheme` 改为 `https`，将 `Network/tls` 设为 `true`。前者用于 HTTP 网关，后者用于聊天和资源 TCP 通道。填写与证书匹配的域名，确认网关返回的聊天与资源地址也能从客户端访问。客户端日志可用 `[Log]` 的 `level`、`console`、`file` 和 `rules` 调整。
 
+正式 macOS 包可在签名前设置 `[Storage] macKeychain=true`。使用稳定的应用标识与签名，让发布包具备对应数据保护钥匙串访问权限。启用后，先把现有缓存的同一把密钥写入钥匙串，再提交标记并清理原密钥文件。已改用钥匙串的库按标记继续从钥匙串读取。发布前用实际签名包验证首次打开、退出重进和覆盖安装后读取旧缓存。[Apple 数据保护钥匙串](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
+
 ## 后端
 
 | 服务 | 示例 | 启动时核对 |

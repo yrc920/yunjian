@@ -6,6 +6,7 @@
 
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <atomic>
 #include <memory>
 
 namespace net = boost::asio;
@@ -23,4 +24,5 @@ public:
 private:
 	tcp::acceptor _acceptor; //监听器, 用于监听端口, 接受连接
 	std::shared_ptr<TlsContext> _tls; //空 = 明文
+	std::atomic<int> _active{0}; //握手、读请求和等待回包的连接总数。
 };

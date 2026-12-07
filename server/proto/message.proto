@@ -164,7 +164,7 @@ message RenewSessionsReq
 // 单条续租结果
 message SessionLeaseResult
 {
-  // 0 正常续期 / 1 租约已过期并重新授予 / 2 已被更高 epoch 顶替 / 3 参数或内部错误
+  // 0 正常续期 / 1 已重新授予 / 2 已被顶替 / 3 参数或内部错误 / 4 账号已停用
   int32 status = 1;
   int32 uid = 2;
   // 当前生效的 epoch；status=1 时是重新授予的新值
